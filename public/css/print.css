@@ -537,7 +537,9 @@
   .fr-bmsheet .fr-bmp { margin: 0; }
   .fr-bmsheet .fr-bmp img { max-height: 165mm; }
   .fr-bmsheet.is-pair .fr-bmp img { max-height: 165mm; max-width: 100%; }
-}.fr-folhas { display: flex; flex-wrap: wrap; gap: 6px; }
+}.fr-folhas { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+.fr-fsel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; }
+.fr-fsel #fr-fcount { margin-right: auto; }
 .fr-folhas .pt-opt small { color: var(--muted); font-size: 11.5px; }/* Composição do pago a mais (nota com asterisco no resumo) */
 .fr-comp { margin: 6px 0 0; font-size: 8.5pt; color: #46535F; }
 .fr-comp table { width: 100%; border-collapse: collapse; margin-top: 3px; }

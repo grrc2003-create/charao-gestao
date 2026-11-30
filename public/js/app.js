@@ -379,9 +379,11 @@ export async function render() {
   // Caminho entre as telas (para o "Voltar" levar à tela anterior)
   trackRoute(location.hash || '#/');
   const printMode = !!route.opts.print;
+  const wasPrint = document.body.className === 'print-mode' && !!document.getElementById('view');
   document.body.className = printMode ? 'print-mode' : 'app-mode';
   if (printMode) {
-    document.getElementById('app').innerHTML = '<main id="view"></main>';
+    // Documento atualizado (filtro/partes): mantém a tela até o novo conteúdo chegar, sem piscar
+    if (!(wasPrint && path === lastPath)) document.getElementById('app').innerHTML = '<main id="view"></main>';
   } else if (!document.querySelector('.sidebar')) {
     shell();
   }
@@ -391,7 +393,7 @@ export async function render() {
   if (!root.dataset.pdf) { root.dataset.pdf = '1'; autoPdfButtons(root); }
   // Mesma tela atualizada (salvou algo, mudou filtro/ano): mantém a posição da página e o conteúdo até o novo chegar.
   // Tela nova: mostra "Carregando…" e começa do topo.
-  const same = !printMode && path === lastPath;
+  const same = path === lastPath && (!printMode || wasPrint);
   const keepY = window.scrollY;
   lastPath = path;
   if (same) root.style.minHeight = `${root.offsetHeight}px`;
@@ -403,7 +405,7 @@ export async function render() {
     root.innerHTML = v.html.toString();
     // docTitle: título completo da aba (vira o nome do PDF), para documentos de outra empresa do grupo
     if (v.title) { document.title = v.docTitle || `${v.title} · ${state.meta?.brand?.name || 'Charão'}`; setCurrentTitle(v.title); }
-    if (!printMode) window.scrollTo(0, same ? keepY : 0);
+    if (!printMode || same) window.scrollTo(0, same ? keepY : 0);
     v.mount?.(root, ctx);
     // Charão reage à tela e aos filtros (a tela pode informar a reação; senão, lê as situações mostradas)
     if (!printMode) setTimeout(() => { if (token === renderToken) screenMood(v.mood !== undefined ? v.mood : moodFromDom(root), path, state.user?.charao_reactions !== 0); }, 350);

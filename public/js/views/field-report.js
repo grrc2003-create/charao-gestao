@@ -76,6 +76,7 @@ async function renderPdfs(root) {
   }
 }
 
+let optsOpen = null;
 export async function view({ query, setQuery, render }) {
   const sh = await api('/field/sheets');
   const mny = sh.can_money;
@@ -89,8 +90,9 @@ export async function view({ query, setQuery, render }) {
   const picked = new Set(porFolhas ? (query.get('folhas') || '').split(',').map(Number).filter(id => obraSheets.some(s => s.id === id)) : []);
   const pickedOk = porFolhas && picked.size > 0 && picked.size < obraSheets.length;
   const pessoa = Number(query.get('pessoa')) || 0, funcao = query.get('funcao') || '';
-  const off = new Set((query.get('sem') || '').split(',').filter(Boolean));
-  const on = k => !off.has(k) && (mny || !PARTS.find(x => x[0] === k)?.[2]);
+  // Partes começam desmarcadas (relatório mínimo: capa e resumo); a pessoa inclui o que quiser
+  const inc = new Set((query.get('com') || '').split(',').filter(k => PARTS.some(x => x[0] === k)));
+  const on = k => inc.has(k) && (mny || !PARTS.find(x => x[0] === k)?.[2]);
 
   // Folhas da obra no período (pelo cruzamento das datas) e o detalhe de cada uma
   const list = obraSheets.filter(s => (pickedOk ? picked.has(s.id) : (!de || s.end_date >= de) && (!ate || s.start_date <= ate)))
@@ -172,14 +174,20 @@ export async function view({ query, setQuery, render }) {
   const periodo = sheets.length ? `${fmtDate(sheets.map(s => s.start_date).sort()[0])} a ${fmtDate(sheets.map(s => s.end_date).sort().at(-1))}` : '—';
 
   // Filtros e partes (barra, fora da impressão)
-  const go = over => { const q = { obra, por: porFolhas ? 'folhas' : '', de, ate, folhas: pickedOk ? [...picked].join(',') : '', pessoa: pessoa || '', funcao, sem: [...off].join(','), graf, ...over }; setQuery(q); render(); };
-  const wide = window.matchMedia('(min-width: 721px)').matches;
-  const extra = html`<details class="fr-opts" ${wide ? 'open' : ''}><summary>Filtros e partes do relatório</summary><div class="fr-optl"><label class="pt-opt">Obra <select id="fr-obra">${sh.projects.map(x => html`<option value="${x.id}" ${x.id === obra ? 'selected' : ''}>${x.code}</option>`)}</select></label>
+  const go = over => { const q = { obra, por: porFolhas ? 'folhas' : '', de, ate, folhas: porFolhas && picked.size ? [...picked].join(',') : '', pessoa: pessoa || '', funcao, com: [...inc].join(','), graf, ...over }; setQuery(q); render(); };
+  // Mantém "Filtros e partes" aberto/fechado como estava ao atualizar o relatório (no celular não fecha a cada clique)
+  const wide = optsOpen ?? window.matchMedia('(min-width: 721px)').matches;
+  const extra = html`<details class="fr-opts" id="fr-opts" ${wide ? 'open' : ''}><summary>Filtros e partes do relatório</summary><div class="fr-optl"><label class="pt-opt">Obra <select id="fr-obra">${sh.projects.map(x => html`<option value="${x.id}" ${x.id === obra ? 'selected' : ''}>${x.code}</option>`)}</select></label>
     <label class="pt-opt">Filtrar por <select id="fr-por"><option value="">Período</option><option value="folhas" ${porFolhas ? 'selected' : ''}>Folhas</option></select></label>
-    ${porFolhas ? html`<div class="fr-folhas">${obraSheets.map(s => html`<label class="pt-opt"><input type="checkbox" data-folha="${s.id}" ${!pickedOk || picked.has(s.id) ? 'checked' : ''}>${s.code} <small>${dm(s.start_date)}–${dm(s.end_date)}</small></label>`)}</div>`
+    ${porFolhas ? html`<div class="fr-folhas"><div class="fr-fsel"><span class="small muted" id="fr-fcount">${pickedOk || (porFolhas && picked.size) ? `${picked.size} de ${obraSheets.length} folha(s) no relatório` : `Marque as folhas (hoje: todas as ${obraSheets.length})`}</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-fall>Marcar todas</button><button type="button" class="btn btn-ghost btn-sm" data-fnone>Desmarcar todas</button>
+        <button type="button" class="btn btn-primary btn-sm" id="fr-fapply" disabled>Atualizar relatório</button></div>
+      ${obraSheets.map(s => html`<label class="pt-opt"><input type="checkbox" data-folha="${s.id}" ${picked.has(s.id) ? 'checked' : ''}>${s.code} <small>${dm(s.start_date)}–${dm(s.end_date)}</small></label>`)}</div>`
       : html`<label class="pt-opt">De <input type="date" id="fr-de" value="${de}"></label><label class="pt-opt">Até <input type="date" id="fr-ate" value="${ate}"></label>`}
     <label class="pt-opt">Pessoa <select id="fr-pes"><option value="">Todas</option>${[...allPeople.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')).map(x => html`<option value="${x.id}" ${x.id === pessoa ? 'selected' : ''}>${x.name}</option>`)}</select></label>
     <label class="pt-opt">Função <select id="fr-fun"><option value="">Todas</option>${roles.map(r => html`<option ${r === funcao ? 'selected' : ''}>${r}</option>`)}</select></label>
+    <div class="fr-fsel"><span class="small muted">Partes do relatório (${PARTS.filter(([k, , m]) => (mny || !m) && inc.has(k)).length} incluída(s) além do resumo)</span>
+      <button type="button" class="btn btn-ghost btn-sm" data-pall>Incluir todas</button><button type="button" class="btn btn-ghost btn-sm" data-pnone>Só o mínimo</button></div>
     ${PARTS.filter(([, , m]) => mny || !m).map(([k, l]) => html`<label class="pt-opt"><input type="checkbox" data-part="${k}" ${on(k) ? 'checked' : ''}>${l}</label>`)}
     ${lab ? html`<label class="pt-opt">Gráfico do contrato <select id="fr-graf"><option value="">Automático</option>${Object.entries(GRAN).map(([k, l]) => html`<option value="${k}" ${graf === k ? 'selected' : ''}>${l}</option>`)}</select></label>` : ''}</div></details>
     ${cover ? html`<span class="pt-opt fr-cover-on">${icon('file')}Carta: ${cover.name} <button type="button" class="fp-undo" id="fr-cover-rm">remover</button></span>`
@@ -330,6 +338,7 @@ export async function view({ query, setQuery, render }) {
       });
       root.querySelector('#fr-cover-rm')?.addEventListener('click', () => { cover?.pages.forEach(pg => pg.src.startsWith('blob:') && URL.revokeObjectURL(pg.src)); cover = null; render(); });
       setPageFooter(`Charão · Folha de Campo · ${p.code} · ${p.name}`);
+      root.querySelector('#fr-opts')?.addEventListener('toggle', e => { optsOpen = e.target.open; });
       // Enquanto as páginas do BM em PDF são preparadas, o botão de imprimir espera
       if (root.querySelector('[data-pdf]')) {
         const pb = root.querySelector('#do-print');
@@ -341,18 +350,27 @@ export async function view({ query, setQuery, render }) {
       root.querySelector('#fr-de')?.addEventListener('change', e => go({ de: e.target.value }));
       root.querySelector('#fr-ate')?.addEventListener('change', e => go({ ate: e.target.value }));
       root.querySelector('#fr-por').addEventListener('change', e => go({ por: e.target.value, de: '', ate: '', folhas: '' }));
-      // Folhas: todas marcadas = todas as folhas; ao menos uma precisa ficar marcada
-      root.querySelectorAll('[data-folha]').forEach(c => c.addEventListener('change', () => {
-        const ids = [...root.querySelectorAll('[data-folha]:checked')].map(x => Number(x.dataset.folha));
-        if (!ids.length) { c.checked = true; return; }
-        go({ folhas: ids.length === obraSheets.length ? '' : ids.join(',') });
-      }));
+      // Folhas: marcar não recarrega a tela; o relatório só muda em "Atualizar relatório" (ao menos uma marcada)
+      const fBoxes = [...root.querySelectorAll('[data-folha]')];
+      const fApply = root.querySelector('#fr-fapply'), fCount = root.querySelector('#fr-fcount');
+      const fSync = () => {
+        const ids = fBoxes.filter(x => x.checked).map(x => Number(x.dataset.folha));
+        const cur = [...picked].sort((a, b) => a - b).join(','), now = ids.sort((a, b) => a - b).join(',');
+        fApply.disabled = !ids.length || now === cur;
+        fCount.textContent = ids.length ? `${ids.length} de ${obraSheets.length} folha(s) marcada(s)` : 'Nenhuma folha marcada';
+      };
+      fBoxes.forEach(c => c.addEventListener('change', fSync));
+      root.querySelector('[data-fall]')?.addEventListener('click', () => { fBoxes.forEach(x => { x.checked = true; }); fSync(); });
+      root.querySelector('[data-fnone]')?.addEventListener('click', () => { fBoxes.forEach(x => { x.checked = false; }); fSync(); });
+      fApply?.addEventListener('click', () => go({ folhas: fBoxes.filter(x => x.checked).map(x => x.dataset.folha).join(',') }));
       root.querySelector('#fr-pes').addEventListener('change', e => go({ pessoa: e.target.value }));
       root.querySelector('#fr-graf')?.addEventListener('change', e => go({ graf: e.target.value }));
       root.querySelector('#fr-fun').addEventListener('change', e => go({ funcao: e.target.value }));
+      root.querySelector('[data-pall]')?.addEventListener('click', () => go({ com: PARTS.filter(([, , m]) => mny || !m).map(x => x[0]).join(',') }));
+      root.querySelector('[data-pnone]')?.addEventListener('click', () => go({ com: '' }));
       root.querySelectorAll('[data-part]').forEach(c => c.addEventListener('change', () => {
-        if (c.checked) off.delete(c.dataset.part); else off.add(c.dataset.part);
-        go({ sem: [...off].join(',') });
+        if (c.checked) inc.add(c.dataset.part); else inc.delete(c.dataset.part);
+        go({ com: [...inc].join(',') });
       }));
     },
   };

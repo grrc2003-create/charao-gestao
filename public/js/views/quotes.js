@@ -454,6 +454,7 @@ async function receiveSheet(d, rq, done) {
         <div class="field"><label for="qv-v">Validade</label><input type="date" id="qv-v" name="valid_until" value="${rq.valid_until || ''}"></div></div>
       <div class="table-wrap"><table class="data"><thead><tr><th>Item</th><th class="num" style="width:180px">Preço (R$)</th></tr></thead>
         <tbody>${its.map(i => html`<tr><td>${i.description}<small class="muted" style="display:block">${i.discipline}</small></td><td class="num"><input type="text" inputmode="decimal" data-qv-it="${i.id}" value="${cur(i.id) != null ? String(cur(i.id)).replace('.', ',') : ''}" style="text-align:right" placeholder="Sem preço"></td></tr>`)}</tbody></table></div>
+      <p class="hint" style="margin:4px 0 0">Para tirar o preço de um item, apague o valor (ou digite 0): o item fica sem preço e não conta como proposta recebida.</p>
       <div class="form-row"><div class="field"><label for="qv-fr">Frete (R$)</label><input type="text" id="qv-fr" name="freight" inputmode="decimal" value="${rq.freight ? String(rq.freight).replace('.', ',') : ''}" placeholder="0,00" style="text-align:right">
           <span class="hint">Somado ao valor da proposta e distribuído entre os itens proporcionalmente ao valor de cada um (preço × quantidade).</span></div>
         <div class="field"><span class="label">Total da proposta</span><div class="qv-sum" data-qv-sum></div></div></div>
@@ -462,7 +463,8 @@ async function receiveSheet(d, rq, done) {
       ${rq.status === 'recebida' ? html`<p class="hint" style="margin:0">Salvar cria uma nova revisão (R${String((rq.revision ?? 0) + 1).padStart(2, '0')}); vale o preço mais recente.</p>` : ''}`,
     submitLabel: 'Salvar proposta',
     onSubmit: async (x, form) => {
-      const prices = [...form.querySelectorAll('[data-qv-it]')].map(i => ({ item_id: Number(i.dataset.qvIt), price: parseNum(i.value) })).filter(p => p.price !== '');
+      // Campo apagado num item que tinha preço = retirar o preço (vai como 0: sem preço, não conta como recebida)
+      const prices = [...form.querySelectorAll('[data-qv-it]')].map(i => ({ item_id: Number(i.dataset.qvIt), price: parseNum(i.value) === '' && cur(Number(i.dataset.qvIt)) != null ? 0 : parseNum(i.value) })).filter(p => p.price !== '');
       if (!prices.length) throw new Error('Informe o preço de ao menos um item.');
       const files = await readAttachments(form.querySelector('#qv-f').files || []);
       return api(`/quote-requests/${rq.id}/receive`, { method: 'POST', body: { ...x, freight: x.freight ? parseNum(x.freight) : 0, prices, files: files.map(f => ({ data: f.data, name: f.name })) } });

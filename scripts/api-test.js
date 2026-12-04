@@ -3855,6 +3855,19 @@ async function main() {
       ok((await subOf(oI3)).assignee_id === oPar.assignee_id && (await subOf(oI3)).description.includes('Responsáveis pelo item: sem responsável'), 'item sem responsável: subtarefa volta para o responsável da tarefa principal');
       const oT2 = (await qA('POST', `/projects/${qP}/quotes/tasks`, { item_subtasks: true })).data.id;
       ok((await qA('GET', `/projects/${qP}/quotes`)).data.tasks.find(t => t.id === oT2).subtasks.length === oNItems, 'criar a tarefa do mapa com "uma subtarefa por item"');
+      // Retirar o preço de um item numa revisão: fica sem preço; preço zero não conta como recebido
+      const zR = (await qA('POST', `/projects/${qP}/quotes/requests`, { supplier_id: qS1.id, item_ids: [oI1, oI2], sent_date: qToday, files: qPng })).data.id;
+      await qA('POST', `/quote-requests/${zR}/receive`, { prices: [{ item_id: oI1, price: 100 }, { item_id: oI2, price: 50 }] });
+      const zOf = async iid => (await qA('GET', `/projects/${qP}/quotes`)).data.items.find(i => i.id === iid).offers.find(o => o.request_id === zR);
+      ok((await zOf(oI2)).price === 50, 'proposta lançada com preço nos dois itens');
+      await qA('POST', `/quote-requests/${zR}/receive`, { prices: [{ item_id: oI2, price: 0 }] });
+      let zM = (await qA('GET', `/projects/${qP}/quotes`)).data;
+      ok((await zOf(oI2)).price === null && (await zOf(oI1)).price === 100 && zM.requests.find(r => r.id === zR).status === 'recebida'
+        && !zM.items.find(i => i.id === oI2).offers.some(o => o.request_id === zR && o.price !== null), 'preço retirado na revisão: item fica sem preço e não conta como recebido');
+      await qA('POST', `/quote-requests/${zR}/receive`, { prices: [{ item_id: oI1, price: 0 }] });
+      zM = (await qA('GET', `/projects/${qP}/quotes`)).data;
+      ok(zM.requests.find(r => r.id === zR).status === 'enviada' && zM.requests.find(r => r.id === zR).total === 0, 'sem nenhum preço válido, a solicitação volta a aguardar');
+      await qA('DELETE', `/quote-requests/${zR}`);
       // Curva ABC pelo código do orçamento (planilha fictícia; código sem diferença de espaços/maiúsculas)
       const oX = writeXlsx([{ name: 'Curva ABC', rows: [['CURVA ABC FICTÍCIA'], ['ITEM', 'CÓDIGO', 'DESCRIÇÃO', 'TOTAL', 'CLASSE'], ['1.1', 'R-01', 'x', 900, 'A'], ['1.2', 'R 02', 'y', 50, 'B'], ['1.3', 'R-03', 'z', 10, 'B'], ['1.4', 'Z-99', 'w', 5, 'C']] }]).toString('base64');
       const oPv = (await qA('POST', `/projects/${qP}/quotes/abc/preview`, { file: { name: 'abc.xlsx', data: oX } })).data;

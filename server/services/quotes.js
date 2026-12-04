@@ -107,7 +107,13 @@ function loadMap(projectId) {
   }
   // Preço vigente: a revisão mais recente de cada (solicitação, item)
   const prices = new Map();
-  for (const p of all(`SELECT qp.* FROM quote_prices qp JOIN quote_requests r ON r.id = qp.request_id WHERE r.project_id = ? ORDER BY qp.revision, qp.id`, projectId)) prices.set(`${p.request_id}|${p.item_id}`, p);
+  const revOf = new Map();
+  for (const p of all(`SELECT qp.* FROM quote_prices qp JOIN quote_requests r ON r.id = qp.request_id WHERE r.project_id = ? ORDER BY qp.revision, qp.id`, projectId)) {
+    prices.set(`${p.request_id}|${p.item_id}`, p);
+    revOf.set(p.request_id, Math.max(revOf.get(p.request_id) ?? -1, p.revision));
+  }
+  // Preço retirado (ou zerado) na revisão mais recente: o item fica sem preço e não conta como proposta recebida
+  for (const [k, p] of prices) if (!(p.price > 0)) prices.delete(k);
   // Frete da proposta (revisão mais recente): somado ao total e rateado entre os itens pelo valor de cada um (preço × quantidade)
   const freights = new Map();
   for (const f of all(`SELECT qf.* FROM quote_freights qf JOIN quote_requests r ON r.id = qf.request_id WHERE r.project_id = ? ORDER BY qf.revision, qf.id`, projectId)) freights.set(f.request_id, f.amount);
@@ -144,7 +150,7 @@ function loadMap(projectId) {
   const reqs = requests.map(r => ({
     ...r, item_ids: reqItems.get(r.id) || [], overdue: r.status === 'enviada' && !!r.due_date && r.due_date < ref,
     files: files.get(r.id) || [], followups: fups.get(r.id) || [],
-    revision: Math.max(-1, ...[...prices.values()].filter(p => p.request_id === r.id).map(p => p.revision)),
+    revision: revOf.get(r.id) ?? -1,
     freight: freights.get(r.id) || 0, subtotal: r2(reqMoney.get(r.id)?.subtotal || 0), total: r2((reqMoney.get(r.id)?.subtotal || 0) + (freights.get(r.id) || 0)),
   }));
   const its = items.map(it => {
@@ -544,7 +550,7 @@ export function requestAction(ctx, id, action, body, ip) {
   const { r, p } = loadRequest(ctx, id);
   const b = body || {};
   const sup = one('SELECT name FROM suppliers WHERE id = ?', r.supplier_id)?.name;
-  let label;
+  let label, removed = 0;
   if (action === 'receive') {
     if (r.status === 'declinou') throw badRequest('O fornecedor declinou: reabra a solicitação antes de lançar a proposta.');
     const itemIds = new Set(all('SELECT item_id FROM quote_request_items WHERE request_id = ?', id).map(x => x.item_id));
@@ -563,8 +569,14 @@ export function requestAction(ctx, id, action, body, ip) {
       run(`UPDATE quote_requests SET status = 'recebida', received_date = ?, valid_until = ?, conditions = ?, updated_at = datetime('now') WHERE id = ?`,
         recv, date(b.valid_until, 'Validade'), str(b.conditions, { max: 1000, label: 'Condições' }), id);
       saveFiles(ctx, id, b.files, 'proposta', { revision: rev });
+      // Sem nenhum preço válido (todos retirados ou zerados), a solicitação não conta como recebida: volta a aguardar
+      const live = new Map();
+      for (const x of all('SELECT item_id, price FROM quote_prices WHERE request_id = ? ORDER BY revision, id', id)) live.set(x.item_id, x.price);
+      if (![...live.values()].some(v => v > 0)) run(`UPDATE quote_requests SET status = 'enviada', received_date = NULL, updated_at = datetime('now') WHERE id = ?`, id);
     });
+    removed = prices.filter(x => !(x.price > 0)).length;
     label = rev ? `Proposta revisada (R${String(rev).padStart(2, '0')})` : 'Proposta recebida';
+    if (removed) label += ` · ${removed} item(ns) sem preço`;
     if (Number(b.freight) > 0) label += ` com frete de ${Number(b.freight).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`;
   } else if (action === 'followup') {
     if (r.status !== 'enviada' && !(r.imported && r.status === 'recebida')) throw badRequest('Só é possível cobrar solicitações aguardando resposta.');

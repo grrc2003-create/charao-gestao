@@ -1,6 +1,6 @@
 // Cotações do projeto: itens por disciplina, propostas por item (meta: 3), solicitações com evidência do envio,
 // cobranças, propostas recebidas (preço por item, revisões e arquivo) e cadastro único de fornecedores.
-import { html, api, icon, fmtDate, todayISO } from '../core.js';
+import { html, api, icon, fmtDate, todayISO, statusBadge } from '../core.js';
 import { toast, sheet, confirmSheet, readAttachments } from '../ui.js';
 import { pageHead } from './shared.js';
 
@@ -60,7 +60,24 @@ export async function view({ params, query, setQuery, render }) {
   const FAIXAS = { tres: ['3 ou mais propostas', i => i.received >= d.target], dois: ['2 propostas', i => i.received === 2], um: ['1 proposta', i => i.received === 1], nenhuma: ['sem proposta', i => i.received === 0],
     vencidas: ['com solicitação vencida', i => i.overdue > 0], sem_solicitacao: ['sem nenhuma solicitação', i => !i.requested] };
   const faixa = FAIXAS[query.get('faixa')] ? query.get('faixa') : '';
-  const items = (disc ? d.items.filter(i => i.discipline === disc) : d.items).filter(i => !faixa || FAIXAS[faixa][1](i));
+  // Responsável: '' (todos), 'sem' (itens sem responsável) ou o id da pessoa
+  const ownersAll = [...new Map(d.items.flatMap(i => i.owners).map(o => [o.id, o])).values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  const respQ = query.get('resp') || '';
+  const resp = respQ === 'sem' || ownersAll.some(o => String(o.id) === respQ) ? respQ : '';
+  const respOk = i => !resp || (resp === 'sem' ? !i.owners.length : i.owners.some(o => String(o.id) === resp));
+  const base = (disc ? d.items.filter(i => i.discipline === disc) : d.items).filter(respOk);
+  const items = base.filter(i => !faixa || FAIXAS[faixa][1](i));
+  const q = over => ({ disc, item: '', faixa, resp, ...over });
+  const FCHIPS = [['nenhuma', 'Nenhuma'], ['um', '1 proposta'], ['dois', '2 propostas'], ['tres', `${d.target} ou mais`], ['vencidas', 'Vencidas'], ['sem_solicitacao', 'Sem solicitação']];
+  const filterBar = d.items.length ? html`<section class="card section qt-fbar"><div class="card-body">
+      <div class="qt-frow"><span class="qt-flabel">Propostas recebidas por item</span><div class="chips pr-chips" role="group" aria-label="Filtrar pelo número de propostas">
+        <button type="button" class="chip" data-q-faixa="" aria-pressed="${!faixa}">Todos <b>${base.length}</b></button>
+        ${FCHIPS.map(([k, l]) => html`<button type="button" class="chip" data-q-faixa="${k}" aria-pressed="${faixa === k}">${l} <b>${base.filter(FAIXAS[k][1]).length}</b></button>`)}</div></div>
+      <div class="qt-frow"><label class="qt-flabel" for="q-resp">Responsável</label><select id="q-resp" data-q-resp>
+        <option value="">Todos</option><option value="sem" ${resp === 'sem' ? 'selected' : ''}>Sem responsável (${d.items.filter(i => !i.owners.length).length})</option>
+        ${ownersAll.map(o => html`<option value="${o.id}" ${resp === String(o.id) ? 'selected' : ''}>${o.name} (${d.items.filter(i => i.owners.some(x => x.id === o.id)).length})</option>`)}</select>
+        ${faixa || resp ? html`<button type="button" class="btn btn-ghost btn-sm" data-q-faixa-off>Limpar filtros</button>` : ''}</div>
+    </div></section>` : '';
   const reqById = new Map(d.requests.map(r => [r.id, r]));
   const groups = (disc ? [disc] : discs).map(k => [k, items.filter(i => i.discipline === k)]).filter(([, l]) => l.length);
   const reqActs = r => !d.can_edit ? '' : html`<span class="qt-acts">
@@ -71,7 +88,8 @@ export async function view({ params, query, setQuery, render }) {
     ${r.status !== 'enviada' ? html`<button type="button" class="btn btn-ghost btn-sm" data-q-reopen="${r.id}">Reabrir</button>` : ''}
     <button type="button" class="icon-btn" data-q-delreq="${r.id}" title="Excluir solicitação" aria-label="Excluir solicitação">${icon('trash')}</button></span>`;
   const itemRow = it => html`<tr class="qt-item ${open === it.id ? 'is-open' : ''}" data-q-item="${it.id}" tabindex="0">
-      <td><b>${it.description}</b><small>${[it.code, it.location, it.qty != null ? `${String(it.qty).replace('.', ',')} ${it.unit || ''}` : it.unit, it.abc ? `curva ${it.abc}` : ''].filter(Boolean).join(' · ')}</small></td>
+      <td><b>${it.description}</b><small>${[it.code, it.location, it.qty != null ? `${String(it.qty).replace('.', ',')} ${it.unit || ''}` : it.unit, it.abc ? `curva ${it.abc}` : ''].filter(Boolean).join(' · ')}</small>
+        <small class="qt-own ${it.owners.length ? '' : 'is-none'}">${icon('user')}${it.owners.length ? it.owners.map(o => o.name).join(', ') : 'Sem responsável'}</small></td>
       <td><span class="qt-pill ${it.received >= d.target ? 'qt-b3' : it.received === 2 ? 'qt-b2' : it.received === 1 ? 'qt-b1' : 'qt-b0'}">${it.received} de ${d.target}</span></td>
       <td class="num">${money(it.median)}<small>${it.received > 1 ? `menor ${money(it.min)}` : ''}</small></td>
       <td><small class="${it.overdue ? 'qt-late' : ''}">${it.requested ? `${it.requested} enviada(s)${it.pending ? ` · ${it.pending} aguardando` : ''}${it.overdue ? ` · ${it.overdue} vencida(s)` : ''}` : html`<span class="qt-late">nenhuma enviada</span>`}</small></td></tr>
@@ -81,7 +99,9 @@ export async function view({ params, query, setQuery, render }) {
           <span class="qt-files">${files(r, 'envio')}${files(r, 'cobranca')}${files(r, 'proposta')}</span></div>
         <div class="qt-of-st">${stPill(o)}<b class="qt-price" ${o.freight_unit > 0 ? html`title="${money(o.price_raw)} + frete rateado ${money(o.freight_unit)}"` : ''}>${money(o.price)}${o.revision ? html`<small> R${String(o.revision).padStart(2, '0')}</small>` : ''}${o.freight_unit > 0 ? html`<small class="qt-frete">inclui frete ${money(o.freight_unit)}</small>` : ''}</b></div>
         ${reqActs(r)}</li>`; })}</ul>` : html`<p class="muted" style="margin:0">Nenhuma solicitação enviada para este item.</p>`}
+      ${it.tasks?.length ? html`<p class="small" style="margin:0 0 8px">${icon('tasks')} Subtarefa do item: ${it.tasks.map((t, k) => html`${k ? ', ' : ''}<a href="#/tarefas/${t.id}">${t.code}</a>`)}</p>` : ''}
       ${d.can_edit ? html`<div class="qt-it-acts"><button type="button" class="btn btn-primary btn-sm" data-q-req-item="${it.id}">${icon('send')}Solicitar proposta</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-q-own="${it.id}">${icon('user')}Responsáveis</button>
         <button type="button" class="btn btn-ghost btn-sm" data-q-edit="${it.id}">${icon('edit')}Editar item</button><button type="button" class="btn btn-ghost btn-sm qt-danger" data-q-del="${it.id}">${icon('trash')}Excluir item</button></div>` : ''}
     </td></tr>` : ''}`;
   return {
@@ -91,25 +111,48 @@ export async function view({ params, query, setQuery, render }) {
         eyebrow: 'Cotações', title: 'Mapa de cotações', sub: `Meta: ${d.target} propostas por item. A evidência do envio é obrigatória em cada solicitação.`,
         actions: html`${d.items.length ? html`<a class="btn btn-ghost" href="/api/projects/${d.project.id}/quotes/export.xlsx" download>${icon('file')}Exportar Excel</a><a class="btn btn-ghost" href="#/imprimir/cotacoes/${d.project.id}">${icon('print')}PDF</a>${d.requests.some(r => r.status === 'recebida' && r.files.some(f => f.kind === 'proposta')) ? html`<a class="btn btn-ghost" href="/api/projects/${d.project.id}/quotes/propostas.zip" download title="Arquivos das propostas vigentes, renomeados como Projeto-Disciplina-Fornecedor-ID (o mesmo nome da linha NOME DO ARQUIVO do mapa)">${icon('file')}Propostas (.zip)</a>` : ''}` : ''}${d.can_edit ? html`<button type="button" class="btn btn-ghost" data-q-suppliers>${icon('users')}Fornecedores</button>
           <button type="button" class="btn btn-ghost" data-q-import>${icon('file')}Importar planilha</button>
+          ${d.items.length ? html`<button type="button" class="btn btn-ghost" data-q-abc>${icon('file')}Importar curva ABC</button>
+          <button type="button" class="btn btn-ghost" data-q-owners>${icon('user')}Responsáveis</button>` : ''}
           <button type="button" class="btn btn-ghost" data-q-newitem>${icon('plus')}Novo item</button>
           <button type="button" class="btn btn-primary" data-q-req>${icon('send')}Solicitar proposta</button>` : ''}` })}
       ${d.items.length ? quotesCard(d.summary, d.project.id, { link: false }) : ''}
-      ${faixa ? html`<div class="notice section qt-filter">${icon('info')}<span>Mostrando só os itens <b>${FAIXAS[faixa][0]}</b> (${items.length}).</span><button type="button" class="btn btn-ghost btn-sm" data-q-faixa-off>Ver todos</button></div>` : ''}
+      ${d.items.length ? tasksBox(d) : ''}
+      ${filterBar}
+      ${faixa || resp ? html`<div class="notice section qt-filter">${icon('info')}<span>Mostrando só os itens ${faixa ? html`<b>${FAIXAS[faixa][0]}</b>` : ''}${faixa && resp ? ' · ' : ''}${resp ? html`<b>${resp === 'sem' ? 'sem responsável' : `de ${ownersAll.find(o => String(o.id) === resp)?.name}`}</b>` : ''} (${items.length}).</span><button type="button" class="btn btn-ghost btn-sm" data-q-faixa-off>Ver todos</button></div>` : ''}
       ${discs.length > 1 ? html`<div class="chips section" role="group" aria-label="Disciplina"><button class="chip" data-q-disc="" aria-pressed="${!disc}">Todas</button>${discs.map(k => html`<button class="chip" data-q-disc="${k}" aria-pressed="${disc === k}">${k}</button>`)}</div>` : ''}
       ${groups.length ? groups.map(([k, list]) => html`<section class="card section"><div class="card-head"><h2>${k}</h2><span class="sub">${list.length} item(ns) · ${list.filter(i => i.received >= d.target).length} com ${d.target}+ propostas</span></div>
         <div class="table-wrap"><table class="data qt-items"><thead><tr><th>Item</th><th>Propostas</th><th class="num">Mediano</th><th>Solicitações</th></tr></thead><tbody>${list.map(itemRow)}</tbody></table></div></section>`)
+        : d.items.length ? html`<div class="empty-state"><h2>Nenhum item com este filtro</h2><p>Troque o filtro ou toque em “Ver todos”.</p></div>`
         : html`<div class="empty-state"><h2>Nenhum item para cotar</h2><p>Cadastre os itens (por disciplina) ou importe o mapa de cotações no modelo atual da planilha.</p></div>`}`,
     mount(root) {
       const reload = () => render();
-      root.querySelectorAll('[data-q-disc]').forEach(b => b.addEventListener('click', () => { setQuery({ disc: b.dataset.qDisc, item: '', faixa }); render(); }));
-      root.querySelector('[data-q-faixa-off]')?.addEventListener('click', () => { setQuery({ disc, item: '', faixa: '' }); render(); });
-      root.querySelectorAll('[data-q-item]').forEach(tr => tr.addEventListener('click', e => { if (e.target.closest('button,a')) return; const id = Number(tr.dataset.qItem); setQuery({ disc, item: open === id ? '' : id, faixa }); render(); }));
+      root.querySelectorAll('[data-q-disc]').forEach(b => b.addEventListener('click', () => { setQuery(q({ disc: b.dataset.qDisc })); render(); }));
+      root.querySelectorAll('[data-q-faixa-off]').forEach(b => b.addEventListener('click', () => { setQuery(q({ faixa: '', resp: '' })); render(); }));
+      root.querySelectorAll('[data-q-faixa]').forEach(b => b.addEventListener('click', () => { setQuery(q({ faixa: b.dataset.qFaixa })); render(); }));
+      root.querySelector('[data-q-resp]')?.addEventListener('change', e => { setQuery(q({ resp: e.target.value })); render(); });
+      root.querySelectorAll('[data-q-item]').forEach(tr => tr.addEventListener('click', e => { if (e.target.closest('button,a')) return; const id = Number(tr.dataset.qItem); setQuery(q({ item: open === id ? '' : id })); render(); }));
+      root.querySelectorAll('[data-q-own]').forEach(b => b.addEventListener('click', () => ownersSheet(d, { itemId: Number(b.dataset.qOwn) }, reload)));
+      root.querySelector('[data-q-owners]')?.addEventListener('click', () => ownersSheet(d, { list: items }, reload));
+      root.querySelector('[data-q-abc]')?.addEventListener('click', () => abcSheet(d, reload));
+      root.querySelector('[data-q-tnew]')?.addEventListener('click', () => mapTaskSheet(d, reload));
+      root.querySelector('[data-q-tlink]')?.addEventListener('click', () => linkTaskSheet(d, reload));
+      root.querySelectorAll('[data-q-titems]').forEach(b => b.addEventListener('click', async () => {
+        const t = d.tasks.find(x => x.id === Number(b.dataset.qTitems));
+        if (!(await confirmSheet('Criar subtarefas dos itens', `Criar ${b.dataset.n} subtarefa(s) em ${t.code}, uma para cada item do mapa que ainda não tem? Cada uma fica com o primeiro responsável do item (sem responsável, com o responsável da tarefa) e acompanha as mudanças de responsável.`, 'Sim, criar'))) return;
+        try { const r = await api(`/projects/${d.project.id}/quotes/tasks/${t.id}/item-subtasks`, { method: 'POST', body: {} }); toast(`${r.created} subtarefa(s) criada(s).`); reload(); } catch (ex) { toast(ex.message, 'err'); }
+      }));
+      root.querySelectorAll('[data-q-tsub]').forEach(b => b.addEventListener('click', () => subtasksSheet(d, d.tasks.find(t => t.id === Number(b.dataset.qTsub)), reload)));
+      root.querySelectorAll('[data-q-tunlink]').forEach(b => b.addEventListener('click', async () => {
+        const t = d.tasks.find(x => x.id === Number(b.dataset.qTunlink));
+        if (!(await confirmSheet('Desvincular tarefa', `${t.code} deixa de aparecer no mapa de cotações. A tarefa e as subtarefas continuam existindo.`, 'Desvincular', true))) return;
+        try { await api(`/projects/${d.project.id}/quotes/tasks/${t.id}`, { method: 'DELETE' }); toast('Tarefa desvinculada do mapa.'); reload(); } catch (ex) { toast(ex.message, 'err'); }
+      }));
       root.querySelector('[data-q-newitem]')?.addEventListener('click', () => itemSheet(d, null, disc, reload));
       root.querySelectorAll('[data-q-edit]').forEach(b => b.addEventListener('click', () => itemSheet(d, d.items.find(i => i.id === Number(b.dataset.qEdit)), disc, reload)));
       root.querySelectorAll('[data-q-del]').forEach(b => b.addEventListener('click', async () => {
         const it = d.items.find(i => i.id === Number(b.dataset.qDel));
         if (!(await confirmSheet('Excluir item', `"${it.description}" e os preços lançados para ele serão excluídos.`, 'Excluir', true))) return;
-        try { await api(`/projects/${d.project.id}/quotes/items/${it.id}`, { method: 'DELETE' }); toast('Item excluído.'); setQuery({ disc, item: '' }); reload(); } catch (ex) { toast(ex.message, 'err'); }
+        try { await api(`/projects/${d.project.id}/quotes/items/${it.id}`, { method: 'DELETE' }); toast('Item excluído.'); setQuery(q({})); reload(); } catch (ex) { toast(ex.message, 'err'); }
       }));
       root.querySelector('[data-q-req]')?.addEventListener('click', () => requestSheet(d, { disc }, reload));
       root.querySelectorAll('[data-q-req-item]').forEach(b => b.addEventListener('click', () => requestSheet(d, { disc, itemId: Number(b.dataset.qReqItem) }, reload)));
@@ -136,6 +179,9 @@ export async function view({ params, query, setQuery, render }) {
 }
 
 async function itemSheet(d, it, disc, done) {
+  // Item novo com tarefa vinculada ao mapa: pergunta (sem resposta pré-marcada) se cria a subtarefa do item
+  const openTasks = it ? [] : d.tasks.filter(t => t.eff_status !== 'concluida');
+  const askSub = openTasks.length > 0;
   const discs = [...new Set(d.items.map(i => i.discipline))];
   const v = it || { discipline: disc || '' };
   const r = await sheet({
@@ -147,11 +193,189 @@ async function itemSheet(d, it, disc, done) {
         <div class="field"><label for="qi-q">Quantidade</label><input type="text" id="qi-q" name="qty" inputmode="decimal" value="${v.qty != null ? String(v.qty).replace('.', ',') : ''}"></div>
         <div class="field"><label for="qi-u">Unidade</label><input type="text" id="qi-u" name="unit" maxlength="20" value="${v.unit || ''}"></div>
         <div class="field"><label for="qi-a">Curva ABC</label><select id="qi-a" name="abc"><option value="">—</option>${['A', 'B', 'C'].map(x => html`<option ${v.abc === x ? 'selected' : ''}>${x}</option>`)}</select></div></div>
-      <div class="field"><label for="qi-n">Observação</label><input type="text" id="qi-n" name="notes" maxlength="1000" value="${v.notes || ''}"></div>`,
+      <div class="field"><label for="qi-n">Observação</label><input type="text" id="qi-n" name="notes" maxlength="1000" value="${v.notes || ''}"></div>
+      ${peoplePicker(d, (it?.owners || []).map(o => o.id), 'Responsáveis pelo item', 'Nenhum marcado = item sem responsável.')}
+      ${askSub ? html`<div class="field"><span class="label req">Criar subtarefa para este item na tarefa do mapa?</span>
+        <div class="segmented" role="radiogroup" aria-label="Criar subtarefa na tarefa do mapa?"><label><input type="radio" name="create_subtask" value="sim">Sim<small>Responsável: o primeiro marcado acima (sem ninguém marcado, fica com você)</small></label><label><input type="radio" name="create_subtask" value="nao">Não<small>O item entra só no mapa</small></label></div>
+        ${openTasks.length > 1 ? html`<label for="qi-t" class="small muted" style="margin-top:6px">Em qual tarefa</label><select id="qi-t" name="task_id"><option value="">Escolha…</option>${openTasks.map(t => html`<option value="${t.id}">${t.code} · ${t.title}</option>`)}</select>` : html`<span class="hint">Tarefa: ${openTasks[0].code} · ${openTasks[0].title}</span>`}</div>` : ''}`,
     submitLabel: it ? 'Salvar' : 'Incluir item',
-    onSubmit: x => api(it ? `/projects/${d.project.id}/quotes/items/${it.id}` : `/projects/${d.project.id}/quotes/items`, { method: it ? 'PUT' : 'POST', body: { ...x, qty: parseNum(x.qty) } }),
+    onSubmit: (x, form) => {
+      const body = { ...x, qty: parseNum(x.qty), owner_ids: pickedPeople(form) };
+      delete body.create_subtask;
+      if (askSub) {
+        if (!x.create_subtask) throw new Error('Responda se cria a subtarefa na tarefa do mapa (Sim ou Não).');
+        body.create_subtask = x.create_subtask === 'sim';
+        if (body.create_subtask && openTasks.length > 1 && !x.task_id) throw new Error('Escolha em qual tarefa do mapa criar a subtarefa.');
+        body.task_id = openTasks.length > 1 ? Number(x.task_id) || null : openTasks[0].id;
+      }
+      return api(it ? `/projects/${d.project.id}/quotes/items/${it.id}` : `/projects/${d.project.id}/quotes/items`, { method: it ? 'PUT' : 'POST', body });
+    },
   });
-  if (r) { toast(it ? 'Item salvo.' : 'Item incluído.'); done(); }
+  if (r) { toast(it ? `Item salvo.${r.synced?.changed ? ` ${r.synced.changed} subtarefa(s) atualizada(s).` : ''}` : r.subtask ? `Item incluído e subtarefa ${r.subtask.code} criada em ${r.subtask.parent_code}.` : 'Item incluído.'); done(); }
+}
+
+// ---------- Responsáveis por item ----------
+const peoplePicker = (d, checked = [], label = 'Responsáveis', hint = '', extra = () => '') => html`<div class="field"><span class="label">${label}</span>
+  ${d.people.length ? html`<div class="qr-items qo-people">${d.people.map(p => html`<label class="qr-it"><input type="checkbox" data-qo-user="${p.id}" ${checked.includes(p.id) ? 'checked' : ''}>${p.name}<small>${extra(p) || p.job_title || ''}</small></label>`)}</div>`
+    : html`<p class="muted" style="margin:0">Nenhuma pessoa com acesso a este projeto.</p>`}${hint ? html`<span class="hint">${hint}</span>` : ''}</div>`;
+const pickedPeople = form => [...form.querySelectorAll('[data-qo-user]:checked')].map(i => Number(i.dataset.qoUser));
+const itemsOf = (d, uid) => d.items.filter(i => i.owners.some(o => o.id === uid)).length;
+
+// Um item (marca quem é responsável) ou vários itens de uma vez (os itens mostrados no filtro atual)
+async function ownersSheet(d, { itemId = null, list = [] } = {}, done) {
+  const one = itemId ? d.items.find(i => i.id === itemId) : null;
+  const byDisc = [...new Set(list.map(i => i.discipline))].map(k => [k, list.filter(i => i.discipline === k)]);
+  const p = sheet({
+    title: one ? 'Responsáveis pelo item' : 'Responsáveis em vários itens', wide: !one,
+    body: one ? html`<p style="margin:0 0 8px"><b>${one.description}</b><small class="muted" style="display:block">${[one.discipline, one.code].filter(Boolean).join(' · ')}</small></p>
+        ${peoplePicker(d, one.owners.map(o => o.id), 'Responsáveis', 'Nenhum marcado = item sem responsável.')}`
+      : html`<div class="field"><span class="label req">Itens</span>
+          <div class="fr-fsel"><span class="small muted" data-qo-count>Nenhum item marcado</span><button type="button" class="btn btn-ghost btn-sm" data-qo-all>Marcar todos</button><button type="button" class="btn btn-ghost btn-sm" data-qo-none>Desmarcar todos</button></div>
+          <div class="qr-items">${byDisc.map(([k, l]) => html`<details open><summary><label><input type="checkbox" data-qr-all="${k}"> ${k}</label> <small>${l.length} item(ns)</small></summary>
+            ${l.map(i => html`<label class="qr-it"><input type="checkbox" data-qo-item="${i.id}" data-qr-disc="${k}">${i.description}<small>${i.owners.length ? i.owners.map(o => o.name.split(' ')[0]).join(', ') : 'sem responsável'}</small></label>`)}</details>`)}</div>
+          <span class="hint">Lista conforme o filtro da tela (${list.length} item(ns)).</span></div>
+        <div class="field"><label for="qo-m">O que fazer</label><select id="qo-m" name="mode">
+          <option value="add">Acrescentar as pessoas marcadas (mantém as atuais)</option><option value="set">Substituir pelas pessoas marcadas</option>
+          <option value="remove">Retirar as pessoas marcadas</option><option value="clear">Deixar os itens sem responsável</option></select></div>
+        ${peoplePicker(d, [], 'Pessoas')}`,
+    submitLabel: 'Salvar',
+    onSubmit: (x, form) => {
+      const users = pickedPeople(form);
+      if (one) return api(`/projects/${d.project.id}/quotes/owners`, { method: 'POST', body: { item_ids: [one.id], user_ids: users, mode: 'set' } });
+      const ids = [...form.querySelectorAll('[data-qo-item]:checked')].map(i => Number(i.dataset.qoItem));
+      if (!ids.length) throw new Error('Marque os itens.');
+      if (x.mode !== 'clear' && !users.length && x.mode !== 'set') throw new Error('Marque as pessoas.');
+      return api(`/projects/${d.project.id}/quotes/owners`, { method: 'POST', body: { item_ids: ids, user_ids: users, mode: x.mode } });
+    },
+  });
+  if (!one) {
+    const form = document.querySelector('.sheet-backdrop:last-child form');
+    const boxes = [...form.querySelectorAll('[data-qo-item]')];
+    const sync = () => { const n = boxes.filter(b => b.checked).length; form.querySelector('[data-qo-count]').textContent = n ? `${n} de ${boxes.length} item(ns) marcado(s)` : 'Nenhum item marcado'; };
+    form.addEventListener('change', e => { if (e.target.dataset.qrAll) form.querySelectorAll(`[data-qr-disc="${CSS.escape(e.target.dataset.qrAll)}"]`).forEach(i => { i.checked = e.target.checked; }); sync(); });
+    form.querySelector('[data-qo-all]').addEventListener('click', () => { boxes.forEach(b => { b.checked = true; }); sync(); });
+    form.querySelector('[data-qo-none]').addEventListener('click', () => { boxes.forEach(b => { b.checked = false; }); form.querySelectorAll('[data-qr-all]').forEach(b => { b.checked = false; }); sync(); });
+  }
+  const r = await p;
+  if (r) { toast(`Responsáveis salvos${r.items > 1 ? ` em ${r.items} itens` : ''}.${r.synced?.changed ? ` ${r.synced.changed} subtarefa(s) atualizada(s).` : ''}${r.synced?.skipped ? ` ${r.synced.skipped} concluída(s)/em conferência não mudaram.` : ''}`); done(); }
+}
+
+// ---------- Tarefa do mapa de cotações ----------
+function tasksBox(d) {
+  if (!d.tasks.length && !d.can_edit) return '';
+  const owners = [...new Map(d.items.flatMap(i => i.owners).map(o => [o.id, o])).values()];
+  const row = (t, sub = false) => html`<li class="${sub ? 'qk-sub' : ''}"><a href="#/tarefas/${t.id}"><b>${t.code}</b> ${t.title}</a>
+    <span class="qk-meta">${statusBadge(t.eff_status, { short: true })}<small>${t.assignee_name || 'sem responsável'}${t.due_date ? ` · prazo ${dm(t.due_date)}` : ''}</small></span></li>`;
+  return html`<section class="card section qt-tasks"><div class="card-head"><h2>${icon('tasks')}Tarefa do mapa</h2><span class="sub">${d.tasks.length ? `${d.tasks.length} tarefa(s) vinculada(s)` : 'nenhuma tarefa vinculada'}</span>
+      ${d.can_edit ? html`<span class="qt-it-acts"><button type="button" class="btn btn-ghost btn-sm" data-q-tlink>Vincular existente</button><button type="button" class="btn btn-primary btn-sm" data-q-tnew>${icon('plus')}Criar tarefa</button></span>` : ''}</div>
+    <div class="card-body">${d.tasks.length ? d.tasks.map(t => {
+      const withSub = d.items.filter(i => (i.tasks || []).some(x => x.parent_id === t.id)).length, noSub = d.items.length - withSub;
+      const missing = withSub ? [] : owners.filter(o => o.id !== t.assignee_id && !t.subtasks.some(s => s.assignee_id === o.id));
+      return html`<ul class="qk-tlist">${row(t)}${t.subtasks.map(s => row(s, true))}</ul>
+        <div class="qk-tfoot">${withSub ? html`<small class="${noSub ? 'qt-late' : 'muted'}">${withSub} de ${d.items.length} item(ns) com subtarefa nesta tarefa · o responsável da subtarefa acompanha o responsável do item</small>`
+          : missing.length ? html`<small class="qt-late">${missing.length} responsável(is) de itens sem subtarefa: ${missing.map(o => o.name).join(', ')}</small>` : t.subtasks.length ? html`<small class="muted">Uma subtarefa por responsável.</small>` : ''}
+          ${d.can_edit ? html`<span class="qt-it-acts">${noSub && t.eff_status !== 'concluida' ? html`<button type="button" class="btn btn-ghost btn-sm" data-q-titems="${t.id}" data-n="${noSub}">${icon('plus')}${withSub ? `Subtarefas dos itens que faltam (${noSub})` : `Uma subtarefa por item (${noSub})`}</button>` : ''}<button type="button" class="btn btn-ghost btn-sm" data-q-tsub="${t.id}">${icon('plus')}Subtarefa por pessoa</button><button type="button" class="btn btn-ghost btn-sm" data-q-tunlink="${t.id}">Desvincular</button></span>` : ''}</div>`;
+    }) : html`<p class="muted" style="margin:0">Crie uma tarefa vinculada a este mapa com uma subtarefa para cada responsável (cada subtarefa leva a lista dos itens da pessoa), ou vincule uma tarefa que já existe.</p>`}</div></section>`;
+}
+async function mapTaskSheet(d, done) {
+  const p = sheet({
+    title: 'Criar tarefa do mapa de cotações', wide: true,
+    body: html`<div class="field"><label for="qt-t">Título</label><input type="text" id="qt-t" name="title" maxlength="160" value="Cotações do mapa · ${d.project.code}"></div>
+      <div class="form-row"><div class="field"><label for="qt-a">Responsável pela tarefa principal</label><select id="qt-a" name="assignee_id"><option value="">Eu (quem está criando)</option>${d.people.map(x => html`<option value="${x.id}">${x.name}</option>`)}</select></div>
+        <div class="field"><label for="qt-d">Prazo</label><input type="date" id="qt-d" name="due_date" min="${todayISO()}"></div></div>
+      <div class="field"><span class="label req">Criar subtarefas agora?</span>
+        <div class="segmented seg-3" role="radiogroup" aria-label="Criar subtarefas agora?">
+          <label><input type="radio" name="sub_mode" value="item">Uma por item<small>${d.items.length} item(ns) · cada uma acompanha o responsável do item</small></label>
+          <label><input type="radio" name="sub_mode" value="pessoa">Uma por responsável<small>Cada uma leva a lista dos itens da pessoa</small></label>
+          <label><input type="radio" name="sub_mode" value="nenhuma">Não criar agora<small>Só a tarefa vinculada ao mapa</small></label></div></div>
+      <div id="qt-people" hidden><div class="fr-fsel"><span class="small muted">Marque quem recebe subtarefa (nenhuma marcada de início)</span><button type="button" class="btn btn-ghost btn-sm" data-qt-owners>Marcar quem tem itens</button><button type="button" class="btn btn-ghost btn-sm" data-qt-none>Desmarcar todas</button></div>
+      ${peoplePicker(d, [], 'Subtarefas (uma por pessoa)', 'Cada subtarefa leva a lista dos itens do mapa sob responsabilidade da pessoa.', x => { const n = itemsOf(d, x.id); return n ? `${n} item(ns)` : 'nenhum item'; })}</div>`,
+    submitLabel: 'Criar tarefa',
+    onSubmit: (x, form) => {
+      if (!x.sub_mode) throw new Error('Responda se cria as subtarefas agora (por item, por responsável ou não criar).');
+      const users = x.sub_mode === 'pessoa' ? pickedPeople(form) : [];
+      if (x.sub_mode === 'pessoa' && !users.length) throw new Error('Marque quem recebe subtarefa.');
+      const body = { ...x, user_ids: users, item_subtasks: x.sub_mode === 'item' };
+      delete body.sub_mode;
+      return api(`/projects/${d.project.id}/quotes/tasks`, { method: 'POST', body });
+    },
+  });
+  const form = document.querySelector('.sheet-backdrop:last-child form');
+  form.addEventListener('change', e => { if (e.target.name === 'sub_mode') form.querySelector('#qt-people').hidden = e.target.value !== 'pessoa'; });
+  form.querySelector('[data-qt-owners]').addEventListener('click', () => form.querySelectorAll('[data-qo-user]').forEach(b => { b.checked = itemsOf(d, Number(b.dataset.qoUser)) > 0; }));
+  form.querySelector('[data-qt-none]').addEventListener('click', () => form.querySelectorAll('[data-qo-user]').forEach(b => { b.checked = false; }));
+  const r = await p;
+  if (r) { toast('Tarefa criada e vinculada ao mapa.'); done(); }
+}
+async function subtasksSheet(d, t, done) {
+  const have = new Set([t.assignee_id, ...t.subtasks.map(s => s.assignee_id)]);
+  const free = { ...d, people: d.people.filter(x => !have.has(x.id)) };
+  const r = await sheet({
+    title: `Incluir subtarefas · ${t.code}`,
+    body: html`${peoplePicker(free, [], 'Pessoas (quem já tem subtarefa não aparece)', 'Cada subtarefa leva a lista dos itens da pessoa.', x => { const n = itemsOf(d, x.id); return n ? `${n} item(ns)` : 'nenhum item'; })}
+      <div class="field"><label for="qt-sd">Prazo</label><input type="date" id="qt-sd" name="due_date" value="${t.due_date || ''}"></div>`,
+    submitLabel: 'Criar subtarefas',
+    onSubmit: (x, form) => { const ids = pickedPeople(form); if (!ids.length) throw new Error('Marque as pessoas.'); return api(`/projects/${d.project.id}/quotes/tasks/${t.id}/subtasks`, { method: 'POST', body: { ...x, user_ids: ids } }); },
+  });
+  if (r) { toast(`${r.created} subtarefa(s) criada(s).`); done(); }
+}
+async function linkTaskSheet(d, done) {
+  let list;
+  try { list = await api(`/projects/${d.project.id}/quotes/tasks/linkable`); } catch (ex) { toast(ex.message, 'err'); return; }
+  const r = await sheet({
+    title: 'Vincular tarefa existente',
+    body: list.length ? html`<div class="field"><label class="req" for="qt-l">Tarefa do projeto</label><select id="qt-l" name="task_id" required><option value="">Escolha…</option>${list.map(t => html`<option value="${t.id}">${t.code} · ${t.title}${t.assignee_name ? ` (${t.assignee_name})` : ''}</option>`)}</select>
+        <span class="hint">Só tarefas principais; as subtarefas dela aparecem junto no mapa.</span></div>
+      ${d.items.length ? html`<div class="field"><span class="label req">Criar uma subtarefa para cada item do mapa (${d.items.length}) nesta tarefa?</span>
+        <div class="segmented" role="radiogroup" aria-label="Criar subtarefa por item?"><label><input type="radio" name="item_subtasks" value="sim">Sim<small>Cada uma fica com o primeiro responsável do item e acompanha as mudanças</small></label><label><input type="radio" name="item_subtasks" value="nao">Não<small>Só vincula a tarefa ao mapa</small></label></div></div>` : ''}` : html`<p class="muted">Nenhuma tarefa deste projeto disponível para vincular.</p>`,
+    submitLabel: 'Vincular',
+    onSubmit: x => {
+      if (!x.task_id) throw new Error('Escolha a tarefa.');
+      if (d.items.length && !x.item_subtasks) throw new Error('Responda se cria uma subtarefa para cada item (Sim ou Não).');
+      return api(`/projects/${d.project.id}/quotes/tasks/link`, { method: 'POST', body: { task_id: Number(x.task_id), item_subtasks: x.item_subtasks === 'sim' } });
+    },
+  });
+  if (r) { toast(r.created ? `Tarefa vinculada ao mapa com ${r.created} subtarefa(s) de item.` : 'Tarefa vinculada ao mapa.'); done(); }
+}
+
+// ---------- Curva ABC pelo código do orçamento ----------
+async function abcSheet(d, done) {
+  let file = null;
+  const p = sheet({
+    title: 'Importar curva ABC', wide: true,
+    body: html`<div class="field"><label class="req" for="qa-f">Planilha da curva ABC (.xlsx)</label><input type="file" id="qa-f" accept=".xlsx">
+        <span class="hint">Precisa ter a coluna do código do orçamento (CÓDIGO, CÓD, ITEM…) e a coluna da curva (CURVA, CLASSE ou ABC) com A, B ou C. Os itens do mapa são encontrados pelo código.</span></div>
+      <div id="qa-prev"></div>`,
+    submitLabel: 'Aplicar curva ABC',
+    onSubmit: async (x, form) => {
+      if (!file) throw new Error('Escolha a planilha.');
+      return api(`/projects/${d.project.id}/quotes/abc`, { method: 'POST', body: { file, overwrite: !!form.querySelector('#qa-ow')?.checked } });
+    },
+  });
+  const form = document.querySelector('.sheet-backdrop:last-child form');
+  form.querySelector('#qa-f').addEventListener('change', async e => {
+    const f = e.target.files[0];
+    const box = form.querySelector('#qa-prev');
+    file = null;
+    if (!f) { box.innerHTML = ''; return; }
+    box.innerHTML = '<p class="muted">Lendo a planilha…</p>';
+    const data = await new Promise((res, rej) => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.onerror = rej; rd.readAsDataURL(f); });
+    try {
+      const v = await api(`/projects/${d.project.id}/quotes/abc/preview`, { method: 'POST', body: { file: { name: f.name, data } } });
+      file = { name: f.name, data };
+      const li = l => html`<ul class="qa-list">${l.map(i => html`<li>${i.from ? html`<s>${i.from}</s> → ` : ''}<b>${i.to}</b> · ${i.code} · ${i.description}<small>${i.discipline}</small></li>`)}</ul>`;
+      box.innerHTML = html`<div class="notice">${icon('info')}<span>Aba <b>${v.sheet}</b> · código: <b>${v.code_column}</b> · curva: <b>${v.class_column}</b> · ${v.rows} linha(s) com curva.</span></div>
+        <ul class="qa-sum"><li><b>${v.fill}</b> item(ns) sem curva serão preenchidos</li><li><b>${v.change}</b> item(ns) já têm outra curva</li><li><b>${v.same}</b> já estão iguais</li>
+          <li><b>${v.not_found}</b> item(ns) com código que não está na planilha · <b>${v.no_code}</b> sem código no mapa</li>
+          ${v.conflicts.length ? html`<li class="qt-late">${v.conflicts.length} código(s) com curvas diferentes na planilha (ignorados): ${v.conflicts.slice(0, 10).join(', ')}</li>` : ''}</ul>
+        ${v.fill ? html`<details><summary>Ver os ${v.fill} a preencher</summary>${li(v.fill_list)}</details>` : ''}
+        ${v.change ? html`<details><summary>Ver os ${v.change} com curva diferente</summary>${li(v.change_list)}</details>
+          <label class="qa-ow"><input type="checkbox" id="qa-ow"> Também trocar a curva desses ${v.change} item(ns) pela da planilha</label>` : ''}
+        ${!v.fill && !v.change ? html`<p class="muted">Nada a alterar.</p>` : ''}`.toString();
+    } catch (ex) { box.innerHTML = ''; toast(ex.message, 'err'); }
+  });
+  const r = await p;
+  if (r) { toast(`Curva ABC: ${r.filled} preenchido(s)${r.changed ? `, ${r.changed} alterado(s)` : ''}${r.kept ? `, ${r.kept} mantido(s) como estavam` : ''}.`); done(); }
 }
 
 async function newSupplier(prefill = {}) {

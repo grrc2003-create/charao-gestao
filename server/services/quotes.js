@@ -2,8 +2,9 @@
 // evidência do envio, cobranças e propostas recebidas (preço por item, revisões e arquivo). Meta: 3 propostas por item.
 import { all, one, run, tx } from '../db.js';
 import { badRequest, forbidden, notFound, str, date, intOrNull } from '../lib/http.js';
-import { canAccessProject } from '../lib/permissions.js';
-import { audit } from './audit.js';
+import { canAccessProject, usersWithProjectAccess, userHasProjectAccess } from '../lib/permissions.js';
+import { audit, taskHistory } from './audit.js';
+import { createTask, listVisible, loadVisible, reassignTask } from './tasks.js';
 import { today } from './metrics.js';
 import { saveImageFromDataUrl, cleanFileName, deleteStored, readStored } from './files.js';
 import { readXlsxSheets } from '../lib/xlsx.js';
@@ -129,6 +130,17 @@ function loadMap(projectId) {
     if (!fups.has(f.request_id)) fups.set(f.request_id, []);
     fups.get(f.request_id).push(f);
   }
+  // Responsáveis por item (nenhum = sem responsável)
+  const owners = new Map();
+  for (const o of all(`SELECT o.item_id, u.id, u.name FROM quote_item_owners o JOIN quote_items i ON i.id = o.item_id JOIN users u ON u.id = o.user_id WHERE i.project_id = ? ORDER BY u.name COLLATE NOCASE`, projectId)) {
+    if (!owners.has(o.item_id)) owners.set(o.item_id, []);
+    owners.get(o.item_id).push({ id: o.id, name: o.name });
+  }
+  const itemTasks = new Map();
+  for (const x of all(`SELECT q.item_id, t.id, t.code, t.parent_id FROM quote_item_tasks q JOIN quote_items i ON i.id = q.item_id JOIN tasks t ON t.id = q.task_id WHERE i.project_id = ? AND t.cancelled_at IS NULL ORDER BY t.id`, projectId)) {
+    if (!itemTasks.has(x.item_id)) itemTasks.set(x.item_id, []);
+    itemTasks.get(x.item_id).push({ id: x.id, code: x.code, parent_id: x.parent_id });
+  }
   const reqs = requests.map(r => ({
     ...r, item_ids: reqItems.get(r.id) || [], overdue: r.status === 'enviada' && !!r.due_date && r.due_date < ref,
     files: files.get(r.id) || [], followups: fups.get(r.id) || [],
@@ -144,7 +156,7 @@ function loadMap(projectId) {
         price: p ? r2(p.price * (1 + factorOf(r.id))) : null, price_raw: p ? p.price : null, freight_unit: p ? r2(p.price * factorOf(r.id)) : 0 };
     });
     const got = offers.filter(o => o.price !== null).map(o => o.price);
-    return { ...it, offers, received: got.length, requested: offers.length, pending: offers.filter(o => o.status === 'enviada').length,
+    return { ...it, owners: owners.get(it.id) || [], tasks: itemTasks.get(it.id) || [], offers, received: got.length, requested: offers.length, pending: offers.filter(o => o.status === 'enviada').length,
       overdue: offers.filter(o => o.overdue).length, median: median(got), min: got.length ? Math.min(...got) : null };
   });
   return { items: its, requests: reqs };
@@ -170,7 +182,9 @@ export function projectQuotes(ctx, projectId) {
   const { items, requests } = loadMap(p.id);
   return { project: p, items, requests, summary: summarize(items, requests), target: TARGET, channels: CHANNELS,
     suppliers: all('SELECT id, name, cnpj, disciplines FROM suppliers WHERE active = 1 ORDER BY name COLLATE NOCASE').map(supplierView),
-    can_edit: !ctx.user.is_external, today: today() };
+    can_edit: !ctx.user.is_external, today: today(),
+    people: ctx.user.is_external ? [] : usersWithProjectAccess(p.id).map(u => ({ id: u.id, name: u.name, job_title: u.job_title || null })),
+    tasks: mapTasks(ctx, p.id) };
 }
 export function quotesSummary(ctx, projectId) {
   const p = project(ctx, projectId, { any: true });
@@ -197,7 +211,8 @@ function readItem(b) {
 export function saveItem(ctx, projectId, id, body, ip) {
   const p = project(ctx, projectId, { edit: true });
   const d = readItem(body || {});
-  let iid = id;
+  let iid = id, sub = null, synced = null;
+  tx(() => {
   if (id) {
     if (!one('SELECT id FROM quote_items WHERE id = ? AND project_id = ?', id, p.id)) throw notFound('Item não encontrado.');
     run(`UPDATE quote_items SET discipline=?, code=?, location=?, description=?, qty=?, unit=?, abc=?, notes=?, updated_at=datetime('now') WHERE id=?`, d.discipline, d.code, d.location, d.description, d.qty, d.unit, d.abc, d.notes, id);
@@ -206,8 +221,14 @@ export function saveItem(ctx, projectId, id, body, ip) {
     iid = Number(run('INSERT INTO quote_items (project_id, discipline, code, location, description, qty, unit, abc, notes, sort_order, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
       p.id, d.discipline, d.code, d.location, d.description, d.qty, d.unit, d.abc, d.notes, order, ctx.user.id).lastInsertRowid);
   }
-  audit(ctx.user.id, 'quote', p.id, id ? 'Item de cotação alterado' : 'Item de cotação incluído', { projeto: p.code, disciplina: d.discipline, item: d.description }, ip);
-  return { id: iid };
+  const ownerIds = Array.isArray(body?.owner_ids) ? readOwnerIds(p, body.owner_ids) : null;
+  if (ownerIds) writeOwners(ctx, p, [iid], ownerIds, 'set');
+  // Subtarefa na tarefa do mapa: só com o "Sim" explícito (a tela pergunta, sem resposta pré-marcada)
+  if (!id && body?.create_subtask === true) sub = itemSubtask(ctx, p, iid, intOrNull(body.task_id));
+  if (id) synced = syncItemSubtasks(ctx, p, [iid]);
+  });
+  audit(ctx.user.id, 'quote', p.id, id ? 'Item de cotação alterado' : 'Item de cotação incluído', { projeto: p.code, disciplina: d.discipline, item: d.description, subtarefa: sub?.code }, ip);
+  return { id: iid, subtask: sub, synced };
 }
 export function deleteItem(ctx, projectId, id, ip) {
   const p = project(ctx, projectId, { edit: true });
@@ -216,6 +237,274 @@ export function deleteItem(ctx, projectId, id, ip) {
   run('DELETE FROM quote_items WHERE id = ?', id);
   audit(ctx.user.id, 'quote', p.id, 'Item de cotação excluído', { projeto: p.code, item: it.description }, ip);
   return { ok: true };
+}
+
+// ---------- Subtarefa por item na tarefa vinculada ao mapa ----------
+// Responsável da subtarefa = primeiro responsável do item (mesma ordem da lista de pessoas); sem responsável = responsável da tarefa principal
+const ownersOf = itemId => all(`SELECT u.id, u.name FROM quote_item_owners o JOIN users u ON u.id = o.user_id WHERE o.item_id = ? ORDER BY u.is_external, u.name`, itemId);
+const ownersLine = owners => `Responsáveis pelo item: ${owners.length ? owners.map(o => o.name).join(', ') : 'sem responsável'}`;
+function itemDescription(p, it, owners) {
+  const info = [`Disciplina: ${it.discipline}`, it.code ? `Código do orçamento: ${it.code}` : '', it.location ? `Local: ${it.location}` : '',
+    it.qty != null ? `Quantidade: ${String(it.qty).replace('.', ',')}${it.unit ? ` ${it.unit}` : ''}` : '', it.abc ? `Curva ABC: ${it.abc}` : '', ownersLine(owners)].filter(Boolean);
+  return [`Obter ${TARGET} propostas para o item do mapa de cotações de ${p.code}: ${it.description}`, ...info].join('\n');
+}
+function pickMapTask(ctx, p, taskId) {
+  const linked = mapTasks(ctx, p.id);
+  if (!linked.length) throw badRequest('Este mapa não tem tarefa vinculada para receber a subtarefa.');
+  const t = taskId ? linked.find(x => x.id === taskId) : linked.length === 1 ? linked[0] : null;
+  if (!t) throw badRequest(taskId ? 'A tarefa escolhida não está vinculada a este mapa.' : 'Escolha em qual tarefa do mapa criar a subtarefa.');
+  if (t.eff_status === 'concluida') throw badRequest(`A tarefa ${t.code} já está concluída: escolha outra ou responda "Não".`);
+  return t;
+}
+function createItemSubtask(ctx, p, t, it) {
+  const owners = ownersOf(it.id);
+  const sid = createTask(ctx, { parent_id: t.id, title: `Cotar item · ${it.description}`.slice(0, 160), due_date: t.due_date,
+    assignee_id: owners[0]?.id || t.assignee_id || ctx.user.id, description: itemDescription(p, it, owners) });
+  run('INSERT INTO quote_item_tasks (item_id, task_id, created_by) VALUES (?,?,?)', it.id, sid, ctx.user.id);
+  return { id: sid, code: one('SELECT code FROM tasks WHERE id = ?', sid).code, parent_code: t.code };
+}
+function itemSubtask(ctx, p, itemId, taskId) {
+  return createItemSubtask(ctx, p, pickMapTask(ctx, p, taskId), one('SELECT * FROM quote_items WHERE id = ?', itemId));
+}
+// Uma subtarefa para cada item do mapa que ainda não tem subtarefa nesta tarefa
+function createAllItemSubtasks(ctx, p, t) {
+  const have = new Set(all('SELECT q.item_id FROM quote_item_tasks q JOIN tasks s ON s.id = q.task_id WHERE s.parent_id = ? AND s.cancelled_at IS NULL', t.id).map(x => x.item_id));
+  let n = 0;
+  for (const it of all('SELECT * FROM quote_items WHERE project_id = ? ORDER BY discipline COLLATE NOCASE, sort_order, id', p.id)) {
+    if (have.has(it.id)) continue;
+    createItemSubtask(ctx, p, t, it);
+    n++;
+  }
+  return n;
+}
+// Responsáveis do item mudaram: atualiza as subtarefas do item (responsável e a linha da descrição).
+// Só as abertas ou em andamento; concluídas, em conferência e canceladas ficam como estão.
+function syncItemSubtasks(ctx, p, itemIds) {
+  const out = { changed: 0, skipped: 0 };
+  for (const iid of itemIds) {
+    const subs = all(`SELECT s.id, s.assignee_id, s.status, s.description, s.parent_id, pt.assignee_id AS parent_assignee FROM quote_item_tasks q JOIN tasks s ON s.id = q.task_id
+      LEFT JOIN tasks pt ON pt.id = s.parent_id WHERE q.item_id = ? AND s.cancelled_at IS NULL`, iid);
+    if (!subs.length) continue;
+    const owners = ownersOf(iid);
+    for (const st of subs) {
+      if (!['aberta', 'em_andamento'].includes(st.status)) { out.skipped++; continue; }
+      const desc = /Responsáveis pelo item: .*/.test(st.description || '') ? st.description.replace(/Responsáveis pelo item: .*/, ownersLine(owners)) : `${st.description || ''}
+${ownersLine(owners)}`.trim();
+      if (desc !== st.description) run(`UPDATE tasks SET description = ?, updated_at = datetime('now') WHERE id = ?`, desc, st.id);
+      const target = owners[0]?.id || st.parent_assignee;
+      if (target && target !== st.assignee_id) {
+        try { reassignTask(ctx, st.id, { assignee_id: target, note: 'Responsáveis do item alterados no mapa de cotações' }); out.changed++; } catch { out.skipped++; }
+      } else if (desc !== st.description) out.changed++;
+    }
+  }
+  return out;
+}
+
+// ---------- Responsáveis por item ----------
+function readOwnerIds(p, list) {
+  const ids = [...new Set((Array.isArray(list) ? list : []).map(Number).filter(Boolean))].slice(0, 50);
+  for (const uid of ids) if (!userHasProjectAccess(uid, p.id)) throw badRequest('Há responsável sem acesso a este projeto.');
+  return ids;
+}
+// mode: set (substitui), add (acrescenta), remove (retira estes), clear (deixa sem responsável)
+function writeOwners(ctx, p, itemIds, userIds, mode) {
+  for (const iid of itemIds) {
+    if (mode === 'set' || mode === 'clear') run('DELETE FROM quote_item_owners WHERE item_id = ?', iid);
+    if (mode === 'remove') { for (const uid of userIds) run('DELETE FROM quote_item_owners WHERE item_id = ? AND user_id = ?', iid, uid); continue; }
+    if (mode !== 'clear') for (const uid of userIds) run('INSERT OR IGNORE INTO quote_item_owners (item_id, user_id, created_by) VALUES (?,?,?)', iid, uid, ctx.user.id);
+  }
+}
+export function setOwners(ctx, projectId, body, ip) {
+  const p = project(ctx, projectId, { edit: true });
+  const b = body || {};
+  const mode = ['set', 'add', 'remove', 'clear'].includes(b.mode) ? b.mode : 'set';
+  const ids = [...new Set((Array.isArray(b.item_ids) ? b.item_ids : []).map(Number).filter(Boolean))];
+  if (!ids.length) throw badRequest('Escolha os itens.');
+  const valid = all(`SELECT id FROM quote_items WHERE project_id = ? AND id IN (${ids.map(() => '?').join(',')})`, p.id, ...ids).map(r => r.id);
+  if (valid.length !== ids.length) throw badRequest('Há itens que não são deste projeto.');
+  const users = mode === 'clear' ? [] : readOwnerIds(p, b.user_ids);
+  if (mode !== 'clear' && mode !== 'set' && !users.length) throw badRequest('Escolha os responsáveis.');
+  const synced = tx(() => { writeOwners(ctx, p, valid, users, mode); return syncItemSubtasks(ctx, p, valid); });
+  const names = users.length ? all(`SELECT name FROM users WHERE id IN (${users.map(() => '?').join(',')}) ORDER BY name`, ...users).map(u => u.name) : [];
+  const label = mode === 'clear' || (mode === 'set' && !users.length) ? 'Itens de cotação sem responsável' : mode === 'remove' ? 'Responsáveis retirados de itens de cotação' : 'Responsáveis definidos em itens de cotação';
+  audit(ctx.user.id, 'quote', p.id, label, { projeto: p.code, itens: valid.length, responsaveis: names.length ? names : undefined }, ip);
+  return { ok: true, items: valid.length, synced };
+}
+
+// ---------- Tarefa do mapa de cotações (uma subtarefa por responsável) ----------
+const taskBrief = t => ({ id: t.id, code: t.code, title: t.title, eff_status: t.eff_status, assignee_id: t.assignee_id, assignee_name: t.assignee_name, due_date: t.due_date, parent_id: t.parent_id });
+function mapTasks(ctx, projectId) {
+  const ids = all('SELECT task_id FROM quote_task_links WHERE project_id = ? ORDER BY created_at, task_id', projectId).map(x => x.task_id);
+  if (!ids.length) return [];
+  const qs = ids.map(() => '?').join(',');
+  const rows = listVisible(ctx, `WHERE t.id IN (${qs}) OR t.parent_id IN (${qs})`, ...ids, ...ids);
+  return ids.map(id => rows.find(t => t.id === id)).filter(Boolean).map(t => ({ ...taskBrief(t),
+    subtasks: rows.filter(x => x.parent_id === t.id).map(taskBrief).sort((a, b) => a.code.localeCompare(b.code)) }));
+}
+// Descrição da subtarefa: os itens do mapa sob a responsabilidade da pessoa
+function itemsText(p, userId) {
+  const its = all(`SELECT i.discipline, i.code, i.description FROM quote_items i JOIN quote_item_owners o ON o.item_id = i.id WHERE i.project_id = ? AND o.user_id = ?
+    ORDER BY i.discipline COLLATE NOCASE, i.sort_order, i.id`, p.id, userId);
+  let txt = `Cotar os itens do mapa de cotações de ${p.code} sob sua responsabilidade (meta: ${TARGET} propostas por item):`;
+  let n = 0;
+  for (const i of its) {
+    const line = `\n- ${i.discipline}${i.code ? ` · ${i.code}` : ''} · ${i.description}`;
+    if (txt.length + line.length > 4800) { txt += `\n… e mais ${its.length - n} item(ns): veja o mapa de cotações.`; break; }
+    txt += line; n++;
+  }
+  if (!its.length) txt += '\n(nenhum item vinculado a esta pessoa no momento)';
+  return { text: txt, count: its.length };
+}
+function addSubtasks(ctx, p, parentId, userIds, due) {
+  const have = new Set(all('SELECT assignee_id FROM tasks WHERE parent_id = ? AND cancelled_at IS NULL', parentId).map(x => x.assignee_id));
+  let n = 0;
+  for (const uid of userIds) {
+    if (have.has(uid)) continue;
+    const u = one('SELECT name FROM users WHERE id = ?', uid);
+    const { text, count } = itemsText(p, uid);
+    createTask(ctx, { parent_id: parentId, title: `Cotações · ${u.name} (${count} ${count === 1 ? 'item' : 'itens'})`.slice(0, 160), description: text, due_date: due, assignee_id: uid });
+    n++;
+  }
+  return n;
+}
+// Cria a tarefa do mapa. As subtarefas só são criadas para as pessoas marcadas (nada marcado de início na tela).
+export function createMapTask(ctx, projectId, body, ip) {
+  const p = project(ctx, projectId, { edit: true });
+  const b = body || {};
+  const users = readOwnerIds(p, b.user_ids);
+  const due = date(b.due_date, 'Prazo');
+  const title = str(b.title, { max: 160, label: 'Título' }) || `Cotações do mapa · ${p.code}`;
+  const id = tx(() => {
+    const tid = createTask(ctx, { project_id: p.id, title, due_date: due, assignee_id: intOrNull(b.assignee_id) || ctx.user.id, priority: b.priority,
+      description: str(b.description, { max: 5000, label: 'Descrição' }) || `Acompanhar o mapa de cotações de ${p.code} · ${p.name} até a meta de ${TARGET} propostas por item.` });
+    run('INSERT INTO quote_task_links (project_id, task_id, created_by) VALUES (?,?,?)', p.id, tid, ctx.user.id);
+    taskHistory(tid, ctx.user.id, 'Vinculada ao mapa de cotações', `${p.code} · ${p.name}`);
+    if (b.item_subtasks === true) createAllItemSubtasks(ctx, p, mapTasks(ctx, p.id).find(x => x.id === tid));
+    else addSubtasks(ctx, p, tid, users, due);
+    return tid;
+  });
+  audit(ctx.user.id, 'quote', p.id, 'Tarefa do mapa de cotações criada', { projeto: p.code, tarefa: one('SELECT code FROM tasks WHERE id = ?', id)?.code, subtarefas: b.item_subtasks === true ? 'uma por item' : users.length }, ip);
+  return { id };
+}
+function linkedTask(ctx, p, taskId) {
+  if (!one('SELECT 1 FROM quote_task_links WHERE project_id = ? AND task_id = ?', p.id, taskId)) throw notFound('Tarefa não vinculada a este mapa.');
+  return loadVisible(ctx, taskId);
+}
+export function mapTaskSubtasks(ctx, projectId, taskId, body, ip) {
+  const p = project(ctx, projectId, { edit: true });
+  const t = linkedTask(ctx, p, taskId);
+  if (t.cancelled_at) throw badRequest('Tarefa cancelada.');
+  const users = readOwnerIds(p, body?.user_ids);
+  if (!users.length) throw badRequest('Marque as pessoas que vão receber subtarefa.');
+  const n = tx(() => addSubtasks(ctx, p, t.id, users, date(body?.due_date, 'Prazo') || t.due_date));
+  audit(ctx.user.id, 'quote', p.id, 'Subtarefas incluídas na tarefa do mapa de cotações', { projeto: p.code, tarefa: t.code, subtarefas: n }, ip);
+  return { ok: true, created: n };
+}
+// Subtarefas dos itens que ainda não têm subtarefa numa tarefa já vinculada
+export function mapTaskItemSubtasks(ctx, projectId, taskId, ip) {
+  const p = project(ctx, projectId, { edit: true });
+  const t = linkedTask(ctx, p, taskId);
+  if (t.cancelled_at) throw badRequest('Tarefa cancelada.');
+  if (t.status === 'concluida') throw badRequest(`A tarefa ${t.code} já está concluída.`);
+  const n = tx(() => createAllItemSubtasks(ctx, p, mapTasks(ctx, p.id).find(x => x.id === t.id)));
+  audit(ctx.user.id, 'quote', p.id, 'Subtarefas por item criadas na tarefa do mapa de cotações', { projeto: p.code, tarefa: t.code, subtarefas: n }, ip);
+  return { ok: true, created: n };
+}
+// Vincula uma tarefa já existente do projeto (principal) ao mapa
+export function linkMapTask(ctx, projectId, body, ip) {
+  const p = project(ctx, projectId, { edit: true });
+  const t = loadVisible(ctx, intOrNull(body?.task_id));
+  if (t.project_id !== p.id) throw badRequest('A tarefa precisa ser deste projeto.');
+  if (t.parent_id) throw badRequest('Vincule a tarefa principal (as subtarefas vêm junto).');
+  if (t.cancelled_at) throw badRequest('Tarefa cancelada.');
+  let created = 0;
+  tx(() => {
+    const res = run('INSERT OR IGNORE INTO quote_task_links (project_id, task_id, created_by) VALUES (?,?,?)', p.id, t.id, ctx.user.id);
+    if (res.changes) taskHistory(t.id, ctx.user.id, 'Vinculada ao mapa de cotações', `${p.code} · ${p.name}`);
+    // Subtarefa por item: só com o "Sim" explícito
+    if (body?.item_subtasks === true) created = createAllItemSubtasks(ctx, p, mapTasks(ctx, p.id).find(x => x.id === t.id));
+    if (res.changes || created) audit(ctx.user.id, 'quote', p.id, 'Tarefa vinculada ao mapa de cotações', { projeto: p.code, tarefa: t.code, subtarefas_por_item: created || undefined }, ip);
+  });
+  return { ok: true, created };
+}
+// Desfaz só o vínculo (a tarefa continua existindo)
+export function unlinkMapTask(ctx, projectId, taskId, ip) {
+  const p = project(ctx, projectId, { edit: true });
+  const t = linkedTask(ctx, p, taskId);
+  run('DELETE FROM quote_task_links WHERE project_id = ? AND task_id = ?', p.id, t.id);
+  taskHistory(t.id, ctx.user.id, 'Vínculo com o mapa de cotações removido', `${p.code} · ${p.name}`);
+  audit(ctx.user.id, 'quote', p.id, 'Vínculo de tarefa com o mapa de cotações removido', { projeto: p.code, tarefa: t.code }, ip);
+  return { ok: true };
+}
+// Tarefas principais do projeto que podem ser vinculadas
+export function linkableMapTasks(ctx, projectId) {
+  const p = project(ctx, projectId, { edit: true });
+  const linked = new Set(all('SELECT task_id FROM quote_task_links WHERE project_id = ?', p.id).map(x => x.task_id));
+  return listVisible(ctx, 'WHERE t.project_id = ? AND t.parent_id IS NULL', p.id).filter(t => !linked.has(t.id)).map(taskBrief).sort((a, b) => a.code.localeCompare(b.code));
+}
+
+// ---------- Curva ABC pelo código do orçamento ----------
+// Planilha com uma coluna de código e uma coluna com a classe (A, B ou C). A coluna de código escolhida é a que mais
+// encontra itens do mapa; itens com o mesmo código recebem a mesma curva.
+const ABC_CODE = ['CODIGO', 'COD', 'COD.', 'COD ORC', 'COD. ORC', 'COD ORC.', 'COD. ORC.', 'COD ORCAMENTO', 'CODIGO ORCAMENTO', 'CODIGO DO ORCAMENTO', 'CODIGO DO ITEM', 'COD ITEM', 'COD. ITEM', 'ITEM', 'REFERENCIA', 'REF', 'REF.'];
+const ABC_CLASS = ['CURVA', 'CURVA ABC', 'CLASSE', 'CLASSE ABC', 'ABC', 'CLASSIFICACAO', 'CLASSIFICACAO ABC', 'FAIXA', 'FAIXA ABC'];
+const codeKey = v => norm(v).replace(/\s+/g, '');
+const abcOf = v => { const m = /^(?:CLASSE|CURVA|FAIXA)?\s*([ABC])$/.exec(norm(v)); return m ? m[1] : null; };
+function abcPlan(p, file) {
+  if (!file?.data) throw badRequest('Envie a planilha da curva ABC (.xlsx).');
+  let sheets;
+  try { sheets = readXlsxSheets(Buffer.from(String(file.data).replace(/^data:[^,]*,/, ''), 'base64')); } catch { throw badRequest('Não foi possível ler a planilha (.xlsx).'); }
+  const items = all('SELECT id, discipline, code, description, abc FROM quote_items WHERE project_id = ?', p.id);
+  const byCode = new Map();
+  for (const it of items) { const k = it.code ? codeKey(it.code) : ''; if (!k) continue; if (!byCode.has(k)) byCode.set(k, []); byCode.get(k).push(it); }
+  let best = null;
+  for (const sh of sheets) {
+    const rows = sh.rows || [];
+    for (let hi = 0; hi < Math.min(rows.length, 40); hi++) {
+      const H = (rows[hi] || []).map(c => norm(c).replace(/\s+/g, ' '));
+      const cClass = H.findIndex(h => ABC_CLASS.includes(h));
+      if (cClass < 0) continue;
+      const codeCols = H.map((h, i) => (ABC_CODE.includes(h) ? i : -1)).filter(i => i >= 0);
+      for (const cCode of codeCols) {
+        const map = new Map(), conflicts = new Set();
+        let read = 0;
+        for (let i = hi + 1; i < rows.length; i++) {
+          const r = rows[i] || [];
+          const k = codeKey(r[cCode]), c = abcOf(r[cClass]);
+          if (!k || !c) continue;
+          read++;
+          if (map.has(k) && map.get(k) !== c) conflicts.add(k); else map.set(k, c);
+        }
+        const hits = [...map.keys()].filter(k => byCode.has(k)).length;
+        if (!best || hits > best.hits || (hits === best.hits && read > best.read)) best = { sheet: sh.name, codeCol: String(rows[hi][cCode]).trim(), classCol: String(rows[hi][cClass]).trim(), map, conflicts, read, hits };
+      }
+    }
+  }
+  if (!best) throw badRequest('Não encontrei na planilha uma coluna de código (CÓDIGO, CÓD, ITEM…) junto com a coluna da curva (CURVA, CLASSE ou ABC).');
+  const fill = [], change = [], same = [];
+  for (const [k, list] of byCode) {
+    const c = best.map.get(k);
+    if (!c || best.conflicts.has(k)) continue;
+    for (const it of list) (it.abc === c ? same : it.abc ? change : fill).push({ id: it.id, discipline: it.discipline, code: it.code, description: it.description, from: it.abc, to: c });
+  }
+  const noCode = items.filter(i => !i.code || !codeKey(i.code)).length;
+  const notFound = items.filter(i => i.code && codeKey(i.code) && !best.map.has(codeKey(i.code))).length;
+  return { sheet: best.sheet, code_column: best.codeCol, class_column: best.classCol, rows: best.read, fill, change, same,
+    conflicts: [...best.conflicts].filter(k => byCode.has(k)).map(k => byCode.get(k)[0].code), no_code: noCode, not_found: notFound, items: items.length };
+}
+export function abcPreview(ctx, projectId, body) {
+  const p = project(ctx, projectId, { edit: true });
+  const x = abcPlan(p, body?.file);
+  return { ...x, fill: x.fill.length, change: x.change.length, same: x.same.length, fill_list: x.fill.slice(0, 200), change_list: x.change.slice(0, 200) };
+}
+export function abcApply(ctx, projectId, body, ip) {
+  const p = project(ctx, projectId, { edit: true });
+  const x = abcPlan(p, body?.file);
+  const overwrite = body?.overwrite === true;
+  const list = overwrite ? [...x.fill, ...x.change] : x.fill;
+  tx(() => { for (const it of list) run(`UPDATE quote_items SET abc = ?, updated_at = datetime('now') WHERE id = ?`, it.to, it.id); });
+  audit(ctx.user.id, 'quote', p.id, 'Curva ABC importada pelo código do orçamento', { projeto: p.code, preenchidos: x.fill.length, alterados: overwrite ? x.change.length : 0, mantidos: overwrite ? 0 : x.change.length }, ip);
+  return { filled: x.fill.length, changed: overwrite ? x.change.length : 0, kept: overwrite ? 0 : x.change.length };
 }
 
 // ---------- Solicitações ----------

@@ -3798,6 +3798,80 @@ async function main() {
     ok(qFo(qF1).price === 1000 && qFo(qF1).revision === 1 && qFm.requests.find(r => r.id === qFR).freight === 0, 'revisão sem frete: vale o frete da revisão mais recente');
     await qA('DELETE', `/quote-requests/${qFR}`);
     for (const id of [qF1, qF2]) await qA('DELETE', `/projects/${qP}/quotes/items/${id}`);
+    // Responsáveis por item, filtro "sem responsável", tarefa do mapa (uma subtarefa por responsável) e curva ABC pelo código
+    {
+      const oI1 = (await qA('POST', `/projects/${qP}/quotes/items`, { discipline: 'Teste Resp', code: 'R-01', description: 'Item fictício um' })).data.id;
+      const oI2 = (await qA('POST', `/projects/${qP}/quotes/items`, { discipline: 'Teste Resp', code: 'r 02', description: 'Item fictício dois', abc: 'C' })).data.id;
+      const oI3 = (await qA('POST', `/projects/${qP}/quotes/items`, { discipline: 'Teste Resp', code: 'R-03', description: 'Item fictício três', abc: 'B' })).data.id;
+      let oM = (await qA('GET', `/projects/${qP}/quotes`)).data;
+      const [pA, pB] = oM.people;
+      ok(oM.people.length >= 2 && oM.items.find(i => i.id === oI1).owners.length === 0, 'item novo começa sem responsável; pessoas do projeto disponíveis');
+      ok((await qA('POST', `/projects/${qP}/quotes/owners`, { item_ids: [oI1, oI2], user_ids: [pA.id], mode: 'add' })).status === 200, 'responsável definido em vários itens');
+      ok((await qA('POST', `/projects/${qP}/quotes/owners`, { item_ids: [oI2], user_ids: [pB.id], mode: 'add' })).status === 200, 'segundo responsável acrescentado ao item');
+      ok((await qA('PUT', `/projects/${qP}/quotes/items/${oI3}`, { discipline: 'Teste Resp', code: 'R-03', description: 'Item fictício três', abc: 'B', owner_ids: [pB.id] })).status === 200, 'responsável escolhido ao editar o item');
+      ok((await qA('POST', `/projects/${qP}/quotes/owners`, { item_ids: [oI1], user_ids: [999999], mode: 'add' })).status === 400, 'responsável precisa ter acesso ao projeto');
+      oM = (await qA('GET', `/projects/${qP}/quotes`)).data;
+      const own = id => oM.items.find(i => i.id === id).owners.map(o => o.id).sort();
+      ok(own(oI1).join() === String(pA.id) && own(oI2).length === 2 && own(oI3).join() === String(pB.id), 'responsáveis por item gravados');
+      await qA('POST', `/projects/${qP}/quotes/owners`, { item_ids: [oI3], mode: 'clear' });
+      oM = (await qA('GET', `/projects/${qP}/quotes`)).data;
+      ok(own(oI3).length === 0, 'item volta a ficar sem responsável');
+      // Tarefa do mapa: subtarefas só para quem foi marcado
+      const oT = (await qA('POST', `/projects/${qP}/quotes/tasks`, { due_date: '2099-12-31', user_ids: [pA.id, pB.id] })).data.id;
+      oM = (await qA('GET', `/projects/${qP}/quotes`)).data;
+      const oTk = oM.tasks.find(t => t.id === oT);
+      ok(oTk && oTk.subtasks.length === 2 && oTk.subtasks.some(st => st.assignee_id === pA.id) && oTk.subtasks.some(st => st.assignee_id === pB.id), 'tarefa do mapa criada com uma subtarefa por responsável marcado');
+      const oSubA = (await qA('GET', `/tasks/${oTk.subtasks.find(st => st.assignee_id === pA.id).id}`)).data;
+      ok(/Item fictício um/.test(oSubA.task?.description || oSubA.description || '') && /2 itens/.test(oSubA.task?.title || oSubA.title || ''), 'subtarefa leva a lista dos itens da pessoa');
+      ok((await qA('POST', `/projects/${qP}/quotes/tasks/${oT}/subtasks`, { user_ids: [pA.id] })).data.created === 0, 'não repete subtarefa para quem já tem');
+      const oT0 = (await qA('POST', `/projects/${qP}/quotes/tasks`, { user_ids: [] })).data.id;
+      ok((await qA('GET', `/projects/${qP}/quotes`)).data.tasks.find(t => t.id === oT0).subtasks.length === 0, 'sem ninguém marcado, nenhuma subtarefa é criada');
+      ok((await qA('DELETE', `/projects/${qP}/quotes/tasks/${oT0}`)).status === 200 && !(await qA('GET', `/projects/${qP}/quotes`)).data.tasks.some(t => t.id === oT0)
+        && (await qA('GET', `/tasks/${oT0}`)).status === 200, 'desvincular tira do mapa sem excluir a tarefa');
+      ok((await qA('GET', `/projects/${qP}/quotes/tasks/linkable`)).data.some(t => t.id === oT0) && (await qA('POST', `/projects/${qP}/quotes/tasks/link`, { task_id: oT0 })).status === 200
+        && (await qA('GET', `/projects/${qP}/quotes`)).data.tasks.some(t => t.id === oT0), 'tarefa existente vinculada ao mapa');
+      // Item novo: subtarefa na tarefa do mapa só com o "Sim" explícito
+      const oNs = (await qA('POST', `/projects/${qP}/quotes/items`, { discipline: 'Teste Resp', description: 'Item fictício sem subtarefa' })).data;
+      ok(oNs.id && !oNs.subtask, 'sem a resposta "Sim", incluir o item não cria subtarefa');
+      ok((await qA('POST', `/projects/${qP}/quotes/items`, { discipline: 'Teste Resp', description: 'Item fictício x', create_subtask: true })).status === 400
+        && !(await qA('GET', `/projects/${qP}/quotes`)).data.items.some(i => i.description === 'Item fictício x'), 'com duas tarefas no mapa, exige escolher a tarefa (e não grava o item)');
+      const oSi = (await qA('POST', `/projects/${qP}/quotes/items`, { discipline: 'Teste Resp', code: 'R-04', description: 'Item fictício com subtarefa', owner_ids: [pB.id, pA.id], create_subtask: true, task_id: oT })).data;
+      const oSt = (await qA('GET', `/tasks/${oSi.subtask?.id}`)).data;
+      ok(oSi.subtask && oSt.parent_id === oT && oSt.assignee_id === pA.id && /Item fictício com subtarefa/.test(oSt.title) && /R-04/.test(oSt.description), 'subtarefa do item criada na tarefa escolhida, com o primeiro responsável (na ordem da lista de pessoas)');
+      ok((await qA('GET', `/projects/${qP}/quotes`)).data.items.find(i => i.id === oSi.id).tasks.some(t => t.id === oSi.subtask.id), 'item mostra a subtarefa criada');
+      for (const id of [oNs.id, oSi.id]) await qA('DELETE', `/projects/${qP}/quotes/items/${id}`);
+      ok((await qA('GET', `/tasks/${oSi.subtask.id}`)).status === 200, 'excluir o item não exclui a subtarefa');
+      // Mapa já com itens: subtarefa por item na tarefa vinculada, acompanhando os responsáveis do item
+      const oNItems = (await qA('GET', `/projects/${qP}/quotes`)).data.items.length;
+      const oPar = (await qA('GET', `/tasks/${oT0}`)).data;
+      ok((await qA('POST', `/projects/${qP}/quotes/tasks/${oT0}/item-subtasks`, {})).data.created === oNItems, 'uma subtarefa criada para cada item do mapa na tarefa vinculada');
+      ok((await qA('POST', `/projects/${qP}/quotes/tasks/${oT0}/item-subtasks`, {})).data.created === 0, 'não repete subtarefa de item que já tem');
+      const subOf = async iid => { const it = (await qA('GET', `/projects/${qP}/quotes`)).data.items.find(i => i.id === iid); return (await qA('GET', `/tasks/${it.tasks.find(x => x.parent_id === oT0).id}`)).data; };
+      ok((await subOf(oI3)).assignee_id === oPar.assignee_id && (await subOf(oI1)).assignee_id === pA.id, 'subtarefa do item fica com o responsável do item (sem responsável: o da tarefa principal)');
+      const oSy = (await qA('POST', `/projects/${qP}/quotes/owners`, { item_ids: [oI3], user_ids: [pB.id], mode: 'set' })).data;
+      const oS3 = await subOf(oI3);
+      ok(oSy.synced.changed >= 1 && oS3.assignee_id === pB.id && oS3.description.includes(`Responsáveis pelo item: ${pB.name}`), 'trocar o responsável do item atualiza a subtarefa (responsável e descrição)');
+      await qA('POST', `/projects/${qP}/quotes/owners`, { item_ids: [oI3], mode: 'clear' });
+      ok((await subOf(oI3)).assignee_id === oPar.assignee_id && (await subOf(oI3)).description.includes('Responsáveis pelo item: sem responsável'), 'item sem responsável: subtarefa volta para o responsável da tarefa principal');
+      const oT2 = (await qA('POST', `/projects/${qP}/quotes/tasks`, { item_subtasks: true })).data.id;
+      ok((await qA('GET', `/projects/${qP}/quotes`)).data.tasks.find(t => t.id === oT2).subtasks.length === oNItems, 'criar a tarefa do mapa com "uma subtarefa por item"');
+      // Curva ABC pelo código do orçamento (planilha fictícia; código sem diferença de espaços/maiúsculas)
+      const oX = writeXlsx([{ name: 'Curva ABC', rows: [['CURVA ABC FICTÍCIA'], ['ITEM', 'CÓDIGO', 'DESCRIÇÃO', 'TOTAL', 'CLASSE'], ['1.1', 'R-01', 'x', 900, 'A'], ['1.2', 'R 02', 'y', 50, 'B'], ['1.3', 'R-03', 'z', 10, 'B'], ['1.4', 'Z-99', 'w', 5, 'C']] }]).toString('base64');
+      const oPv = (await qA('POST', `/projects/${qP}/quotes/abc/preview`, { file: { name: 'abc.xlsx', data: oX } })).data;
+      ok(oPv.code_column === 'CÓDIGO' && oPv.class_column === 'CLASSE' && oPv.fill === 1 && oPv.change === 1 && oPv.same === 1, 'prévia da curva ABC: acha a coluna do código e separa preencher / diferente / igual');
+      ok((await qA('POST', `/projects/${qP}/quotes/abc`, { file: { name: 'abc.xlsx', data: oX } })).data.filled === 1, 'curva ABC aplicada nos itens sem curva');
+      oM = (await qA('GET', `/projects/${qP}/quotes`)).data;
+      const abc = id => oM.items.find(i => i.id === id).abc;
+      ok(abc(oI1) === 'A' && abc(oI2) === 'C' && abc(oI3) === 'B', 'curva já preenchida diferente é mantida sem a opção de trocar');
+      await qA('POST', `/projects/${qP}/quotes/abc`, { file: { name: 'abc.xlsx', data: oX }, overwrite: true });
+      ok((await qA('GET', `/projects/${qP}/quotes`)).data.items.find(i => i.id === oI2).abc === 'B', 'com a opção marcada, troca a curva pela da planilha');
+      ok((await qA('POST', `/projects/${qP}/quotes/abc/preview`, { file: { name: 'x.xlsx', data: writeXlsx([{ name: 'A', rows: [['NADA', 'AQUI']] }]).toString('base64') } })).status === 400, 'planilha sem coluna de código e curva é recusada');
+      // limpeza da parte de responsáveis/tarefa
+      const oAll = (await qA('GET', `/projects/${qP}/quotes`)).data.tasks;
+      for (const t of oAll) { for (const st of t.subtasks) await qA('DELETE', `/tasks/${st.id}`, { reason: 'Teste automático' }); await qA('DELETE', `/tasks/${t.id}`, { reason: 'Teste automático' }); }
+      for (const id of [oI1, oI2, oI3]) await qA('DELETE', `/projects/${qP}/quotes/items/${id}`);
+      ok(!(await qA('GET', `/projects/${qP}/quotes`)).data.tasks.length, 'tarefas de teste do mapa excluídas');
+    }
     // limpeza
     for (const it of qM2.items) await qA('DELETE', `/projects/${qP}/quotes/items/${it.id}`);
     for (const r of qM2.requests) await qA('DELETE', `/quote-requests/${r.id}`);

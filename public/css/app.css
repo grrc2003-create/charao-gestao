@@ -4092,6 +4092,30 @@ a.qt-kpi:hover { transform: translateY(-1px); box-shadow: 0 0 0 2px var(--q) ins
 .qt-empty { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 .qt-filter { display: flex; align-items: center; gap: 8px; }
 .qt-filter .btn { margin-left: auto; }
+/* Cotações: filtros (propostas e responsável), responsáveis por item, tarefa do mapa e curva ABC */
+.qt-fbar .card-body { display: grid; gap: 10px; }
+.qt-frow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.qt-flabel { font-size: 12.5px; font-weight: 600; color: var(--ink-2); min-width: 150px; }
+.qt-frow select { max-width: 100%; min-width: 0; flex: 0 1 280px; }
+.qt-frow .chip b { font-size: 11.5px; font-weight: 650; opacity: .75; }
+.qt-items td small.qt-own { display: flex; align-items: center; gap: 4px; color: var(--ink-2); }
+.qt-own svg { width: 12px; height: 12px; flex: none; }
+.qt-items td small.qt-own.is-none { color: var(--muted); font-style: italic; }
+.qk-tlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.qk-tlist li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 6px 10px; font-size: 13.5px; }
+.qk-tlist li.qk-sub { margin-left: 18px; font-size: 13px; }
+.qk-tlist a { min-width: 0; overflow-wrap: anywhere; }
+.qk-meta { display: inline-flex; align-items: center; gap: 8px; }
+.qk-meta small { color: var(--muted); font-size: 12px; }
+.qk-tfoot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin: 6px 0 12px; }
+.qt-tasks .card-head { flex-wrap: wrap; }
+.qt-tasks .card-head .qt-it-acts { margin-left: auto; }
+.qa-sum { margin: 8px 0; padding-left: 18px; font-size: 13.5px; display: grid; gap: 2px; }
+.qa-list { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; max-height: 220px; overflow: auto; font-size: 13px; }
+.qa-list small { color: var(--muted); margin-left: 6px; }
+.fr-fsel [data-qo-count] { margin-right: auto; }
+.qa-ow { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 13.5px; }
+@media (max-width: 720px) { .qt-tasks .card-head .qt-it-acts { order: 5; flex-basis: 100%; margin-left: 0; } .qt-flabel { min-width: 0; flex-basis: 100%; } .qk-tlist li.qk-sub { margin-left: 10px; } }
 
 /* Mapa de vínculos: escala (− / + / Ajustar) */
 .dm-zoom { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }

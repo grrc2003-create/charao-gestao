@@ -392,6 +392,7 @@ const REF_LABEL = {
   record_files: 'Anexos de registros', record_task_links: 'Vínculos de registros', vacations: 'Férias de outras pessoas (decididas/solicitadas)',
   processes: 'Processos da Empresa', process_versions: 'Versões de processos', process_files: 'Documentos de processos', payroll_people: 'Folha (Administrativa)',
   payroll_months: 'Folhas criadas/fechadas', reimbursements: 'Reembolsos', reimbursement_files: 'Comprovantes de reembolso',
+  quote_item_owners: 'Responsabilidades em itens de cotação', quote_task_links: 'Tarefas vinculadas a mapas de cotação', quote_item_tasks: 'Subtarefas de itens de cotação',
 };
 // Referências que a exclusão resolve sozinha
 const AUTO = new Set(['sessions.user_id', 'project_members.user_id', 'user_project_access.user_id', 'vacations.user_id', 'users.manager_id', 'projects.lead_id', 'processes.owner_id', 'audit_log.actor_id']);

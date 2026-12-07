@@ -2,7 +2,7 @@
 // na barra (presença por dia de cada pessoa, equipe por dia, por pessoa, por serviço/função, empreitadas, medição do
 // terceiro, atividades e pagamentos). Valores só para quem tem a seção Folha de Campo.
 import { html, raw, api, icon, fmtDate, fmtDateTime } from '../core.js';
-import { laborChart, laborEvents, autoGran, GRAN, signed, saldoTxt, laborNums, laborHighlight, laborSaldoBlock } from './field.js';
+import { laborChart, laborEvents, autoGran, GRAN, signed, saldoTxt, laborNums, laborHighlight, laborSaldoBlock, laborContractOnly } from './field.js';
 import { toast, isPdfFile } from '../ui.js';
 import { printToolbar, bindPrintToolbar, setPageFooter } from './print-common.js';
 
@@ -20,7 +20,7 @@ const keepCls = rows => (rows <= KEEP_ROWS ? 'avoid' : 'fr-flow');
 
 // Partes do relatório: [chave, rótulo, só com valores]
 const PARTS = [
-  ['ctr', 'Contrato de mão de obra', true], ['pres', 'Presença por dia'], ['dia', 'Equipe por dia'], ['pes', 'Por pessoa'], ['serv', 'Por serviço e função'],
+  ['ctr', 'Contrato de mão de obra', true], ['ctrs', 'Só status do contrato (resumo)', true], ['pres', 'Presença por dia'], ['dia', 'Equipe por dia'], ['pes', 'Por pessoa'], ['serv', 'Por serviço e função'],
   ['emp', 'Empreitadas'], ['med', 'Comparação com a medição', true], ['div', 'Dívidas anteriores', true], ['bm', 'BM anexado', true], ['comp', 'Comprovantes de pagamento', true], ['pag', 'Pagamentos', true], ['ativ', 'Atividades'],
 ];
 
@@ -99,7 +99,7 @@ export async function view({ query, setQuery, render }) {
     .sort((a, b) => a.start_date.localeCompare(b.start_date) || a.id - b.id);
   const [sheets, meas, dv] = await Promise.all([Promise.all(list.map(s => api(`/field/sheets/${s.id}`))), mny && (on('med') || on('bm')) ? api('/field/measurements', { query: { obra } }) : null,
     mny && on('div') ? api('/field/debts', { query: { obra } }) : null]);
-  const lab = mny && on('ctr') ? (await api('/field/labor', { query: { obra } }).catch(() => null))?.contract || null : null;
+  const lab = mny && (on('ctr') || on('ctrs')) ? (await api('/field/labor', { query: { obra } }).catch(() => null))?.contract || null : null;
   const graf = GRAN[query.get('graf')] ? query.get('graf') : '';
   // BM das medições que cobrem alguma folha do relatório (ou todas, sem filtro de período)
   const inReport = new Set(sheets.map(s => s.id));
@@ -189,7 +189,7 @@ export async function view({ query, setQuery, render }) {
     <div class="fr-fsel"><span class="small muted">Partes do relatório (${PARTS.filter(([k, , m]) => (mny || !m) && inc.has(k)).length} incluída(s) além do resumo)</span>
       <button type="button" class="btn btn-ghost btn-sm" data-pall>Incluir todas</button><button type="button" class="btn btn-ghost btn-sm" data-pnone>Só o mínimo</button></div>
     ${PARTS.filter(([, , m]) => mny || !m).map(([k, l]) => html`<label class="pt-opt"><input type="checkbox" data-part="${k}" ${on(k) ? 'checked' : ''}>${l}</label>`)}
-    ${lab ? html`<label class="pt-opt">Gráfico do contrato <select id="fr-graf"><option value="">Automático</option>${Object.entries(GRAN).map(([k, l]) => html`<option value="${k}" ${graf === k ? 'selected' : ''}>${l}</option>`)}</select></label>` : ''}</div></details>
+    ${lab && on('ctr') ? html`<label class="pt-opt">Gráfico do contrato <select id="fr-graf"><option value="">Automático</option>${Object.entries(GRAN).map(([k, l]) => html`<option value="${k}" ${graf === k ? 'selected' : ''}>${l}</option>`)}</select></label>` : ''}</div></details>
     ${cover ? html`<span class="pt-opt fr-cover-on">${icon('file')}Carta: ${cover.name} <button type="button" class="fp-undo" id="fr-cover-rm">remover</button></span>`
       : html`<label class="btn btn-ghost btn-sm fr-cover-btn">${icon('file')}Carta de apresentação (PDF)<input type="file" id="fr-cover" accept="application/pdf,.pdf" hidden></label>`}`;
 
@@ -211,7 +211,7 @@ export async function view({ query, setQuery, render }) {
     : yy(pIni) === yy(pFim) ? `${dd(pIni)} a ${dd(pFim)}-${yy(pFim)}` : `${dd(pIni)}-${yy(pIni)} a ${dd(pFim)}-${yy(pFim)}`;
   const fc = s => s.code.replace('-', '');
   const fcTxt = !sheets.length ? '' : sheets.length <= 3 ? sheets.map(fc).join(' ') : `${fc(sheets[0])}-${fc(sheets.at(-1))} (${sheets.length})`;
-  const fileTitle = ['Rel FC', p.code, perTxt, fcTxt, pessoa ? allPeople.get(pessoa)?.name.split(' ')[0] : '', funcao, lab ? '+Contrato' : '']
+  const fileTitle = ['Rel FC', p.code, perTxt, fcTxt, pessoa ? allPeople.get(pessoa)?.name.split(' ')[0] : '', funcao, lab ? (on('ctr') ? '+Contrato' : '+Status contrato') : '']
     .filter(Boolean).join(' ').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').slice(0, 100);
   return {
     title: `Relatório da Folha de Campo · ${p.code}`,
@@ -256,7 +256,7 @@ export async function view({ query, setQuery, render }) {
           </tbody></table></div>`;
       })()}` : ''}</section>
 
-      ${lab ? laborReport(lab, graf, kpi) : ''}
+      ${lab ? (on('ctr') ? laborReport(lab, graf, kpi) : laborContractReport(lab, kpi)) : ''}
 
       ${on('pres') ? html`<section class="r-section"><h3 class="r-h">Presença por dia</h3>
         <p class="small muted fr-leg"><span class="frl q1">1</span> diária <span class="frl qh">½</span> meia diária <span class="frl we"></span> fim de semana</p>
@@ -366,10 +366,13 @@ export async function view({ query, setQuery, render }) {
       root.querySelector('#fr-pes').addEventListener('change', e => go({ pessoa: e.target.value }));
       root.querySelector('#fr-graf')?.addEventListener('change', e => go({ graf: e.target.value }));
       root.querySelector('#fr-fun').addEventListener('change', e => go({ funcao: e.target.value }));
-      root.querySelector('[data-pall]')?.addEventListener('click', () => go({ com: PARTS.filter(([, , m]) => mny || !m).map(x => x[0]).join(',') }));
+      root.querySelector('[data-pall]')?.addEventListener('click', () => go({ com: PARTS.filter(([k, , m]) => k !== 'ctrs' && (mny || !m)).map(x => x[0]).join(',') }));
       root.querySelector('[data-pnone]')?.addEventListener('click', () => go({ com: '' }));
       root.querySelectorAll('[data-part]').forEach(c => c.addEventListener('change', () => {
         if (c.checked) inc.add(c.dataset.part); else inc.delete(c.dataset.part);
+        // Contrato completo e só saldo do contrato são alternativas: marcar uma desmarca a outra
+        if (c.checked && c.dataset.part === 'ctr') inc.delete('ctrs');
+        if (c.checked && c.dataset.part === 'ctrs') inc.delete('ctr');
         go({ com: [...inc].join(',') });
       }));
     },
@@ -391,7 +394,7 @@ function laborReport(c, graf, kpi) {
       ${kpi('Pago em folha', money(n.paidAll), `${Math.round(n.paidPct)}% do contrato`, '#eb6834')}
       ${kpi('Medido', money(c.measured_total), `${Math.round(n.medPct)}% do contrato`, '#2a78d6')}
       ${kpi('Saldo do fornecedor', signed(c.balance), saldoTxt(c.balance), c.balance < -0.004 ? '#C0392B' : c.balance > 0.004 ? '#1F6B41' : '#2A3D50')}
-      ${kpi('Saldo contratual', money(n.leftMed), 'a medir (valor − medido)', '#2A3D50')}
+      ${kpi(`Saldo até a última medição${n.lastBM ? ` (${dm(n.lastBM)})` : ''}`, money(n.leftMed), `avanço ${Math.round(n.medPct)}% × folha ${Math.round(n.paidToBMPct)}%`, '#2A3D50')}
     </div>
     <div class="avoid"><h4 class="fr-h4">Pagamento de folha × medição do fornecedor</h4>${laborHighlight(c)}</div>
     ${ch ? html`<div class="frc-chart avoid"><h4 class="fr-h4">Acumulado (${GRAN[g].toLowerCase()}): medido × pago nas folhas</h4>
@@ -412,5 +415,20 @@ function laborReport(c, graf, kpi) {
       ${rws.map(e => html`<tr><td class="small nowrap">${fmtDate(e.ref_date)}</td><td>${e.description}</td><td class="num">${money(e.amount)}</td><td class="small">${e.deduct ? 'Sim' : 'Não (só registrado)'}</td></tr>`)}
       <tr class="fr-sum"><td colspan="2">Descontado do fornecedor</td><td class="num">${money(c.deducted)}</td><td></td></tr></tbody></table></div>` : ''}
     <div class="avoid frc-final"><h4 class="fr-h4">Saldo contratual</h4>${laborSaldoBlock(c)}</div>
+  </section>`;
+}
+
+// Status do contrato (resumo, sem o detalhe das medições, folhas × BM e gráfico): contrato, saldo até a última medição,
+// valor pago em folha e o saldo resultante
+function laborContractReport(c, kpi) {
+  const n = laborNums(c);
+  return html`<section class="r-section lc-resumo frc avoid"><h3 class="r-h">Status do contrato de mão de obra · ${c.supplier}</h3>
+    <p class="small muted" style="margin:0 0 8px">Valor do contrato, saldo contratual até a última medição e o que foi pago nas folhas (pelo cliente e pela Charão).${c.supplier_doc ? ` CPF/CNPJ ${c.supplier_doc}.` : ''}</p>
+    <div class="r-kpis avoid">
+      ${kpi('Valor do contrato', money(c.value), c.additions ? `${money(c.total)} + aditivos` : 'sem aditivos')}
+      ${kpi(`Saldo contratual até a última medição${n.lastBM ? ` (${dm(n.lastBM)})` : ''}`, money(n.leftMed), `medido ${money(c.measured_total)} · ${Math.round(n.medPct)}% do contrato`, '#2a78d6')}
+      ${kpi('Valor pago em folha', money(n.paidAll), `${Math.round(n.paidPct)}% do contrato`, '#eb6834')}
+    </div>
+    <div class="frc-final">${laborContractOnly(c)}</div>
   </section>`;
 }

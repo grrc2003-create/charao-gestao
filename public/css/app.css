@@ -4933,3 +4933,4 @@ body:has(.sticky-actions) .charao { bottom: calc(var(--bottombar-h) + env(safe-a
 .lc-pb-leg i { display: inline-block; width: 12px; height: 8px; border-radius: 2px; margin-right: 4px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .lc-pb-t td, .lc-pb-t th { font-size: 12.5px; }
 .frc .lc-pb-t td, .frc .lc-pb-t th { font-size: 11px; }
+.lc-av-h { margin: 12px 0 0; }

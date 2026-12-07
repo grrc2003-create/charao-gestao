@@ -394,7 +394,7 @@ function laborReport(c, graf, kpi) {
       ${kpi('Pago em folha', money(n.paidAll), `${Math.round(n.paidPct)}% do contrato`, '#eb6834')}
       ${kpi('Medido', money(c.measured_total), `${Math.round(n.medPct)}% do contrato`, '#2a78d6')}
       ${kpi('Saldo do fornecedor', signed(c.balance), saldoTxt(c.balance), c.balance < -0.004 ? '#C0392B' : c.balance > 0.004 ? '#1F6B41' : '#2A3D50')}
-      ${kpi(`Saldo até a última medição${n.lastBM ? ` (${dm(n.lastBM)})` : ''}`, money(n.leftMed), `avanço ${Math.round(n.medPct)}% × folha ${Math.round(n.paidToBMPct)}%`, '#2A3D50')}
+      ${(() => { const st = laborStatus(c, n); return kpi('Saldo contratual', st.left < -0.004 ? signed(st.left) : money(st.left), `contrato − pago ${money(st.paid)} (medição + folha)`, st.left < -0.004 ? '#C0392B' : '#2A3D50'); })()}
     </div>
     <div class="avoid"><h4 class="fr-h4">Pagamento de folha × medição do fornecedor</h4>${laborHighlight(c)}</div>
     ${ch ? html`<div class="frc-chart avoid"><h4 class="fr-h4">Acumulado (${GRAN[g].toLowerCase()}): medido × pago nas folhas</h4>

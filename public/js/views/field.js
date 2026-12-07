@@ -414,17 +414,13 @@ export function laborHighlight(c) {
 // Saldo contratual até a última medição: pelo medido (avanço = BM ÷ contrato) e pela folha paga no mesmo período,
 // com a comparação avanço × folha. Folhas depois da última medição ficam à parte (aguardando BM).
 const bmDate = n => (n.lastBM ? fmtDate(n.lastBM) : n.hasBM ? 'medição anterior ao sistema' : 'sem medição ainda');
-export function laborBMCards(c, n = laborNums(c)) {
+// Comparação no mesmo período: avanço medido (BM ÷ contrato) × folha paga até a medição
+export function laborAvCompare(c, n = laborNums(c)) {
   const w = v => Math.min(100, Math.max(0, v));
   const gap = n.gapPts;
   const pts = v => `${String(Math.round(v * 10) / 10).replace('.', ',')} ${Math.abs(v) === 1 ? 'ponto' : 'pontos'}`;
   const gapTxt = Math.abs(gap) < 0.05 ? 'Folha paga igual ao avanço' : gap > 0 ? `Folha paga acima do avanço: ${pts(gap)} do contrato a mais` : `Folha paga abaixo do avanço: ${pts(-gap)} do contrato a menos`;
-  return html`<div class="lc-sc-big">
-      <div><span>Saldo contratual até a última medição paga (${bmDate(n)})</span><b>${money(n.leftMed)}</b>
-        <small>contrato − medido · avanço ${pctTxt(n.medPct)} (BM ${money(c.measured_total)} ÷ contrato ${money(c.value)})</small></div>
-      <div class="${n.leftBMPaid < -0.004 ? 'lc-neg' : ''}"><span>Saldo contratual até a última medição paga − folha paga</span><b>${n.leftBMPaid < -0.004 ? signed(n.leftBMPaid) : money(n.leftBMPaid)}</b>
-        <small>contrato − folha paga até a medição (${money(n.paidToBM)} · ${pctTxt(n.paidToBMPct)} do contrato)</small></div>
-    </div>
+  return html`<h4 class="fr-h4 lc-av-h">Avanço medido × folha paga até a última medição (${bmDate(n)})</h4>
     <div class="lc-av ${gap > 0.05 ? 'is-over' : gap < -0.05 ? 'is-under' : ''}">
       <div class="lc-av-row"><span>Avanço medido (BM ÷ contrato)</span><div class="lc-av-bar lc-av-med"><i style="width:${w(n.medPct)}%"></i></div><b>${pctTxt(n.medPct)}</b></div>
       <div class="lc-av-row"><span>Folha paga até a medição ÷ contrato</span><div class="lc-av-bar lc-av-pago"><i style="width:${w(n.paidToBMPct)}%"></i></div><b>${pctTxt(n.paidToBMPct)}</b></div>
@@ -437,22 +433,10 @@ const r2m = v => Math.round(v * 100) / 100;
 export function laborSaldoBlock(c) {
   const n = laborNums(c);
   const p = c.projection;
-  const adds = c.entries.filter(e => e.kind === 'aditivo').length;
-  return html`<div class="lc-sc">
-    <table class="lc-sc-t"><tbody>
-      <tr><td>Valor original do contrato</td><td class="num">${money(c.total)}</td></tr>
-      <tr><td>+ Aditivos (${adds})</td><td class="num">${c.additions ? signed(c.additions) : money(0)}</td></tr>
-      <tr class="lc-sc-sub"><td>= Valor do contrato</td><td class="num">${money(c.value)}</td></tr>
-      <tr><td>− Medido pelo fornecedor${c.prior_measured ? ` (inclui ${money(c.prior_measured)} antes da ${c.start_sheet?.code || 'conta'})` : ''}</td><td class="num">${money(c.measured_total)}</td></tr>
-      <tr><td>− Pago em folha${n.before ? ` (inclui ${money(n.before)} antes da ${c.start_sheet?.code || 'conta'})` : ''}</td><td class="num">${money(n.paidAll)}</td></tr>
-      <tr class="lc-sc-det"><td>&nbsp;&nbsp;· até a última medição (${bmDate(n)})</td><td class="num">${money(n.paidToBM)}</td></tr>
-      ${c.pending ? html`<tr class="lc-sc-det"><td>&nbsp;&nbsp;· depois da última medição (aguardando BM)</td><td class="num">${money(c.pending)}</td></tr>` : ''}
-    </tbody></table>
-    ${laborBMCards(c, n)}
+  return laborContractOnly(c, html`
+    ${laborAvCompare(c, n)}
     ${p && howLong(p) ? html`<p class="lc-sc-prev">${icon('calendar')}<span>No ritmo da última folha (${p.base}: ${money(p.per_day)} pago por dia), o saldo a medir dá para mais ou menos <b>${howLong(p)}</b> de obra${p.end_date ? html`, até por volta de <b>${fmtDate(p.end_date)}</b>` : ''}.</span></p>` : ''}
-    ${offNote(c)}
-    ${c.noted ? html`<p class="small muted lc-sc-note">Retrabalhos só registrados (não descontados do fornecedor): ${money(c.noted)}.</p>` : ''}
-  </div>`;
+    ${c.noted ? html`<p class="small muted lc-sc-note">Retrabalhos só registrados (não descontados do fornecedor): ${money(c.noted)}.</p>` : ''}`);
 }
 // Status do contrato (resumo, sem o detalhe das medições): valor pago = medição + folha; saldo contratual = contrato − valor pago.
 // Linhas de folha sinalizadas como fora do contrato não entram.
@@ -461,7 +445,7 @@ export const laborStatus = (c, n = laborNums(c)) => {
   return { paid, left: r2m(c.value - paid), pct: c.value > 0 ? r2m((paid / c.value) * 100) : 0 };
 };
 export const offNote = c => (c.off_contract > 0.004 ? html`<p class="small muted lc-sc-note">Não entram na conta: ${money(c.off_contract)} de linhas das folhas sinalizadas como fora do contrato.</p>` : '');
-export function laborContractOnly(c) {
+export function laborContractOnly(c, tail = '') {
   const n = laborNums(c);
   const st = laborStatus(c, n);
   const adds = c.entries.filter(e => e.kind === 'aditivo');
@@ -478,6 +462,7 @@ export function laborContractOnly(c) {
         <small>contrato ${money(c.value)} − valor pago ${money(st.paid)} (medição ${money(c.measured_total)} + folha ${money(n.paidAll)})</small></div>
     </div>
     ${laborPaidBreak(c, n, st)}
+    ${tail}
     ${offNote(c)}
   </div>`;
 }
@@ -512,7 +497,7 @@ function laborResumo(c) {
       <div class="lc-kp-pago"><span>Pago em folha</span><b>${money(n.paidAll)}</b><small>${pctTxt(n.paidPct)} do contrato</small></div>
       <div class="lc-kp-med"><span>Medido</span><b>${money(c.measured_total)}</b><small>${pctTxt(n.medPct)} do contrato</small></div>
       <div class="lc-sal ${saldoCls(c.balance)}"><span>Saldo do fornecedor</span><b>${signed(c.balance)}</b><small>${saldoTxt(c.balance)}</small></div>
-      <div><span>Saldo até a última medição</span><b>${money(n.leftMed)}</b><small>${bmDate(n)} · avanço ${pctTxt(n.medPct)} × folha ${pctTxt(n.paidToBMPct)}</small></div>
+      ${(() => { const st = laborStatus(c, n); return html`<div class="${st.left < -0.004 ? 'lc-sal lc-neg' : ''}"><span>Saldo contratual</span><b>${st.left < -0.004 ? signed(st.left) : money(st.left)}</b><small>contrato − valor pago ${money(st.paid)} (medição + folha)</small></div>`; })()}
     </div>
     <div class="card-body lc-body">
       <h3 class="fm-subh lc-hl-h">Pagamento de folha × medição do fornecedor</h3>

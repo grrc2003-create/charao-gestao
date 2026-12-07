@@ -3000,6 +3000,16 @@ async function main() {
       && (await fcAna('POST', '/field/labor/entries', { project_id: 2, kind: 'retrabalho', amount: 10, ref_date: '2026-09-21', description: 'x', files: [{ name: 'a.txt', data: 'data:text/plain;base64,eA==' }] })).status === 400, 'retrabalho exige descrição; anexo só PDF ou foto');
     L = (await fcAna('PUT', '/field/labor', { project_id: 2, supplier: 'Empreiteira Teste', total: 100000, start_sheet_id: fcS2.id, prior_measured: 30000, prior_balance: -1000 })).data.contract;
     ok(L.rows.length === 1 && L.measured_total === 30000 + lcT2 && L.balance === -1000 - 300, 'obra já em andamento: já medido e saldo anteriores + conta a partir da folha escolhida');
+    // Linhas da folha fora da conta do contrato (continuam na folha e no pagamento)
+    const offSh = (await fcAna('GET', `/field/sheets/${fcS2.id}`)).data;
+    const offP = offSh.people[0];
+    ok((await fcJul('PUT', `/field/sheets/${fcS2.id}/off-contract`, { people: [offP.id] })).status === 403, 'fora do contrato: só a seção Folha de Campo');
+    const offR = (await fcAna('PUT', `/field/sheets/${fcS2.id}/off-contract`, { people: [offP.id] })).data;
+    const Loff = (await fcAna('GET', '/field/labor?obra=2')).data.contract;
+    ok(offR.people.find(e => e.id === offP.id).off_contract === true && offR.totals.total === offSh.totals.total && Math.abs(offR.totals.off_contract - offP.total) < 0.01, 'linha marcada fora do contrato continua no total da folha');
+    ok(Math.abs(Loff.off_contract - offP.total) < 0.01 && Math.abs(Loff.paid - (L.paid - offP.total)) < 0.01 && Math.abs(Loff.balance - (L.balance + offP.total)) < 0.01, 'linha fora do contrato sai do pago em folha e do saldo do contrato');
+    await fcAna('PUT', `/field/sheets/${fcS2.id}/off-contract`, { people: [] });
+    ok((await fcAna('GET', '/field/labor?obra=2')).data.contract.balance === L.balance && (await fcJul('GET', `/field/sheets/${fcS2.id}`)).data.people.every(e => !('off_contract' in e)), 'desmarcar volta a entrar; sem a seção não vê a marcação');
     ok((await fcAna('DELETE', `/field/sheets/${fcS2.id}`)).status === 400, 'folha inicial do contrato não pode ser excluída');
     const lcMeas = (await fcAna('GET', '/field/measurements?obra=2')).data.measurements.filter(m => m.supplier === 'Empreiteira Teste');
     for (const m of lcMeas) await fcAna('DELETE', `/field/measurements/${m.id}`);

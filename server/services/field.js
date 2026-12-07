@@ -312,7 +312,7 @@ function computeSheet(s) {
     const gross = r2(diarias * rate);
     const total = r2(gross + e.adjust);
     return { id: e.id, worker_id: e.worker_id, name: f.name ?? e.name, role: f.role ?? e.role, pix: f.pix ?? e.pix, pix_type: f.pix_type ?? e.pix_type, doc: f.doc ?? e.doc,
-      days, diarias, rate, gross, adjust: e.adjust, adjust_note: e.adjust_note, total, client_paid: e.client_paid, company: r2(total - e.client_paid), service: e.service, paid_at: e.paid_at,
+      days, diarias, rate, gross, adjust: e.adjust, adjust_note: e.adjust_note, total, client_paid: e.client_paid, company: r2(total - e.client_paid), service: e.service, paid_at: e.paid_at, off_contract: !!e.off_contract,
       ...linePaid(pi, `p${e.id}`, r2(total - e.client_paid), e.paid_at) };
   });
   const contracts = all(`SELECT sc.*, c.service, c.total AS c_total, c.worker_id, w.name AS worker_name, w.pix, w.pix_type, w.doc FROM field_sheet_contracts sc
@@ -322,7 +322,7 @@ function computeSheet(s) {
     const amount = r2(cTotal * x.pct / 100);
     const before = measuredBefore(x.contract_id, s);
     return { id: x.id, contract_id: x.contract_id, worker_id: x.worker_id, service: f.service ?? x.service, worker_name: f.worker_name ?? x.worker_name, pix: f.pix ?? x.pix, pix_type: f.pix_type ?? x.pix_type, doc: f.doc ?? x.doc,
-      contract_total: cTotal, pct: x.pct, before_pct: before, after_pct: r2(before + x.pct), balance_pct: r2(100 - before - x.pct), amount, client_paid: x.client_paid, company: r2(amount - x.client_paid), notes: x.notes, paid_at: x.paid_at,
+      contract_total: cTotal, pct: x.pct, before_pct: before, after_pct: r2(before + x.pct), balance_pct: r2(100 - before - x.pct), amount, client_paid: x.client_paid, company: r2(amount - x.client_paid), notes: x.notes, paid_at: x.paid_at, off_contract: !!x.off_contract,
       ...linePaid(pi, `c${x.id}`, r2(amount - x.client_paid), x.paid_at) };
   });
   const totals = {
@@ -332,6 +332,8 @@ function computeSheet(s) {
     client: r2(people.reduce((a, e) => a + e.client_paid, 0) + contracts.reduce((a, c) => a + c.client_paid, 0)),
   };
   totals.total = r2(totals.people + totals.contracts);
+  // Linhas sinalizadas como fora da conta do contrato de mão de obra (continuam na folha e no pagamento)
+  totals.off_contract = r2(people.filter(e => e.off_contract).reduce((a, e) => a + e.total, 0) + contracts.filter(c => c.off_contract).reduce((a, c) => a + c.amount, 0));
   totals.company = r2(totals.total - totals.client);
   return { people, contracts, totals };
 }
@@ -339,8 +341,8 @@ function computeSheet(s) {
 const measuredBefore = (contractId, s) => r2(one(`SELECT COALESCE(SUM(sc.pct), 0) AS t FROM field_sheet_contracts sc JOIN field_sheets f ON f.id = sc.sheet_id
   WHERE sc.contract_id = ? AND sc.sheet_id <> ? AND (f.start_date < ? OR (f.start_date = ? AND f.id < ?))`, contractId, s.id, s.start_date, s.start_date, s.id).t);
 
-const MONEY_PEOPLE = ['paid_at', 'rate', 'gross', 'adjust', 'adjust_note', 'total', 'client_paid', 'company', 'pix', 'pix_type', 'doc', 'paid_amount', 'payments'];
-const MONEY_CONTRACT = ['paid_at', 'worker_id', 'contract_total', 'amount', 'client_paid', 'company', 'pix', 'pix_type', 'doc', 'paid_amount', 'payments'];
+const MONEY_PEOPLE = ['off_contract', 'paid_at', 'rate', 'gross', 'adjust', 'adjust_note', 'total', 'client_paid', 'company', 'pix', 'pix_type', 'doc', 'paid_amount', 'payments'];
+const MONEY_CONTRACT = ['off_contract', 'paid_at', 'worker_id', 'contract_total', 'amount', 'client_paid', 'company', 'pix', 'pix_type', 'doc', 'paid_amount', 'payments'];
 const strip = (o, keys) => { const c = { ...o }; for (const k of keys) delete c[k]; return c; };
 
 function paymentOf(s) {
@@ -1242,7 +1244,10 @@ export function laborContract(ctx, projectId) {
   const sheets = laborSheets(c, p.id);
   const ids = new Set(sheets.map(s => s.id));
   const startDate = sheets[0]?.start_date || null;
-  const tot = new Map(sheets.map(s => [s.id, computeSheet(s).totals.total]));
+  // Pago na folha para o contrato: total da folha − linhas sinalizadas como fora do contrato
+  const cs = new Map(sheets.map(s => [s.id, computeSheet(s).totals]));
+  const tot = new Map(sheets.map(s => [s.id, r2(cs.get(s.id).total - cs.get(s.id).off_contract)]));
+  const offContract = r2(sheets.reduce((a, s) => a + cs.get(s.id).off_contract, 0));
   const code = new Map(sheets.map(s => [s.id, fcCode(s.seq)]));
   const meas = all('SELECT * FROM field_measurements WHERE project_id = ? ORDER BY ref_date, id', p.id)
     .map(m => ({ ...m, sheet_ids: measSheets(m.id), files: all('SELECT id FROM field_measurement_files WHERE measurement_id = ?', m.id).length }))
@@ -1298,7 +1303,7 @@ export function laborContract(ctx, projectId) {
       start_sheet: c.start_sheet_id ? base.sheets_options.find(o => o.id === c.start_sheet_id) || null : null,
       additions, value, measured, measured_total: measuredTotal, to_measure: toMeasure, measured_pct: pctOf(measuredTotal, value),
       paid: r2(paidMeasured + pending), paid_measured: paidMeasured, pending, pending_sheets: pendingRows.reduce((a, r) => a + r.sheets.length, 0),
-      deducted, noted, balance,
+      deducted, noted, balance, off_contract: offContract,
       projection: lastM ? { base: lastM.sheets.map(x => x.code).join(', ') || 'medição', per_day: perDay, days, weeks: r2(days / 7), months: r2(days / 30.44), end_date: lastEnd && days ? isoAdd(lastEnd, days) : null } : null,
       start: { measured: r2(c.prior_measured), paid: r2(c.prior_measured - c.prior_balance) },
       rows, entries,
@@ -1416,6 +1421,26 @@ export function laborFileForUser(ctx, fileId) {
   if (!f) throw notFound('Arquivo não encontrado.');
   loadLaborEntry(ctx, f.entry_id);
   return f;
+}
+
+// Na folha: sinalizar o que não entra na conta do contrato de mão de obra (pessoas e empreitadas da folha).
+// Vale também em folha fechada: não muda valores nem pagamento, só a conta do contrato.
+export function setSheetOffContract(ctx, id, body, ip) {
+  requireMoney(ctx);
+  const { s } = loadSheet(ctx, id);
+  if (!laborRow(s.project_id)) throw badRequest('Esta obra não tem contrato de mão de obra.');
+  const b = body || {};
+  const ids = v => new Set((Array.isArray(v) ? v : []).map(Number).filter(Number.isInteger));
+  const offP = ids(b.people), offC = ids(b.contracts);
+  const people = all('SELECT e.id, e.off_contract, w.name FROM field_sheet_people e JOIN field_workers w ON w.id = e.worker_id WHERE e.sheet_id = ?', s.id);
+  const contracts = all('SELECT sc.id, sc.off_contract, c.service, w.name FROM field_sheet_contracts sc JOIN field_contracts c ON c.id = sc.contract_id JOIN field_workers w ON w.id = c.worker_id WHERE sc.sheet_id = ?', s.id);
+  const changed = [];
+  tx(() => {
+    for (const e of people) if (!!e.off_contract !== offP.has(e.id)) { run('UPDATE field_sheet_people SET off_contract = ? WHERE id = ?', offP.has(e.id) ? 1 : 0, e.id); changed.push(`${e.name}: ${offP.has(e.id) ? 'fora' : 'entra'}`); }
+    for (const x of contracts) if (!!x.off_contract !== offC.has(x.id)) { run('UPDATE field_sheet_contracts SET off_contract = ? WHERE id = ?', offC.has(x.id) ? 1 : 0, x.id); changed.push(`${x.name} · ${x.service}: ${offC.has(x.id) ? 'fora' : 'entra'}`); }
+  });
+  if (changed.length) audit(ctx.user.id, 'field', s.id, 'Folha: o que entra no contrato de mão de obra alterado', { folha: fcCode(s.seq), linhas: changed }, ip);
+  return getSheet(ctx, s.id);
 }
 
 // Na folha: medição do fornecedor do período (cria/atualiza a medição do terceiro ligada só a esta folha)

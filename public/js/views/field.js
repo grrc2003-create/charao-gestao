@@ -450,30 +450,55 @@ export function laborSaldoBlock(c) {
     </tbody></table>
     ${laborBMCards(c, n)}
     ${p && howLong(p) ? html`<p class="lc-sc-prev">${icon('calendar')}<span>No ritmo da última folha (${p.base}: ${money(p.per_day)} pago por dia), o saldo a medir dá para mais ou menos <b>${howLong(p)}</b> de obra${p.end_date ? html`, até por volta de <b>${fmtDate(p.end_date)}</b>` : ''}.</span></p>` : ''}
+    ${offNote(c)}
     ${c.noted ? html`<p class="small muted lc-sc-note">Retrabalhos só registrados (não descontados do fornecedor): ${money(c.noted)}.</p>` : ''}
   </div>`;
 }
-// Status do contrato (resumo, sem o detalhe das medições): valor do contrato − medido até a última medição = saldo contratual;
-// saldo contratual − valor pago em folha = saldo resultante
+// Status do contrato (resumo, sem o detalhe das medições): valor pago = medição + folha; saldo contratual = contrato − valor pago.
+// Linhas de folha sinalizadas como fora do contrato não entram.
+export const laborStatus = (c, n = laborNums(c)) => {
+  const paid = r2m(c.measured_total + n.paidAll);
+  return { paid, left: r2m(c.value - paid), pct: c.value > 0 ? r2m((paid / c.value) * 100) : 0 };
+};
+export const offNote = c => (c.off_contract > 0.004 ? html`<p class="small muted lc-sc-note">Não entram na conta: ${money(c.off_contract)} de linhas das folhas sinalizadas como fora do contrato.</p>` : '');
 export function laborContractOnly(c) {
   const n = laborNums(c);
+  const st = laborStatus(c, n);
   const adds = c.entries.filter(e => e.kind === 'aditivo');
-  const res = r2m(n.leftMed - n.paidAll);
-  const neg = v => v < -0.004;
-  const val = v => (neg(v) ? signed(v) : money(v));
+  const neg = st.left < -0.004;
   return html`<div class="lc-sc">
     <table class="lc-sc-t lc-st-t"><tbody>
       <tr class="lc-sc-sub"><td>Valor do contrato${adds.length ? ` (original ${money(c.total)} + ${adds.length} aditivo(s) ${signed(c.additions)})` : ''}</td><td class="num">${money(c.value)}</td></tr>
-      <tr><td>− Medido até ${n.lastBM ? fmtDate(n.lastBM) : 'a data'} (${pctTxt(n.medPct)} do contrato)${c.prior_measured ? ` · inclui ${money(c.prior_measured)} antes da ${c.start_sheet?.code || 'conta'}` : ''}</td><td class="num">${money(c.measured_total)}</td></tr>
-      <tr class="lc-sc-sub"><td>= Saldo contratual até a última medição</td><td class="num">${val(n.leftMed)}</td></tr>
-      <tr><td>− Valor pago em folha (${n.sheetsN} folha(s) · ${pctTxt(n.paidPct)} do contrato)${n.before ? ` · inclui ${money(n.before)} antes da ${c.start_sheet?.code || 'conta'}` : ''}</td><td class="num">${money(n.paidAll)}</td></tr>
-      ${c.pending ? html`<tr class="lc-sc-det"><td>&nbsp;&nbsp;· até a última medição</td><td class="num">${money(n.paidToBM)}</td></tr>
-      <tr class="lc-sc-det"><td>&nbsp;&nbsp;· depois da última medição (${c.pending_sheets} folha(s) aguardando BM)</td><td class="num">${money(c.pending)}</td></tr>` : ''}
+      <tr><td>Valor pago em medição (até ${n.lastBM ? fmtDate(n.lastBM) : 'a data'} · ${pctTxt(n.medPct)} do contrato)${c.prior_measured ? ` · inclui ${money(c.prior_measured)} antes da ${c.start_sheet?.code || 'conta'}` : ''}</td><td class="num">${money(c.measured_total)}</td></tr>
+      <tr><td>Valor pago em folha (${n.sheetsN} folha(s) · ${pctTxt(n.paidPct)} do contrato)${n.before ? ` · inclui ${money(n.before)} antes da ${c.start_sheet?.code || 'conta'}` : ''}</td><td class="num">${money(n.paidAll)}</td></tr>
+      <tr class="lc-sc-sub"><td>= Valor pago (medição + folha · ${pctTxt(st.pct)} do contrato)</td><td class="num">${money(st.paid)}</td></tr>
     </tbody></table>
     <div class="lc-sc-big lc-sc-one">
-      <div class="${neg(res) ? 'lc-neg' : ''}"><span>Saldo resultante</span><b>${val(res)}</b>
-        <small>saldo contratual ${val(n.leftMed)} − valor pago em folha ${money(n.paidAll)}</small></div>
+      <div class="${neg ? 'lc-neg' : ''}"><span>Saldo contratual</span><b>${neg ? signed(st.left) : money(st.left)}</b>
+        <small>contrato ${money(c.value)} − valor pago ${money(st.paid)} (medição ${money(c.measured_total)} + folha ${money(n.paidAll)})</small></div>
     </div>
+    ${laborPaidBreak(c, n, st)}
+    ${offNote(c)}
+  </div>`;
+}
+// Valor pago destrinchado: o que foi pago em folha e o que foi pago em medição (ao fornecedor), por folha/medição
+function laborPaidBreak(c, n, st) {
+  const rows = c.rows.filter(x => x.paid > 0.004 || (x.measured || 0) > 0.004);
+  const prior = (c.prior_measured || 0) > 0.004 || n.before > 0.004;
+  if (!rows.length && !prior) return '';
+  const w = v => (st.paid > 0 ? Math.max(0, Math.min(100, (v / st.paid) * 100)) : 0);
+  const label = x => (x.sheets.length ? x.sheets.map(y => y.code).join(', ') : 'Medição avulsa');
+  return html`<div class="lc-pb">
+    <h4 class="fr-h4">Valor pago destrinchado: folha × medição</h4>
+    <div class="lc-pb-bar" role="img" aria-label="Folha ${pctTxt(w(n.paidAll))}, medição ${pctTxt(w(c.measured_total))} do valor pago">
+      <span class="lc-pb-f" style="width:${w(n.paidAll)}%"></span><span class="lc-pb-m" style="width:${w(c.measured_total)}%"></span></div>
+    <p class="small lc-pb-leg"><i class="lc-pb-f"></i>Pago em folha ${money(n.paidAll)} (${pctTxt(w(n.paidAll))}) <i class="lc-pb-m"></i>Pago em medição ${money(c.measured_total)} (${pctTxt(w(c.measured_total))})</p>
+    <div class="table-wrap"><table class="r-table lc-pb-t"><thead><tr><th>Folha / medição</th><th>Período</th><th class="num">Pago em folha</th><th class="num">Pago em medição</th><th class="num">Total pago</th></tr></thead><tbody>
+      ${prior ? html`<tr><td><b>Antes da ${c.start_sheet?.code || 'conta'}</b></td><td class="small">anterior</td><td class="num">${money(n.before)}</td><td class="num">${money(c.prior_measured || 0)}</td><td class="num">${money(n.before + (c.prior_measured || 0))}</td></tr>` : ''}
+      ${rows.map(x => html`<tr><td class="nowrap"><b>${label(x)}</b></td><td class="small nowrap">${fmtDate(x.start_date).slice(0, 5)}${x.end_date !== x.start_date ? ` a ${fmtDate(x.end_date).slice(0, 5)}` : ''}${x.measurement ? html`<br><span class="muted">BM ${fmtDate(x.measurement.ref_date)}</span>` : ''}</td>
+        <td class="num">${money(x.paid)}</td><td class="num">${x.measured === null ? html`<span class="muted">aguardando BM</span>` : money(x.measured)}</td><td class="num">${money(x.paid + (x.measured || 0))}</td></tr>`)}
+      <tr class="fr-sum"><td colspan="2">Total</td><td class="num">${money(n.paidAll)}</td><td class="num">${money(c.measured_total)}</td><td class="num">${money(st.paid)}</td></tr>
+    </tbody></table></div>
   </div>`;
 }
 function laborResumo(c) {
@@ -690,7 +715,54 @@ function sheetLaborCard(s) {
         <label class="fc-payd">Anexar BM (PDF)<input type="file" id="lc-mf" accept="application/pdf,.pdf" multiple></label></div>
       ${m?.files.length ? html`<div class="fm-files">${m.files.map(bmFile)}</div>` : ''}
       <div><button type="button" class="btn btn-primary btn-sm" id="lc-msave">${icon('check')}${m ? 'Salvar medição' : 'Lançar medição'}</button></div>`}
+      ${sheetOffBlock(s)}
     </div></section>`;
+}
+// Linhas da folha que não entram na conta do contrato (continuam na folha e no pagamento). Só linhas já salvas.
+function sheetOffBlock(s) {
+  const ppl = s.people.filter(e => e.id), ctr = s.contracts.filter(x => x.id);
+  if (!ppl.length && !ctr.length) return '';
+  const n = ppl.filter(e => e.off_contract).length + ctr.filter(x => x.off_contract).length;
+  return html`<details class="lc-off" ${n ? 'open' : ''}><summary>${icon('filter')}<span>O que não entra na conta do contrato</span><em id="lc-offn">${n ? `${n} linha(s) fora` : 'tudo entra'}</em></summary>
+    <p class="small muted">Marque as pessoas ou empreitadas desta folha que não são do contrato de mão de obra. Elas continuam na folha e no pagamento; só saem do encontro de contas e do saldo do contrato.</p>
+    <ul class="lc-off-l">
+      ${ppl.map(e => html`<li><label><input type="checkbox" data-offp="${e.id}" ${e.off_contract ? 'checked' : ''}><span><b>${e.name}</b><small>${[e.role, e.service].filter(Boolean).join(' · ') || 'diárias'}</small></span><em data-offv="p${e.id}"></em></label></li>`)}
+      ${ctr.map(x => html`<li><label><input type="checkbox" data-offc="${x.id}" ${x.off_contract ? 'checked' : ''}><span><b>${x.worker_name}</b><small>empreitada · ${x.service}</small></span><em data-offv="c${x.id}"></em></label></li>`)}
+    </ul>
+    <p class="small muted lc-off-new">Pessoas incluídas agora aparecem aqui depois de salvar a folha.</p>
+    <div><button type="button" class="btn btn-ghost btn-sm" id="lc-offsave" disabled>${icon('check')}Salvar o que entra no contrato</button></div>
+  </details>`;
+}
+// Linha marcada como fora do contrato (pela caixa na tela, antes mesmo de salvar)
+export const offChecked = (root, kind, id) => !!root.querySelector(`[data-off${kind}="${id}"]`)?.checked;
+function bindSheetOff(root, s, lineVal, onChange) {
+  const boxes = [...root.querySelectorAll('[data-offp],[data-offc]')];
+  const btn = root.querySelector('#lc-offsave');
+  if (!btn) return () => {};
+  const key = () => boxes.filter(b => b.checked).map(b => (b.dataset.offp ? `p${b.dataset.offp}` : `c${b.dataset.offc}`)).sort().join(',');
+  let saved = key();
+  const sync = () => {
+    const n = boxes.filter(b => b.checked).length;
+    root.querySelector('#lc-offn').textContent = n ? `${n} linha(s) fora` : 'tudo entra';
+    btn.disabled = key() === saved;
+    for (const el of root.querySelectorAll('[data-offv]')) { const v = lineVal(el.dataset.offv); el.textContent = v === null ? '' : money(v); }
+    onChange();
+  };
+  boxes.forEach(b => b.addEventListener('change', sync));
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      const r = await api(`/field/sheets/${s.id}/off-contract`, { method: 'PUT', body: {
+        people: boxes.filter(b => b.dataset.offp && b.checked).map(b => Number(b.dataset.offp)),
+        contracts: boxes.filter(b => b.dataset.offc && b.checked).map(b => Number(b.dataset.offc)) } });
+      for (const e of r.people) { const x = s.people.find(y => y.id === e.id); if (x) x.off_contract = e.off_contract; }
+      for (const c of r.contracts) { const x = s.contracts.find(y => y.id === c.id); if (x) x.off_contract = c.off_contract; }
+      saved = key();
+      toast('Conta do contrato atualizada.');
+      sync();
+    } catch (ex) { toast(ex.message, 'error'); btn.disabled = false; }
+  });
+  return sync;
 }
 function bindSheetLabor(root, s, paidNow) {
   const v = root.querySelector('#lc-mv');
@@ -995,7 +1067,13 @@ export async function view({ params, navigate, render }) {
           <div class="fr-block"><h3>Por função</h3>${fun.length ? html`<ul class="fr-list">${fun.map(g => html`<li><div><span>${g.name}</span><b>${mny ? money(g.value) : `${n2(g.diarias)} diária(s)`}</b></div><small>${g.people} pessoa(s) · ${n2(g.diarias)} diária(s)</small></li>`)}</ul>` : html`<p class="muted">—</p>`}</div>
           ${pay}`.toString();
       };
-      const lcUpd = s.labor ? bindSheetLabor(root, s, () => st.people.reduce((a, e) => a + pCalc(e).total, 0) + st.contracts.reduce((a, c) => a + cCalc(c).amount, 0)) : () => {};
+      // Pago desta folha para o contrato: sem as linhas marcadas como fora do contrato
+      const lcPaid = () => st.people.filter(e => !(e.id && offChecked(root, 'p', e.id))).reduce((a, e) => a + pCalc(e).total, 0)
+        + st.contracts.filter(c => !(c.id && offChecked(root, 'c', c.id))).reduce((a, c) => a + cCalc(c).amount, 0);
+      const lcMed = s.labor ? bindSheetLabor(root, s, lcPaid) : () => {};
+      const lcLine = k => { const id = Number(k.slice(1)); const e = k[0] === 'p' ? st.people.find(x => x.id === id) : st.contracts.find(x => x.id === id); return e ? (k[0] === 'p' ? pCalc(e).total : cCalc(e).amount) : null; };
+      const lcOff = s.labor ? bindSheetOff(root, s, lcLine, lcMed) : () => {};
+      const lcUpd = () => { lcMed(); lcOff(); };
       const refresh = () => {
         sumBox();
         payBox();
@@ -1009,6 +1087,7 @@ export async function view({ params, navigate, render }) {
       };
       payBox();
       sumBox();
+      lcOff();
       const body = () => ({
         activities: root.querySelector('#fc-act').value,
         ...(root.querySelector('#fc-payd') ? { pay_date: root.querySelector('#fc-payd').value } : {}),

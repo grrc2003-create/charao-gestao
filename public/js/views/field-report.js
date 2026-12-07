@@ -428,7 +428,7 @@ function laborContractReport(c, kpi) {
     <p class="small muted" style="margin:0 0 8px">Valor do contrato, valor pago (medição do fornecedor + folhas pagas pelo cliente e pela Charão) e o saldo contratual.${c.supplier_doc ? ` CPF/CNPJ ${c.supplier_doc}.` : ''}</p>
     <div class="r-kpis avoid">
       ${kpi('Valor do contrato', money(c.value), c.additions ? `${money(c.total)} + aditivos` : 'sem aditivos')}
-      ${kpi('Valor pago (medição + folha)', money(st.paid), `medição ${money(c.measured_total)}${n.lastBM ? ` até ${dm(n.lastBM)}` : ''} · folha ${money(n.paidAll)}`, '#eb6834')}
+      ${kpi('Valor pago (medição + folha)', money(st.paid), `medição ${money(c.measured_total)}${n.lastBM ? ` até ${dm(n.lastBM)}` : ''} · folha ${money(st.folha)}`, '#eb6834')}
       ${kpi('Saldo contratual', neg ? signed(st.left) : money(st.left), neg ? 'pago passou do contrato' : `${Math.round(100 - st.pct)}% do contrato`, neg ? '#C0392B' : '#2A3D50')}
     </div>
     <div class="frc-final">${laborContractOnly(c)}</div>

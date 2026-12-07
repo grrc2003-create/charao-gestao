@@ -440,9 +440,11 @@ export function laborSaldoBlock(c) {
 }
 // Status do contrato (resumo, sem o detalhe das medições): valor pago = medição + folha; saldo contratual = contrato − valor pago.
 // Linhas de folha sinalizadas como fora do contrato não entram.
+// Folha = só o pago nas folhas lançadas (o "pago antes" do encontro de contas é a própria medição anterior e não entra de novo)
 export const laborStatus = (c, n = laborNums(c)) => {
-  const paid = r2m(c.measured_total + n.paidAll);
-  return { paid, left: r2m(c.value - paid), pct: c.value > 0 ? r2m((paid / c.value) * 100) : 0 };
+  const folha = r2m(c.paid || 0);
+  const paid = r2m(c.measured_total + folha);
+  return { folha, folhaPct: c.value > 0 ? r2m((folha / c.value) * 100) : 0, paid, left: r2m(c.value - paid), pct: c.value > 0 ? r2m((paid / c.value) * 100) : 0 };
 };
 export const offNote = c => (c.off_contract > 0.004 ? html`<p class="small muted lc-sc-note">Não entram na conta: ${money(c.off_contract)} de linhas das folhas sinalizadas como fora do contrato.</p>` : '');
 export function laborContractOnly(c, tail = '') {
@@ -454,12 +456,12 @@ export function laborContractOnly(c, tail = '') {
     <table class="lc-sc-t lc-st-t"><tbody>
       <tr class="lc-sc-sub"><td>Valor do contrato${adds.length ? ` (original ${money(c.total)} + ${adds.length} aditivo(s) ${signed(c.additions)})` : ''}</td><td class="num">${money(c.value)}</td></tr>
       <tr><td>Valor pago em medição (até ${n.lastBM ? fmtDate(n.lastBM) : 'a data'} · ${pctTxt(n.medPct)} do contrato)${c.prior_measured ? ` · inclui ${money(c.prior_measured)} antes da ${c.start_sheet?.code || 'conta'}` : ''}</td><td class="num">${money(c.measured_total)}</td></tr>
-      <tr><td>Valor pago em folha (${n.sheetsN} folha(s) · ${pctTxt(n.paidPct)} do contrato)${n.before ? ` · inclui ${money(n.before)} antes da ${c.start_sheet?.code || 'conta'}` : ''}</td><td class="num">${money(n.paidAll)}</td></tr>
+      <tr><td>Valor pago em folha (${n.sheetsN} folha(s) · ${pctTxt(st.folhaPct)} do contrato)</td><td class="num">${money(st.folha)}</td></tr>
       <tr class="lc-sc-sub"><td>= Valor pago (medição + folha · ${pctTxt(st.pct)} do contrato)</td><td class="num">${money(st.paid)}</td></tr>
     </tbody></table>
     <div class="lc-sc-big lc-sc-one">
       <div class="${neg ? 'lc-neg' : ''}"><span>Saldo contratual</span><b>${neg ? signed(st.left) : money(st.left)}</b>
-        <small>contrato ${money(c.value)} − valor pago ${money(st.paid)} (medição ${money(c.measured_total)} + folha ${money(n.paidAll)})</small></div>
+        <small>contrato ${money(c.value)} − valor pago ${money(st.paid)} (medição ${money(c.measured_total)} + folha ${money(st.folha)})</small></div>
     </div>
     ${laborPaidBreak(c, n, st)}
     ${tail}
@@ -469,20 +471,20 @@ export function laborContractOnly(c, tail = '') {
 // Valor pago destrinchado: o que foi pago em folha e o que foi pago em medição (ao fornecedor), por folha/medição
 function laborPaidBreak(c, n, st) {
   const rows = c.rows.filter(x => x.paid > 0.004 || (x.measured || 0) > 0.004);
-  const prior = (c.prior_measured || 0) > 0.004 || n.before > 0.004;
+  const prior = (c.prior_measured || 0) > 0.004;
   if (!rows.length && !prior) return '';
   const w = v => (st.paid > 0 ? Math.max(0, Math.min(100, (v / st.paid) * 100)) : 0);
   const label = x => (x.sheets.length ? x.sheets.map(y => y.code).join(', ') : 'Medição avulsa');
   return html`<div class="lc-pb">
     <h4 class="fr-h4">Valor pago destrinchado: folha × medição</h4>
-    <div class="lc-pb-bar" role="img" aria-label="Folha ${pctTxt(w(n.paidAll))}, medição ${pctTxt(w(c.measured_total))} do valor pago">
-      <span class="lc-pb-f" style="width:${w(n.paidAll)}%"></span><span class="lc-pb-m" style="width:${w(c.measured_total)}%"></span></div>
-    <p class="small lc-pb-leg"><i class="lc-pb-f"></i>Pago em folha ${money(n.paidAll)} (${pctTxt(w(n.paidAll))}) <i class="lc-pb-m"></i>Pago em medição ${money(c.measured_total)} (${pctTxt(w(c.measured_total))})</p>
+    <div class="lc-pb-bar" role="img" aria-label="Folha ${pctTxt(w(st.folha))}, medição ${pctTxt(w(c.measured_total))} do valor pago">
+      <span class="lc-pb-f" style="width:${w(st.folha)}%"></span><span class="lc-pb-m" style="width:${w(c.measured_total)}%"></span></div>
+    <p class="small lc-pb-leg"><i class="lc-pb-f"></i>Pago em folha ${money(st.folha)} (${pctTxt(w(st.folha))}) <i class="lc-pb-m"></i>Pago em medição ${money(c.measured_total)} (${pctTxt(w(c.measured_total))})</p>
     <div class="table-wrap"><table class="r-table lc-pb-t"><thead><tr><th>Folha / medição</th><th>Período</th><th class="num">Pago em folha</th><th class="num">Pago em medição</th><th class="num">Total pago</th></tr></thead><tbody>
-      ${prior ? html`<tr><td><b>Antes da ${c.start_sheet?.code || 'conta'}</b></td><td class="small">anterior</td><td class="num">${money(n.before)}</td><td class="num">${money(c.prior_measured || 0)}</td><td class="num">${money(n.before + (c.prior_measured || 0))}</td></tr>` : ''}
+      ${prior ? html`<tr><td><b>Antes da ${c.start_sheet?.code || 'conta'}</b></td><td class="small">medição anterior</td><td class="num muted">—</td><td class="num">${money(c.prior_measured || 0)}</td><td class="num">${money(c.prior_measured || 0)}</td></tr>` : ''}
       ${rows.map(x => html`<tr><td class="nowrap"><b>${label(x)}</b></td><td class="small nowrap">${fmtDate(x.start_date).slice(0, 5)}${x.end_date !== x.start_date ? ` a ${fmtDate(x.end_date).slice(0, 5)}` : ''}${x.measurement ? html`<br><span class="muted">BM ${fmtDate(x.measurement.ref_date)}</span>` : ''}</td>
         <td class="num">${money(x.paid)}</td><td class="num">${x.measured === null ? html`<span class="muted">aguardando BM</span>` : money(x.measured)}</td><td class="num">${money(x.paid + (x.measured || 0))}</td></tr>`)}
-      <tr class="fr-sum"><td colspan="2">Total</td><td class="num">${money(n.paidAll)}</td><td class="num">${money(c.measured_total)}</td><td class="num">${money(st.paid)}</td></tr>
+      <tr class="fr-sum"><td colspan="2">Total</td><td class="num">${money(st.folha)}</td><td class="num">${money(c.measured_total)}</td><td class="num">${money(st.paid)}</td></tr>
     </tbody></table></div>
   </div>`;
 }

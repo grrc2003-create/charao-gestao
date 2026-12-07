@@ -118,6 +118,8 @@ export async function view({ params, query }) {
 export async function mine({ params, query }) {
   const m = await api(`/me/receipts/folha/${params.id}`);
   SIG = await loadSig(m, m.entries[0].id);
+  // o lançamento é da própria pessoa: a linha do funcionário é dela (assinatura salva/travada)
+  if (!m.entries[0].user_id && SIG?.me?.id) m.entries[0].user_id = SIG.me.id;
   return page(m, m.entries[0].id, query, '#/painel');
 }
 

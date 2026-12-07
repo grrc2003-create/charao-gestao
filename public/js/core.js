@@ -178,3 +178,11 @@ const ICONS = {
 export const brandMark = (size = 32) => raw(`<svg class="brand-mark" viewBox="0 0 420 400" width="${size}" height="${Math.round(size * 0.95)}" aria-hidden="true">
 <path fill="#2A3D50" d="M208 0v58L55 270l153 65v60L0 295z"/><path fill="#2A3D50" opacity=".88" d="M208 102v62l-48 66 48 18v52L95 255z"/>
 <path fill="#F26B21" d="M208 0l38 52v128l74-23 30 41-104 37v85l147-62 27 38-212 97z"/></svg>`);
+
+// Largura de desenho dos gráficos SVG = largura real da área da tela (o SVG não é esticado, então fontes e
+// traços ficam no tamanho normal em telas largas). Abaixo do mínimo, o gráfico rola na horizontal.
+export function chartW(min = 560, max = 1800) {
+  const v = document.getElementById('view');
+  const w = (v?.clientWidth || window.innerWidth) - 72;
+  return Math.round(Math.max(min, Math.min(max, w)));
+}

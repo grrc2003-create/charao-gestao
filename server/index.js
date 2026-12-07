@@ -425,7 +425,11 @@ api.put('/api/me/prefs', (req, res, { ctx, body }) => {
   send(res, 200, { charao_reactions: on });
 });
 api.put('/api/me/signature', (req, res, { ctx, body }) => send(res, 200, Signatures.saveMySignature(ctx, body, clientIp(req))));
-api.delete('/api/me/signature', (req, res, { ctx }) => send(res, 200, Signatures.removeMySignature(ctx, clientIp(req))));
+api.delete('/api/me/signature', (req, res, { ctx, body }) => send(res, 200, Signatures.removeMySignature(ctx, clientIp(req), body || {})));
+api.delete('/api/me/signature/request', (req, res, { ctx }) => send(res, 200, Signatures.cancelMySignatureRequest(ctx, clientIp(req))));
+api.get('/api/signature-requests', (req, res, { ctx }) => send(res, 200, Signatures.signatureRequests(ctx)));
+api.get('/api/signature-requests/:id/image', (req, res, { ctx, params, query }) => sendFile(req, res, Signatures.signatureRequestImage(ctx, intOrNull(params.id), query?.get?.('atual') === '1')));
+api.post('/api/signature-requests/:id/decide', (req, res, { ctx, params, body }) => send(res, 200, Signatures.decideSignatureRequest(ctx, intOrNull(params.id), body, clientIp(req))));
 api.get('/api/me/signature/image', (req, res, { ctx }) => sendFile(req, res, Signatures.mySignatureImage(ctx)));
 api.get('/api/me/receipts', (req, res, { ctx }) => send(res, 200, myReceipts(ctx)));
 api.get('/api/me/receipts/folha/:id', (req, res, { ctx, params }) => send(res, 200, Payroll.myPayrollMonth(ctx, intOrNull(params.id))));

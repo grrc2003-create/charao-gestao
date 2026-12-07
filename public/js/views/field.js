@@ -1,6 +1,6 @@
 // Folha de Campo: folhas por obra (diárias da mão de obra própria e % das empreitadas), profissionais, empreitadas e consolidado.
 // Valores, documento e PIX aparecem só para quem tem a seção Folha de Campo (que também fecha a folha e gera o pagamento).
-import { html, raw, api, icon, fmtDate, todayISO } from '../core.js';
+import { html, raw, api, icon, fmtDate, todayISO, chartW } from '../core.js';
 import { toast, sheet, confirmSheet, readAttachments, batchBySize, isPdfFile } from '../ui.js';
 import { pageHead } from './shared.js';
 import { pixButton, bindPixButtons } from '../pix.js';
@@ -329,9 +329,9 @@ function laborSeries(c, g) {
     return { label: bucketLabel(end, g), ini, end, med, paid, events: here };
   })];
 }
-export function laborChart(c, g) {
+export function laborChart(c, g, W = chartW()) {
   const pts = laborSeries(c, g);
-  const W = 760, H = 270, L = 72, R = 96, T = 16, B = 34;
+  const H = 270, L = 72, R = 96, T = 16, B = 34;
   const iw = W - L - R, ih = H - T - B;
   // Eixo Y dinâmico: se tudo está bem acima de zero (obra que entrou já em andamento), começa perto do menor valor
   // A linha do valor final do contrato entra na escala (mostra quanto falta, mesmo sem medição)
@@ -834,17 +834,6 @@ export async function list({ query, navigate, state, render }) {
       <div class="lc-sh-head section"><h2 class="fc-h2">Folhas</h2><span class="muted">pago na folha × medição do fornecedor, com o saldo acumulado</span></div>
       ${d.sheets.length ? laborSheetsTable(lc, d.sheets) : html`<div class="empty-state"><h2>Nenhuma folha nesta obra</h2><p>Crie a folha do período e lance a medição do fornecedor dentro dela.</p></div>`}
       ${laborSaldoCard(lc)}
-      <details class="section fc-more"><summary>Outros controles da obra: resumo, medição do terceiro, dívidas anteriores e folhas em cartões</summary>
-      <section class="card section fc-resumo"><div class="card-head"><h2>${icon('dashboard')}Resumo da obra</h2></div>
-        <div class="pf-kpis">
-          ${kp('Folhas', o.sheets, o.open ? `${o.open} aberta(s)` : o.sheets ? 'todas fechadas' : '')}
-          ${kp('Diárias', n2(o.diarias), o.last ? `última ${o.last.code}` : '')}
-          ${kp('Profissionais', o.workers, html`<a href="#/campo/profissionais?obra=${obra}">ver lista</a>`)}
-          ${kp('Empreitadas', o.contracts, html`<a href="#/campo/empreitadas?obra=${obra}">em andamento</a>`)}
-          ${mny ? html`${kp('Total das folhas', money(o.total))}${kp('Em folhas abertas', money(o.in_open))}${kp('A pagar', money(o.pending))}${kp('Pago', money(o.paid))}` : ''}
-          ${mny && (o.debts.empresa_deve || o.debts.profissional_deve) ? html`${kp('Empresa deve (anterior)', money(o.debts.empresa_deve), 'dívida anterior em aberto')}${kp('Devem à empresa (anterior)', money(o.debts.profissional_deve), 'dívida anterior em aberto')}` : ''}
-        </div></section>
-      ${meas ? measSection(meas, debts) : ''}
       <h2 class="fc-h2 section">Folhas em cartões</h2>
       ${d.sheets.length ? html`<div class="pf-months">${d.sheets.map(s => html`<a class="pf-mcard" href="#/campo/${s.id}">
           <div class="pf-mtop"><b>${s.project_code} · ${s.code}</b>${stTag(s.status)}</div>
@@ -855,6 +844,17 @@ export async function list({ query, navigate, state, render }) {
             ${measOf.has(s.id) ? html`<span class="fc-mtag">${icon('file')}Na medição do terceiro</span>` : ''}</div>
         </a>`)}</div>`
         : html`<div class="empty-state"><h2>Nenhuma folha${obra ? ' nesta obra' : ''}</h2><p>Crie a folha do período: marque as diárias de cada pessoa por dia e o % executado das empreitadas.</p></div>`}
+      <details class="section fc-more"><summary>Outros controles da obra: resumo, medição do terceiro e dívidas anteriores</summary>
+      <section class="card section fc-resumo"><div class="card-head"><h2>${icon('dashboard')}Resumo da obra</h2></div>
+        <div class="pf-kpis">
+          ${kp('Folhas', o.sheets, o.open ? `${o.open} aberta(s)` : o.sheets ? 'todas fechadas' : '')}
+          ${kp('Diárias', n2(o.diarias), o.last ? `última ${o.last.code}` : '')}
+          ${kp('Profissionais', o.workers, html`<a href="#/campo/profissionais?obra=${obra}">ver lista</a>`)}
+          ${kp('Empreitadas', o.contracts, html`<a href="#/campo/empreitadas?obra=${obra}">em andamento</a>`)}
+          ${mny ? html`${kp('Total das folhas', money(o.total))}${kp('Em folhas abertas', money(o.in_open))}${kp('A pagar', money(o.pending))}${kp('Pago', money(o.paid))}` : ''}
+          ${mny && (o.debts.empresa_deve || o.debts.profissional_deve) ? html`${kp('Empresa deve (anterior)', money(o.debts.empresa_deve), 'dívida anterior em aberto')}${kp('Devem à empresa (anterior)', money(o.debts.profissional_deve), 'dívida anterior em aberto')}` : ''}
+        </div></section>
+      ${meas ? measSection(meas, debts) : ''}
       </details>` : html`
       <section class="card section fc-resumo"><div class="card-head"><h2>${icon('dashboard')}Resumo da obra</h2></div>
         <div class="pf-kpis">

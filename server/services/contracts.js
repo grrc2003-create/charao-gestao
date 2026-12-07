@@ -506,7 +506,7 @@ export function measurementAction(ctx, id, action, body = {}, ip) {
           const brl = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
           const dmy = d => (d ? d.split('-').reverse().join('/') : '—');
           const taskId = createFinanceTask({
-            title: `Atualizar no Mais Controle: recebimento ${m.code} · ${c.client} · ${brl(amount)}`,
+            title: `Atualizar no Mais Controle: recebimento ${m.code} · ${c.client}`, // sem valor no título (o valor fica na descrição)
             description: [`Lançar no Mais Controle o recebimento desta medição de Contratos.`,
               `Contrato: ${c.code}${c.number ? ` (nº ${c.number})` : ''} · ${c.title}`, `Cliente: ${c.client}${c.client_doc ? ` · ${c.client_doc}` : ''}`,
               c.project_code ? `Obra: ${c.project_code} · ${c.project_name}` : '', `Empresa: ${c.company_name}`,

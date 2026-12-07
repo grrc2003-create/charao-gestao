@@ -1,4 +1,4 @@
-import { html, api, icon, avatar, ROLE, SCOPE } from '../core.js';
+import { html, api, icon, avatar, ROLE, SCOPE, fmtDateTime } from '../core.js';
 import { toast, confirmSheet } from '../ui.js';
 import { pageHead } from './shared.js';
 import { logout } from '../app.js';
@@ -28,11 +28,21 @@ export async function view({ state, navigate }) {
         </section>
         <section class="card card-pad">
           <h2 style="margin-bottom:4px">Minha assinatura</h2>
-          <p class="muted">Desenhe uma vez e use para assinar os documentos com um toque, confirmando a sua senha (inclusive no tablet de outra pessoa).</p>
+          <p class="muted">Desenhe ou suba a imagem da sua assinatura uma vez e use para assinar os documentos com um toque, confirmando a sua senha (inclusive no tablet de outra pessoa).</p>
           <div class="my-sig">${mySig.has ? html`<img src="${mySig.image_url}" alt="Minha assinatura">` : html`<span class="muted">Nenhuma assinatura salva.</span>`}</div>
+          ${mySig.locked ? html`<p class="hint" style="margin-top:6px">${icon('shield')} Assinatura travada: é ela que vale nos demonstrativos. Para trocar ou remover, envie o pedido e o administrador aprova.</p>` : ''}
+          ${mySig.pending ? html`<div class="sig-pending">
+            <b>${mySig.pending.kind === 'remocao' ? 'Remoção' : 'Troca'} aguardando aprovação do administrador</b>
+            <span class="muted">Pedido em ${fmtDateTime(mySig.pending.requested_at)}${mySig.pending.reason ? ` · ${mySig.pending.reason}` : ''}</span>
+            ${mySig.pending.image_url ? html`<div class="my-sig"><img src="${mySig.pending.image_url}" alt="Nova assinatura pedida"></div>` : ''}
+            <button type="button" class="btn btn-ghost btn-sm" id="sig-cancel">${icon('x')}Cancelar pedido</button>
+          </div>` : mySig.last_decision?.status === 'recusada' ? html`<p class="hint" style="margin-top:6px">O último pedido de troca foi recusado${mySig.last_decision.decision_note ? `: ${mySig.last_decision.decision_note}` : '.'}</p>` : ''}
           <div class="page-actions" style="margin-top:10px">
-            <button type="button" class="btn btn-primary" id="sig-edit">${icon('edit')}${mySig.has ? 'Trocar assinatura' : 'Desenhar assinatura'}</button>
-            ${mySig.has ? html`<button type="button" class="btn btn-ghost" id="sig-rm">${icon('trash')}Remover</button>` : ''}
+            ${mySig.locked ? html`<button type="button" class="btn btn-primary" id="sig-edit">${icon('edit')}Solicitar troca (desenhar)</button>
+            <button type="button" class="btn btn-ghost" id="sig-up">${icon('image')}Solicitar troca (subir imagem)</button>
+            <button type="button" class="btn btn-ghost" id="sig-rm">${icon('trash')}Solicitar remoção</button>` : html`<button type="button" class="btn btn-primary" id="sig-edit">${icon('edit')}${mySig.has ? 'Desenhar outra' : 'Desenhar assinatura'}</button>
+            <button type="button" class="btn btn-ghost" id="sig-up">${icon('image')}${mySig.has ? 'Subir outra imagem' : 'Subir imagem da assinatura'}</button>
+            ${mySig.has ? html`<button type="button" class="btn btn-ghost" id="sig-rm">${icon('trash')}Remover</button>` : ''}`}
           </div>
         </section>
         <section class="card card-pad">
@@ -55,8 +65,23 @@ export async function view({ state, navigate }) {
       </div>`,
     mount(root, ctx) {
       root.querySelector('#logout').addEventListener('click', logout);
-      root.querySelector('#sig-edit').addEventListener('click', async () => { try { if (await editMySignature()) { toast('Assinatura salva.'); ctx.render(); } } catch (e) { toast(e.message, 'error'); } });
-      root.querySelector('#sig-rm')?.addEventListener('click', async () => { if (await confirmSheet('Remover assinatura', 'Remover a sua assinatura salva? As assinaturas já feitas nos documentos continuam valendo.', 'Remover', true)) { await api('/me/signature', { method: 'DELETE' }); toast('Assinatura removida.'); ctx.render(); } });
+      const sigOpen = mode => async () => {
+        try {
+          const out = await editMySignature(mode, { locked: !!mySig.locked });
+          if (out) { toast(out.requested ? 'Pedido enviado. O administrador vai aprovar a troca.' : 'Assinatura salva.'); ctx.render(); }
+        } catch (e) { toast(e.message, 'error'); }
+      };
+      root.querySelector('#sig-edit').addEventListener('click', sigOpen('desenho'));
+      root.querySelector('#sig-up').addEventListener('click', sigOpen('arquivo'));
+      root.querySelector('#sig-rm')?.addEventListener('click', async () => {
+        const msg = mySig.locked ? 'Pedir ao administrador a remoção da sua assinatura salva? Ela continua valendo até a aprovação.' : 'Remover a sua assinatura salva? As assinaturas já feitas nos documentos continuam valendo.';
+        if (!(await confirmSheet(mySig.locked ? 'Solicitar remoção' : 'Remover assinatura', msg, mySig.locked ? 'Enviar pedido' : 'Remover', !mySig.locked))) return;
+        try { const out = await api('/me/signature', { method: 'DELETE' }); toast(out?.requested ? 'Pedido enviado ao administrador.' : 'Assinatura removida.'); ctx.render(); }
+        catch (e) { toast(e.message, 'error'); }
+      });
+      root.querySelector('#sig-cancel')?.addEventListener('click', async () => {
+        try { await api('/me/signature/request', { method: 'DELETE' }); toast('Pedido cancelado.'); ctx.render(); } catch (e) { toast(e.message, 'error'); }
+      });
       bindAvatarEditor(root, u, { self: true });
       root.querySelector('#charao-react').addEventListener('change', async e => {
         const on = e.target.checked;

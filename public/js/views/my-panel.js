@@ -11,13 +11,14 @@ import { myVacationCard, bindMyVacationCard } from './vacation-ui.js';
 import { myAbsenceCard, bindAbsenceCard } from './absence-ui.js';
 import { myReimbCard, bindMyReimbCard } from './reimb-ui.js';
 import { evolutionSection, bindEvolution } from './evolution.js';
-import { myReceiptsCard, receiptsSummary } from './my-receipts.js';
+import { myReceiptsCard, receiptsSummary, pendingSignAlert } from './my-receipts.js';
+import { loadSigRequests, sigRequestsCard, bindSigRequests } from './sig-requests-ui.js';
 
 const dec = v => String(v ?? '—').replace('.', ',');
 
 export async function view({ state, query, setQuery, render }) {
   const me = state.user;
-  const myRc = await api('/me/receipts').catch(() => ({ items: [] }));
+  const [myRc, sigReqs] = await Promise.all([api('/me/receipts').catch(() => ({ items: [] })), loadSigRequests(me)]);
   const [d, vac, reimb, rq, abs] = await Promise.all([api(`/users/${me.id}`), api('/vacations/me').catch(() => null), api('/reimbursements/me').catch(() => null), api('/review-queue').catch(() => []), me.is_external ? null : api('/absences/me').catch(() => null)]);
   const s = d.stats;
   const reviewN = Array.isArray(rq) ? rq.length : 0;
@@ -120,6 +121,8 @@ export async function view({ state, query, setQuery, render }) {
         actions: html`${sec('dashboard') ? html`<a class="btn btn-ghost" href="#/empresa">${icon('dashboard')}Visão da empresa</a>` : ''}
           <a class="btn btn-ghost" href="#/painel/desempenho">${icon('user')}Meu desempenho completo</a>`,
       })}
+      ${pendingSignAlert(myRc.items)}
+      ${sigRequestsCard(sigReqs)}
       <div class="kpis kpis-6">
         ${kpi({ label: 'Em aberto', value: open.length, color: '#2A3D50', foot: `${s.in_progress} em andamento` })}
         ${kpi({ label: 'Atrasadas', value: late.length, color: STATUS_COLOR.atrasada, foot: late.length && s.avg_delay_days ? `atraso médio ${dec(s.avg_delay_days)} dia(s)` : '' })}
@@ -150,6 +153,7 @@ export async function view({ state, query, setQuery, render }) {
       ${(() => { const f = checklistFold(d.checklists || []); return fold('checklists', f.sum, f.flag, checklistSection(d.checklists || [], { title: 'Meus check-lists', linkAll: '' })); })()}
       ${teamSection}`,
     mount(root) {
+      if (sigReqs.length) bindSigRequests(root, render);
       bindCommon(root);
       bindEvolution(root);
       bindChecklistCards(root);

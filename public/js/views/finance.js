@@ -1,6 +1,6 @@
 // Financeiro (liberação por usuário): obrigações mensais/periódicas, parcelas Pendente → Paga,
 // calendário do mês, lista por vencimento e resumo por categoria.
-import { html, raw, api, icon, fmtDate } from '../core.js';
+import { html, raw, api, icon, fmtDate, chartW } from '../core.js';
 import { toast, sheet, confirmSheet, readAttachments } from '../ui.js';
 import { pageHead } from './shared.js';
 import { checkBadge, checkProgress, bindChecks } from './finance-checks.js';
@@ -369,7 +369,7 @@ const varBadge = (v, upIsGood) => {
 };
 
 function analysisChart(periods, showBilled) {
-  const W = 760, H = 250, L = 72, R = 8, T = 16, B = 30;
+  const W = chartW(), H = 250, L = 72, R = 8, T = 16, B = 30;
   const iw = W - L - R, ih = H - T - B;
   const max = niceMax(Math.max(0, ...periods.flatMap(p => [p.spend, p.billed || 0])));
   const band = iw / periods.length;

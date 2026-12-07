@@ -1910,6 +1910,35 @@ async function main() {
     const rcIt = rcMine.find(i => i.kind === 'folha' && i.month_id === foM.id);
     ok(rcIt && rcIt.amount === 500 && !rcIt.complete && rcIt.files.length === 1 && !rcIt.shared, 'Meu painel: a pessoa vê o pagamento e o comprovante dela');
     ok((await rcCam('GET', `/payroll-pay-files/${rcIt.files[0].id}`)).status === 200, 'o próprio comprovante abre sem a seção Folha');
+    // Alerta do Meu painel: demonstrativo pendente de assinatura até o funcionário assinar
+    ok(rcIt.signed === false && rcIt.entry_id === pgE.id, 'demonstrativo aparece como pendente de assinatura');
+    const rcPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const rcSig = await rcCam('POST', '/signatures', { type: 'folha', key: `${foM.id}:${pgE.id}`, slot: 'funcionario', slot_label: 'Funcionário', method: 'desenho', signer_name: 'Camila (teste)', data: rcPng });
+    ok(rcSig.status === 201 && (await rcCam('GET', '/me/receipts')).data.items.find(i => i.kind === 'folha' && i.month_id === foM.id).signed === true, 'depois de assinar, sai da lista de pendentes');
+    // Assinatura travada: o desenho do primeiro demonstrativo fica salvo; trocar depende do administrador
+    let rcMy = (await rcCam('GET', '/me/signature')).data;
+    ok(rcSig.data.saved === true && rcMy.has === true && rcMy.locked === true, 'o desenho do demonstrativo vira a assinatura salva (travada)');
+    const rcRe = await rcCam('POST', '/signatures', { type: 'folha', key: `${foM.id}:${pgE.id}`, slot: 'funcionario', method: 'desenho', signer_name: 'Camila (teste)', data: rcPng });
+    ok(rcRe.status === 400 && /assinatura salva/.test(rcRe.data.error || rcRe.data.message || ''), 'com assinatura salva, o demonstrativo não aceita outro desenho');
+    const rcOld = rcMy.image_url;
+    const rcReq = (await rcCam('PUT', '/me/signature', { data: rcPng, source: 'desenho', reason: 'teste' })).data;
+    ok(rcReq.requested === true && rcReq.pending?.kind === 'troca' && rcReq.image_url === rcOld, 'quem não é administrador só pede a troca (a atual continua valendo)');
+    ok((await rcCam('GET', '/signature-requests')).status === 403, 'só o administrador vê os pedidos de troca');
+    const rcAdm = await login('ana@charao.eng.br');
+    let rcList = (await rcAdm('GET', '/signature-requests')).data;
+    const rcR = rcList.find(r => r.user_name && r.kind === 'troca' && r.reason === 'teste');
+    ok(rcR && rcR.new_url && rcR.current_url, 'o administrador vê o pedido com a assinatura atual e a nova');
+    ok((await rcAdm('GET', rcR.new_url.replace('/api', ''))).status === 200, 'a imagem nova abre para o administrador');
+    ok((await rcAdm('POST', `/signature-requests/${rcR.id}/decide`, { approve: true })).status === 200, 'administrador aprova a troca');
+    rcMy = (await rcCam('GET', '/me/signature')).data;
+    ok(rcMy.has === true && !rcMy.pending && rcMy.image_url !== rcOld && rcMy.last_decision?.status === 'aprovada', 'aprovada: a nova assinatura passa a valer');
+    ok((await rcCam('DELETE', '/me/signature')).data.requested === true && (await rcCam('GET', '/me/signature')).data.has === true, 'remover também vira pedido');
+    rcList = (await rcAdm('GET', '/signature-requests')).data;
+    const rcD = rcList.find(r => r.kind === 'remocao');
+    ok((await rcAdm('POST', `/signature-requests/${rcD.id}/decide`, { approve: false, note: 'mantida' })).status === 200, 'administrador recusa o pedido');
+    rcMy = (await rcCam('GET', '/me/signature')).data;
+    ok(rcMy.has === true && !rcMy.pending && rcMy.last_decision?.status === 'recusada' && rcMy.last_decision.decision_note === 'mantida', 'recusado: a assinatura continua e a pessoa vê o motivo');
+    ok((await rcCam('PUT', '/me/signature', { data: rcPng })).data.requested && (await rcCam('DELETE', '/me/signature/request')).data.pending === null, 'a pessoa cancela o próprio pedido');
     ok((await rcCam('GET', '/payroll/months')).status === 403 && (await rcCam('GET', `/payroll/months/${foM.id}`)).status === 403, 'ver os próprios comprovantes não libera a Folha');
     const rcMonth = (await rcCam('GET', `/me/receipts/folha/${foM.id}`)).data;
     ok(rcMonth.entries.length === 1 && rcMonth.entries[0].id === pgE.id && !('totals' in rcMonth) && !('obligation_id' in rcMonth.entries[0]), 'recibo: só o lançamento da própria pessoa');

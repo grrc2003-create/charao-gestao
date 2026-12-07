@@ -81,23 +81,46 @@ async function openSign(S, ds, reload) {
   const d = { type: ds.sigType, key: ds.sigKey, slot: ds.sigSlot, label: ds.sigLabel, name: ds.sigName, doc: ds.sigDoc, userId: Number(ds.sigUser) || null };
   const signers = await api('/signatures/signers').catch(() => []);
   const def = signers.find(u => u.id === d.userId) || signers.find(u => u.id === S.me?.id);
+  // Demonstrativo da Folha (linha do funcionário): se a pessoa já tem assinatura salva, só ela vale (troca só com aprovação do administrador);
+  // se ela assina o próprio demonstrativo sem assinatura salva, o desenho fica salvo como a assinatura dela
+  const payslip = d.type === 'folha' && d.slot === 'funcionario' && d.userId;
+  const locked = payslip ? signers.find(u => u.id === d.userId) : null;
+  const firstOwn = payslip && !locked && d.userId === S.me?.id && !S.me?.has_saved;
   let pad = null;
   setTimeout(() => {
     const box = document.querySelector('.sheet .sig-sheet');
     if (!box) return;
-    pad = signaturePad(box.querySelector('.sig-pad'));
-    box.querySelector('[data-sig-clear]').addEventListener('click', () => pad.clear());
+    const padEl = box.querySelector('.sig-pad');
+    if (padEl) {
+      pad = signaturePad(padEl);
+      box.querySelector('[data-sig-clear]').addEventListener('click', () => pad.clear());
+    }
     const sync = () => {
-      const m = box.querySelector('[name=method]:checked')?.value || 'desenho';
-      box.querySelector('.sig-draw').hidden = m !== 'desenho';
-      box.querySelector('.sig-saved').hidden = m !== 'salva';
+      const m = box.querySelector('[name=method]:checked')?.value || box.querySelector('[name=method]')?.value || 'desenho';
+      const dr = box.querySelector('.sig-draw'), sv = box.querySelector('.sig-saved');
+      if (dr) dr.hidden = m !== 'desenho';
+      if (sv) sv.hidden = m !== 'salva';
     };
     box.querySelectorAll('[name=method]').forEach(r => r.addEventListener('change', sync));
     sync();
   }, 80);
   const r = await sheet({
     title: d.label ? `Assinar · ${d.label}` : 'Assinar documento', submitLabel: 'Assinar', wide: true,
-    body: html`<div class="sig-sheet">
+    body: locked ? html`<div class="sig-sheet">
+      <input type="hidden" name="method" value="salva"><input type="hidden" name="signer_user_id" value="${locked.id}">
+      <div class="sig-lock-note">${icon('shield')}<div><b>Assinatura salva de ${locked.name}</b><span>O demonstrativo é assinado sempre com a assinatura salva. Para trocá-la, a pessoa pede em Minha conta e o administrador aprova.</span></div></div>
+      <div class="sig-saved"><div class="field"><label class="req" for="sg-pw">Senha de ${locked.name}</label><input type="password" id="sg-pw" name="password" autocomplete="current-password"></div></div>
+      <p class="hint sig-legal">Assinatura eletrônica: ficam registrados quem assinou, quem coletou, a data e a hora e o aparelho. Se o documento mudar depois, ele mostra o aviso e pode ser assinado de novo.</p>
+    </div>` : firstOwn ? html`<div class="sig-sheet">
+      <input type="hidden" name="method" value="desenho">
+      <div class="sig-lock-note">${icon('info')}<div><b>Esta será a sua assinatura salva</b><span>O desenho fica guardado e passa a ser usado nos próximos demonstrativos (com a sua senha). Para trocar depois, peça em Minha conta: o administrador aprova.</span></div></div>
+      <div class="sig-draw">
+        <div class="form-row"><div class="field"><label class="req" for="sg-name">Nome de quem assina</label><input type="text" id="sg-name" name="signer_name" maxlength="160" value="${d.name || ''}"></div>
+          <div class="field"><label for="sg-doc">CPF/CNPJ (opcional)</label><input type="text" id="sg-doc" name="signer_doc" maxlength="30" inputmode="numeric" value="${d.doc || ''}"></div></div>
+        ${padHtml()}
+      </div>
+      <p class="hint sig-legal">Assinatura eletrônica: ficam registrados quem assinou, a data e a hora e o aparelho.</p>
+    </div>` : html`<div class="sig-sheet">
       ${signers.length ? html`<div class="segmented"><label><input type="radio" name="method" value="desenho" ${def ? '' : 'checked'}>Desenhar a assinatura<small>no tablet ou celular</small></label>
         <label><input type="radio" name="method" value="salva" ${def ? 'checked' : ''}>Assinatura salva<small>pessoa cadastrada, com a senha dela</small></label></div>` : html`<input type="hidden" name="method" value="desenho">`}
       <div class="sig-draw">
@@ -127,7 +150,11 @@ async function openSign(S, ds, reload) {
   const body = (r.method || 'desenho') === 'salva'
     ? { type: d.type, key: d.key, slot: d.slot, slot_label: d.label, method: 'salva', signer_user_id: Number(r.signer_user_id), password: r.password, fp }
     : { type: d.type, key: d.key, slot: d.slot, slot_label: d.label, method: 'desenho', signer_name: r.signer_name, signer_doc: r.signer_doc, data: r.data, fp };
-  try { await api('/signatures', { method: 'POST', body }); toast('Documento assinado.'); reload(); }
+  try {
+    const out = await api('/signatures', { method: 'POST', body });
+    toast(out?.saved ? 'Documento assinado. A sua assinatura ficou salva para os próximos demonstrativos.' : 'Documento assinado.');
+    reload();
+  }
   catch (e) { toast(e.message, 'error'); }
 }
 async function removeSig(id, reload) {
@@ -198,7 +225,7 @@ function imageToSignature(img, removeBg) {
 }
 
 // ---------- Minha assinatura salva (Minha conta) ----------
-export async function editMySignature() {
+export async function editMySignature(mode = 'desenho', { locked = false } = {}) {
   let pad = null, img = null, upload = null;
   setTimeout(() => {
     const box = document.querySelector('.sheet .sig-sheet');
@@ -225,10 +252,10 @@ export async function editMySignature() {
     box.querySelectorAll('[name=src]').forEach(r => r.addEventListener('change', sync));
     sync();
   }, 80);
-  const r = await sheet({ title: 'Minha assinatura', submitLabel: 'Salvar assinatura', wide: true,
+  const r = await sheet({ title: locked ? 'Solicitar troca da assinatura' : 'Minha assinatura', submitLabel: locked ? 'Enviar para aprovação' : 'Salvar assinatura', wide: true,
     body: html`<div class="sig-sheet">
-      <div class="segmented"><label><input type="radio" name="src" value="desenho" checked>Desenhar<small>no quadro, com o dedo ou a caneta</small></label>
-        <label><input type="radio" name="src" value="arquivo">Carregar do computador<small>foto ou imagem escaneada</small></label></div>
+      <div class="segmented"><label><input type="radio" name="src" value="desenho" ${mode !== 'arquivo' ? 'checked' : ''}>Desenhar<small>no quadro, com o dedo ou a caneta</small></label>
+        <label><input type="radio" name="src" value="arquivo" ${mode === 'arquivo' ? 'checked' : ''}>Subir imagem<small>foto ou imagem escaneada</small></label></div>
       <div class="sig-draw">${padHtml()}</div>
       <div class="sig-upload" hidden>
         <div class="field"><label for="sig-file">Imagem da assinatura (PNG, JPG ou WEBP)</label><input type="file" id="sig-file" name="sig_file" accept="image/png,image/jpeg,image/webp"></div>
@@ -237,17 +264,17 @@ export async function editMySignature() {
         <div class="form-error sig-up-err" aria-live="polite"></div>
         <span class="hint">Dica: assine em papel branco com caneta escura e fotografe de perto, com boa luz. O sistema recorta e ajusta o tamanho.</span>
       </div>
-      <p class="hint">Fica guardada só para você. Para usar num documento, você confirma a sua senha.</p></div>`,
+      ${locked ? html`<div class="field" style="margin-top:10px"><label for="sig-reason">Motivo da troca (opcional)</label><input type="text" id="sig-reason" name="reason" maxlength="500" placeholder="Ex.: a assinatura ficou torta"></div>
+      <p class="hint">A sua assinatura atual continua valendo até o administrador aprovar a troca.</p>` : html`<p class="hint">Fica guardada só para você. Para usar num documento, você confirma a sua senha. Depois de salva, a troca precisa da aprovação do administrador.</p>`}</div>`,
     onSubmit: f => {
       if (f.src === 'arquivo') {
         if (!img) throw new Error('Escolha a imagem da assinatura.');
         if (!upload) throw new Error('Não encontrei traço na imagem. Desmarque "Tirar o fundo branco" ou use outra imagem.');
-        return { data: upload, source: 'arquivo' };
+        return { data: upload, source: 'arquivo', reason: f.reason };
       }
       if (!pad || pad.isEmpty()) throw new Error('Assine dentro do quadro.');
-      return { data: pad.toDataURL(), source: 'desenho' };
+      return { data: pad.toDataURL(), source: 'desenho', reason: f.reason };
     } });
   if (!r) return false;
-  await api('/me/signature', { method: 'PUT', body: r });
-  return true;
+  return (await api('/me/signature', { method: 'PUT', body: r })) || true;
 }

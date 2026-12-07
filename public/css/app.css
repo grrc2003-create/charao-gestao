@@ -1579,8 +1579,8 @@ body:not(.show-done) .clg:not(:has(.cli:not([data-done]))) { display: none; }
 .ct-svg { display: block; width: 100%; min-width: 560px; height: auto; }
 .ct-svg .g-grid { stroke: var(--grid); stroke-width: 1; }
 .ct-svg .g-base { stroke: var(--axis); stroke-width: 1; }
-.ct-svg .g-ytick, .ct-svg .g-xtick { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
-.ct-svg .g-peak { font-size: 11px; font-weight: 700; fill: var(--ink); }
+.ct-svg .g-ytick, .ct-svg .g-xtick { font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.ct-svg .g-peak { font-size: 12px; font-weight: 700; fill: var(--ink); }
 .ct-svg .g-hit { fill: transparent; outline: none; }
 .ct-svg .g-month.is-on .g-hit { fill: rgba(42, 61, 80, .05); }
 .ct-svg .g-month.is-on path { filter: brightness(1.08); }
@@ -4937,3 +4937,36 @@ body:has(.sticky-actions) .charao { bottom: calc(var(--bottombar-h) + env(safe-a
 /* Ajustes no saldo contratual */
 .lc-neg-t { color: var(--st-atrasada); font-weight: 600; }
 .lc-pos-t { color: var(--st-concluida); font-weight: 600; }
+.sig-up-err:empty { display: none; }
+/* Meu painel: demonstrativos pendentes de assinatura (alerta em destaque no topo) */
+.mr-alert { border: 2px solid #C0392B; background: #FDEDEC; border-radius: 14px; padding: 14px 16px; display: grid; gap: 10px; }
+.mr-alert-h { display: flex; gap: 12px; align-items: flex-start; color: #7B1E14; }
+.mr-alert-h > svg { width: 28px; height: 28px; flex: none; color: #C0392B; }
+.mr-alert-h b { display: block; font-size: 16px; }
+.mr-alert-h small { color: #7B1E14; opacity: .85; }
+.mr-alert-l { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.mr-alert-l li { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #fff; border: 1px solid #F2C4BE; border-radius: 10px; padding: 8px 12px; }
+.mr-alert-l li span { display: grid; min-width: 0; }
+.mr-alert-l li small { color: var(--muted, #5B6773); }
+.mr-sign-btn { background: #C0392B; color: #fff; border-color: #C0392B; min-height: 40px; }
+.mr-sign-btn:hover { background: #A93226; color: #fff; }
+.mr-pend { display: inline-block; font-size: 11px; font-weight: 700; color: #C0392B; background: #FDEDEC; border: 1px solid #F2C4BE; border-radius: 999px; padding: 1px 8px; vertical-align: middle; }
+
+/* Assinatura travada: aviso no sheet, pedido pendente e aprovação do administrador */
+.sig-lock-note{display:flex;gap:10px;align-items:flex-start;background:#EEF3F8;border:1px solid #C9D6E3;border-radius:10px;padding:10px 12px;margin-bottom:12px}
+.sig-lock-note svg{flex:none;width:20px;height:20px;margin-top:2px;color:#2A3D50}
+.sig-lock-note div{display:flex;flex-direction:column;gap:2px}
+.sig-lock-note span{font-size:13px;color:var(--muted,#5b6773)}
+.sig-pending{display:flex;flex-direction:column;gap:4px;margin-top:10px;padding:10px 12px;border:1px dashed #E0A800;background:#FFF8E1;border-radius:10px}
+.sig-pending .btn{align-self:flex-start}
+.sig-req{display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid rgba(0,0,0,.08)}
+.sig-req-who{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sig-req-imgs{display:flex;gap:10px}
+.sig-req-imgs figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:2px}
+.sig-req-imgs figcaption{font-size:11px;color:var(--muted,#5b6773);text-transform:uppercase;letter-spacing:.04em}
+.sig-req-imgs img{width:140px;height:56px;object-fit:contain;background:#fff;border:1px solid #ddd;border-radius:6px}
+.sig-req-acts{display:flex;gap:6px;flex-wrap:wrap}
+@media (max-width:720px){.sig-req{grid-template-columns:1fr}.sig-req-imgs img{width:120px}}
+.sig-req-card { border-color: #E0A800; background: #FFF8E1; }
+.sig-req-card .mr-alert-h, .sig-req-card .mr-alert-h small { color: #6B4E00; }
+.sig-req-card .mr-alert-h > svg { color: #B38600; }

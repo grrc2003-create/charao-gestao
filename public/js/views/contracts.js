@@ -1,5 +1,5 @@
 // Contratos (liberação por usuário): faturamento global, contratos, planilha contratual e medições (boletins).
-import { html, raw, api, icon, fmtDate, todayISO } from '../core.js';
+import { html, raw, api, icon, fmtDate, todayISO, chartW } from '../core.js';
 import { toast, sheet, confirmSheet } from '../ui.js';
 import { pageHead, kpi } from './shared.js';
 
@@ -52,11 +52,11 @@ const niceMax = v => {
 
 // Colunas agrupadas (Medido · Faturado · Recebido) por mês, com eixo, grade e dica ao passar o mouse
 function monthlyChart(series) {
-  const W = 760, H = 250, L = 72, R = 8, T = 14, B = 30;
+  const W = chartW(), H = 250, L = 72, R = 8, T = 14, B = 30;
   const max = niceMax(Math.max(0, ...series.flatMap(s => [s.measured, s.billed, s.received])));
   const iw = W - L - R, ih = H - T - B;
   const band = iw / series.length;
-  const bw = Math.min(14, (band - 10) / 3);
+  const bw = Math.min(22, (band - 10) / 3);
   const step = series.length <= 12 ? 1 : series.length <= 18 ? 2 : 3; // rótulos do eixo sem sobreposição
   const y = v => T + ih - (v / max) * ih;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => f * max);
@@ -116,7 +116,7 @@ const cum = a => a.reduce((o, v, i) => (o.push((o[i - 1] || 0) + v), o), []);
 
 function annualChart(annual, metric, mode, curYear, curMonth) {
   const ys = annual.slice(-3);
-  const W = 760, H = 260, L = 72, R = 56, T = 16, B = 30;
+  const W = chartW(), H = 260, L = 72, R = 56, T = 16, B = 30;
   const iw = W - L - R, ih = H - T - B;
   const vals = y => {
     const a = mode === 'acum' ? cum(y[metric]) : y[metric];

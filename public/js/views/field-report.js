@@ -384,7 +384,7 @@ export async function view({ query, setQuery, render }) {
 // retrabalhos e, no final, o saldo contratual com a previsão de prazo.
 function laborReport(c, graf, kpi) {
   const g = graf || autoGran(laborEvents(c));
-  const ch = c.rows.length || c.entries.length ? laborChart(c, g) : null;
+  const ch = c.rows.length || c.entries.length ? laborChart(c, g, 760) : null; // A4: largura fixa
   const n = laborNums(c);
   const adds = c.entries.filter(e => e.kind === 'aditivo'), rws = c.entries.filter(e => e.kind === 'retrabalho');
   return html`<section class="r-section lc-resumo frc"><h3 class="r-h">Contrato de mão de obra · ${c.supplier}</h3>

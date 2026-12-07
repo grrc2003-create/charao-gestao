@@ -577,7 +577,9 @@ export function myPayrollReceipts(ctx) {
     if (!wasPaid(v)) return null;
     const pays = ownPayments(v, me.id);
     return {
-      key: `folha-${m.id}`, kind: 'folha', month_id: m.id, ref: m.ref, company_name: COMPANIES[v.company]?.name || null,
+      key: `folha-${m.id}`, kind: 'folha', month_id: m.id, entry_id: e.id, ref: m.ref,
+      // Assinatura do funcionário no demonstrativo (alerta de pendência no Meu painel)
+      signed: !!one("SELECT 1 FROM document_signatures WHERE doc_type = 'folha' AND doc_key = ? AND slot = 'funcionario' AND removed_at IS NULL", `${m.id}:${e.id}`), company_name: COMPANIES[v.company]?.name || null,
       date: v.paid_at || pays.map(p => p.paid_date).sort().pop() || null, amount: v.paid_amount, total: v.calc?.total ?? null, complete: v.paid_at !== null && v.paid_at !== undefined,
       files: pays.flatMap(p => p.files.map(f => ({ ...f, url: `/api/payroll-pay-files/${f.id}` }))),
       shared: pays.some(p => p.shared), by_finance: !pays.length,

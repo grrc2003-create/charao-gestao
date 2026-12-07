@@ -172,6 +172,7 @@ function debtList(debts) {
         <div class="fm-cmp"><div><span>Valor</span><b class="${DEBT_CLS[d.kind]}">${money(d.amount)}</b></div>
           <span class="fm-badge ${d.status === 'quitada' ? 'fm-menos' : 'fm-igual'}">${d.status === 'quitada' ? `Quitada ${fmtDate(d.settled_date)}` : 'Em aberto'}</span></div>
         <p class="fd-reason"><b>Motivo:</b> ${d.reason}</p>
+        ${d.saldo ? html`<p class="small muted">${d.saldo > 0 ? 'Soma ao' : 'Subtrai do'} saldo contratual.</p>` : ''}
         ${d.status === 'quitada' && d.settled_note ? html`<p class="muted fm-notes">Quitação: ${d.settled_note}${d.settled_by_name ? ` · ${d.settled_by_name}` : ''}</p>` : ''}
         ${d.files.length ? html`<div class="fm-files">${d.files.map(debtFile)}</div>` : ''}
       </li>`)}</ul>`
@@ -187,6 +188,7 @@ function debtForm(dv, x, obra, done) {
       <div class="form-row"><div class="field"><label class="req" for="fd-d">Data de origem</label><input type="date" id="fd-d" name="origin_date" required value="${x?.origin_date || ''}"></div>
         <div class="field"><label class="req" for="fd-v">Valor</label><input type="number" step="0.01" min="0" id="fd-v" name="amount" required value="${x?.amount ?? ''}"></div></div>
       <div class="field"><label class="req" for="fd-r">Motivo (por que existe essa dívida)</label><textarea id="fd-r" name="reason" rows="3" maxlength="1000" required placeholder="Ex.: diárias de agosto pagas só em parte; adiantamento para compra de ferramenta…">${x?.reason || ''}</textarea></div>
+      ${dv.has_labor ? html`<div class="field"><label for="fd-s">No saldo do contrato de mão de obra</label><select id="fd-s" name="saldo">${SALDO_OPTS.map(([v, l]) => html`<option value="${v}" ${(x?.saldo || 0) === v ? 'selected' : ''}>${l}</option>`)}</select></div>` : ''}
       <div class="field"><label for="fd-f">Comprovante (PDF, opcional)</label><input type="file" id="fd-f" accept="application/pdf,.pdf" multiple>
         ${x?.files.length ? html`<div class="fm-files fm-files-ed">${x.files.map(f => html`<span>${debtFile(f)}<button type="button" class="icon-btn" data-fd-rmf="${f.id}" aria-label="Remover ${f.original_name || 'arquivo'}">${icon('x')}</button></span>`)}</div>` : ''}</div>
       ${x ? html`<button type="button" class="btn btn-ghost btn-sm pf-danger" id="fd-del" data-close>${icon('trash')}Excluir dívida</button>` : ''}`,
@@ -429,6 +431,8 @@ export function laborAvCompare(c, n = laborNums(c)) {
     </div>`;
 }
 const r2m = v => Math.round(v * 100) / 100;
+const signedOrMoney = v => (v < -0.004 ? signed(v) : money(v));
+export const SALDO_OPTS = [[0, 'Não entra no saldo contratual'], [1, 'Soma ao saldo contratual (+)'], [-1, 'Subtrai do saldo contratual (−)']];
 // Final: saldo contratual (o contrato e o que ainda falta, pelo medido e pelo pago em folha) e a previsão de prazo
 export function laborSaldoBlock(c) {
   const n = laborNums(c);
@@ -444,7 +448,8 @@ export function laborSaldoBlock(c) {
 export const laborStatus = (c, n = laborNums(c)) => {
   const folha = r2m(c.paid || 0);
   const paid = r2m(c.measured_total + folha);
-  return { folha, folhaPct: c.value > 0 ? r2m((folha / c.value) * 100) : 0, paid, left: r2m(c.value - paid), pct: c.value > 0 ? r2m((paid / c.value) * 100) : 0 };
+  const adjust = r2m(c.saldo_adjust || 0);
+  return { folha, folhaPct: c.value > 0 ? r2m((folha / c.value) * 100) : 0, paid, adjust, items: c.saldo_items || [], left: r2m(c.value - paid + adjust), pct: c.value > 0 ? r2m((paid / c.value) * 100) : 0 };
 };
 export const offNote = c => (c.off_contract > 0.004 ? html`<p class="small muted lc-sc-note">Não entram na conta: ${money(c.off_contract)} de linhas das folhas sinalizadas como fora do contrato.</p>` : '');
 export function laborContractOnly(c, tail = '') {
@@ -458,10 +463,13 @@ export function laborContractOnly(c, tail = '') {
       <tr><td>Valor pago em medição (até ${n.lastBM ? fmtDate(n.lastBM) : 'a data'} · ${pctTxt(n.medPct)} do contrato)${c.prior_measured ? ` · inclui ${money(c.prior_measured)} antes da ${c.start_sheet?.code || 'conta'}` : ''}</td><td class="num">${money(c.measured_total)}</td></tr>
       <tr><td>Valor pago em folha (${n.sheetsN} folha(s) · ${pctTxt(st.folhaPct)} do contrato)</td><td class="num">${money(st.folha)}</td></tr>
       <tr class="lc-sc-sub"><td>= Valor pago (medição + folha · ${pctTxt(st.pct)} do contrato)</td><td class="num">${money(st.paid)}</td></tr>
+      ${st.items.length ? html`<tr class="lc-sc-sub"><td>Contrato − valor pago</td><td class="num">${signedOrMoney(r2m(c.value - st.paid))}</td></tr>
+      ${st.items.map(x => html`<tr class="lc-sc-det"><td>&nbsp;&nbsp;${x.saldo > 0 ? '+' : '−'} ${x.kind_label} · ${fmtDate(x.ref_date)} · ${x.description}${x.status === 'quitada' ? ' (quitada)' : ''}</td><td class="num">${signed(x.value)}</td></tr>`)}
+      <tr><td>± Ajustes no saldo contratual (${st.items.length})</td><td class="num">${signed(st.adjust)}</td></tr>` : ''}
     </tbody></table>
     <div class="lc-sc-big lc-sc-one">
       <div class="${neg ? 'lc-neg' : ''}"><span>Saldo contratual</span><b>${neg ? signed(st.left) : money(st.left)}</b>
-        <small>contrato ${money(c.value)} − valor pago ${money(st.paid)} (medição ${money(c.measured_total)} + folha ${money(st.folha)})</small></div>
+        <small>contrato ${money(c.value)} − valor pago ${money(st.paid)} (medição ${money(c.measured_total)} + folha ${money(st.folha)})${st.items.length ? ` ${st.adjust < 0 ? '−' : '+'} ajustes ${money(Math.abs(st.adjust))}` : ''}</small></div>
     </div>
     ${laborPaidBreak(c, n, st)}
     ${tail}
@@ -534,11 +542,23 @@ function laborReworkCard(c) {
   return html`<section class="card section lc-card"><div class="card-head"><h2>${icon('alert')}Retrabalhos e gastos extras do fornecedor</h2>
       <button type="button" class="btn btn-ghost btn-sm" data-lc-new="retrabalho">${icon('plus')}Novo retrabalho</button></div>
     ${rw.length ? html`<div class="lc-rt"><table class="fc-table lc-ct-table"><thead><tr><th>Data</th><th>O que aconteceu</th><th class="num">Valor</th><th>Desconta do fornecedor?</th><th></th></tr></thead><tbody>
-      ${rw.map(e => html`<tr><td data-label="Data">${fmtDate(e.ref_date)}</td><td data-label="O que aconteceu" class="lc-wide">${e.description}${e.files.length ? html`<span class="lc-sub fm-files">${e.files.map(laborFile)}</span>` : ''}</td><td data-label="Valor" class="num">${money(e.amount)}</td>
+      ${rw.map(e => html`<tr><td data-label="Data">${fmtDate(e.ref_date)}</td><td data-label="O que aconteceu" class="lc-wide">${e.description}${e.files.length ? html`<span class="lc-sub fm-files">${e.files.map(laborFile)}</span>` : ''}</td><td data-label="Valor" class="num">${money(e.amount)}${e.saldo ? html`<small class="lc-sub">${e.saldo > 0 ? 'soma' : 'subtrai'} no saldo contratual</small>` : ''}</td>
         <td data-label="Desconta do fornecedor?"><label class="switch lc-ded"><input type="checkbox" data-lc-ded="${e.id}" ${e.deduct ? 'checked' : ''}>${e.deduct ? 'Sim' : 'Não'}</label></td>
         <td class="lc-act"><button type="button" class="icon-btn" data-lc-ed="${e.id}" aria-label="Editar retrabalho">${icon('edit')}</button></td></tr>`)}
     </tbody><tfoot><tr class="lc-tot"><td class="lc-hide-s"></td><td data-label="" class="lc-wide">Descontado do fornecedor${c.noted ? html` <small>(+ ${money(c.noted)} só registrado)</small>` : ''}</td><td data-label="Total" class="num">${money(c.deducted)}</td><td class="lc-hide-s"></td><td class="lc-act"></td></tr></tfoot></table></div>`
       : html`<p class="muted card-body">Gasto pago pelo cliente por falha do fornecedor. Marque "desconta do fornecedor" quando for válido; aí o valor sai do saldo dele.</p>`}</section>`;
+}
+// Ajustes no saldo contratual: lançamentos (retrabalhos, ajustes) e dívidas anteriores que somam ou subtraem do saldo
+function laborAdjustCard(c) {
+  const items = c.saldo_items || [];
+  return html`<section class="card section lc-card"><div class="card-head"><h2>${icon('plus')}Ajustes no saldo contratual</h2>
+      <button type="button" class="btn btn-ghost btn-sm" data-lc-new="ajuste">${icon('plus')}Novo ajuste</button></div>
+    ${items.length ? html`<div class="lc-rt"><table class="fc-table lc-ct-table"><thead><tr><th>Data</th><th>Origem e motivo</th><th class="num">No saldo</th><th></th></tr></thead><tbody>
+      ${items.map(x => html`<tr><td data-label="Data">${fmtDate(x.ref_date)}</td><td data-label="Origem e motivo" class="lc-wide"><b>${x.kind_label}</b>${x.status === 'quitada' ? ' · quitada' : ''}<small class="lc-sub">${x.description}</small></td>
+        <td data-label="No saldo" class="num ${x.value < 0 ? 'lc-neg-t' : 'lc-pos-t'}">${signed(x.value)}</td>
+        <td class="lc-act">${x.source === 'divida' ? html`<button type="button" class="icon-btn" data-debt-ed="${x.id}" aria-label="Editar dívida anterior">${icon('edit')}</button>` : html`<button type="button" class="icon-btn" data-lc-ed="${x.id}" aria-label="Editar lançamento">${icon('edit')}</button>`}</td></tr>`)}
+    </tbody><tfoot><tr class="lc-tot"><td class="lc-hide-s"></td><td data-label="" class="lc-wide">Total dos ajustes no saldo</td><td data-label="Total" class="num">${signed(c.saldo_adjust)}</td><td class="lc-act"></td></tr></tfoot></table></div>`
+      : html`<p class="muted card-body">Acréscimos ou descontos no saldo contratual. Use "Novo ajuste" ou marque, no retrabalho ou na dívida anterior (em "Outros controles da obra"), se ele soma ou subtrai do saldo.</p>`}</section>`;
 }
 // Folhas da obra em tabela, com o que foi pago, a medição do fornecedor e os totais (em tela estreita, cada folha vira um bloco)
 function laborSheetsTable(c, sheets) {
@@ -634,7 +654,8 @@ function laborForm(L, obra, done) {
   });
 }
 function laborEntryForm(obra, supplier, kind, e, done) {
-  const rw = kind === 'retrabalho';
+  const rw = kind === 'retrabalho', aj = kind === 'ajuste';
+  const NAME = { aditivo: 'aditivo', retrabalho: 'retrabalho / gasto extra', ajuste: 'ajuste no saldo contratual' };
   let del = false;
   setTimeout(() => {
     const box = document.querySelector('.sheet .le-form');
@@ -645,12 +666,13 @@ function laborEntryForm(obra, supplier, kind, e, done) {
     box.querySelector('[data-le-del]')?.addEventListener('click', () => { del = true; box.closest('.sheet').querySelector('[data-close]').click(); });
   }, 60);
   return sheet({
-    title: `${e ? 'Editar' : 'Lançar'} ${rw ? 'retrabalho / gasto extra' : 'aditivo'}`, wide: true, submitLabel: e ? 'Salvar' : 'Lançar',
+    title: `${e ? 'Editar' : 'Lançar'} ${NAME[kind]}`, wide: true, submitLabel: e ? 'Salvar' : 'Lançar',
     body: html`<div class="le-form lc-form">
-      <p class="muted" style="margin:0">${rw ? `Gasto pago pelo cliente por falha de ${supplier} (refazer serviço, material perdido, outra equipe…).` : `Aumento do valor do contrato a favor de ${supplier}. Para redução, use valor negativo.`}</p>
-      <div class="form-row"><div class="field"><label class="req" for="le-v">Valor (R$)</label><input type="number" id="le-v" name="amount" step="0.01" ${rw ? 'min="0"' : ''} inputmode="decimal" required value="${e ? e.amount : ''}"></div>
+      <p class="muted" style="margin:0">${aj ? 'Acréscimo ou desconto no saldo contratual (ex.: dívida acertada fora das folhas, desconto combinado, multa, crédito do fornecedor…).' : rw ? `Gasto pago pelo cliente por falha de ${supplier} (refazer serviço, material perdido, outra equipe…).` : `Aumento do valor do contrato a favor de ${supplier}. Para redução, use valor negativo.`}</p>
+      <div class="form-row"><div class="field"><label class="req" for="le-v">Valor (R$)</label><input type="number" id="le-v" name="amount" step="0.01" ${rw || aj ? 'min="0"' : ''} inputmode="decimal" required value="${e ? e.amount : ''}"></div>
         <div class="field"><label class="req" for="le-d">Data</label><input type="date" id="le-d" name="ref_date" required value="${e?.ref_date || todayISO()}"></div></div>
-      <div class="field"><label class="req" for="le-t">${rw ? 'O que aconteceu' : 'Motivo do aditivo'}</label><textarea id="le-t" name="description" rows="3" maxlength="1000" required>${e?.description || ''}</textarea></div>
+      ${rw || aj ? html`<div class="field"><label class="${aj ? 'req' : ''}" for="le-s">No saldo contratual</label><select id="le-s" name="saldo" ${aj ? 'required' : ''}>${aj ? html`<option value="">Escolha…</option>` : ''}${SALDO_OPTS.filter(([v]) => !aj || v).map(([v, l]) => html`<option value="${v}" ${e && e.saldo === v ? 'selected' : ''}>${l}</option>`)}</select></div>` : ''}
+      <div class="field"><label class="req" for="le-t">${aj ? 'Motivo do ajuste' : rw ? 'O que aconteceu' : 'Motivo do aditivo'}</label><textarea id="le-t" name="description" rows="3" maxlength="1000" required>${e?.description || ''}</textarea></div>
       ${rw ? html`<label class="switch"><input type="checkbox" name="deduct" ${e?.deduct ? 'checked' : ''}>Válido para desconto do fornecedor</label>
         <span class="hint">Marcado, o valor sai do saldo do fornecedor. Desmarcado, fica só registrado (dá para marcar depois).</span>` : ''}
       <div class="field"><label for="le-f">Comprovante ou fotos (PDF, JPG, PNG)</label><input type="file" id="le-f" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp" multiple>
@@ -662,14 +684,14 @@ function laborEntryForm(obra, supplier, kind, e, done) {
       const bad = picked.find(y => !isPdfFile(y) && !/^image\/(jpeg|png|webp)$/.test(y.type));
       if (bad) throw new Error(`Anexe PDF ou foto ("${bad.name}" não é).`);
       const files = await readAttachments(picked);
-      const body = { project_id: obra, kind, amount: f.amount, ref_date: f.ref_date, description: f.description, deduct: !!f.deduct, files };
+      const body = { project_id: obra, kind, amount: f.amount, ref_date: f.ref_date, description: f.description, deduct: !!f.deduct, ...(rw || aj ? { saldo: Number(f.saldo) || 0 } : {}), files };
       const r = await api(e ? `/field/labor-entries/${e.id}` : '/field/labor/entries', { method: e ? 'PUT' : 'POST', body });
-      toast(e ? 'Lançamento salvo.' : rw ? 'Retrabalho lançado.' : 'Aditivo lançado.');
+      toast(e ? 'Lançamento salvo.' : aj ? 'Ajuste lançado.' : rw ? 'Retrabalho lançado.' : 'Aditivo lançado.');
       return r;
     },
   }).then(async r => {
     if (!del) return done(!!r);
-    if (!await confirmSheet('Excluir lançamento', `Excluir ${rw ? 'o retrabalho' : 'o aditivo'} de ${money(e.amount)}? Os anexos também são apagados.`, 'Excluir', true)) return done(false);
+    if (!await confirmSheet('Excluir lançamento', `Excluir ${aj ? 'o ajuste' : rw ? 'o retrabalho' : 'o aditivo'} de ${money(e.amount)}? Os anexos também são apagados.`, 'Excluir', true)) return done(false);
     try { await api(`/field/labor-entries/${e.id}`, { method: 'DELETE' }); toast('Lançamento excluído.'); done(true); } catch (ex) { toast(ex.message, 'error'); done(false); }
   });
 }
@@ -808,7 +830,7 @@ export async function list({ query, navigate, state, render }) {
       })}
       ${fieldTabs('folhas', mny ? obra : 0)}
       <div class="fc-filter section"><label for="fc-obra">Obra</label><select id="fc-obra"><option value="">Todas as obras</option>${projOpts(obra)}</select></div>
-      ${lc ? html`${laborResumo(lc)}${laborContractCard(lc)}${laborReworkCard(lc)}
+      ${lc ? html`${laborResumo(lc)}${laborContractCard(lc)}${laborReworkCard(lc)}${laborAdjustCard(lc)}
       <div class="lc-sh-head section"><h2 class="fc-h2">Folhas</h2><span class="muted">pago na folha × medição do fornecedor, com o saldo acumulado</span></div>
       ${d.sheets.length ? laborSheetsTable(lc, d.sheets) : html`<div class="empty-state"><h2>Nenhuma folha nesta obra</h2><p>Crie a folha do período e lance a medição do fornecedor dentro dela.</p></div>`}
       ${laborSaldoCard(lc)}

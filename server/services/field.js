@@ -1087,7 +1087,7 @@ const DEBT_SQL = `SELECT d.*, w.name AS worker_name, w.role AS worker_role, u.na
   LEFT JOIN field_workers w ON w.id = d.worker_id LEFT JOIN users u ON u.id = d.settled_by`;
 const debtView = d => ({
   id: d.id, project_id: d.project_id, kind: d.kind, kind_label: DEBT_KINDS[d.kind], worker_id: d.worker_id, worker_name: d.worker_name, worker_role: d.worker_role,
-  origin_date: d.origin_date, amount: d.amount, reason: d.reason, status: d.status, settled_date: d.settled_date, settled_note: d.settled_note, settled_by_name: d.settled_by_name,
+  origin_date: d.origin_date, amount: d.amount, reason: d.reason, saldo: d.saldo || 0, status: d.status, settled_date: d.settled_date, settled_note: d.settled_note, settled_by_name: d.settled_by_name,
   files: all('SELECT id, mime, size, original_name, created_at FROM field_debt_files WHERE debt_id = ? ORDER BY id', d.id),
 });
 // Totais em aberto por tipo (usados no resumo, na medição e no relatório)
@@ -1106,7 +1106,7 @@ export function listDebts(ctx, projectId) {
   const workers = all(`SELECT id, name, role, kind, active FROM field_workers w WHERE (NOT EXISTS (SELECT 1 FROM field_worker_projects x WHERE x.worker_id = w.id)
     OR EXISTS (SELECT 1 FROM field_worker_projects x WHERE x.worker_id = w.id AND x.project_id = ?) OR EXISTS (SELECT 1 FROM field_debts d WHERE d.worker_id = w.id AND d.project_id = ?))
     ORDER BY active DESC, name`, p.id, p.id);
-  return { project: { id: p.id, code: p.code, name: p.name }, debts, workers, kinds: DEBT_KINDS, totals: debtTotals(p.id) };
+  return { project: { id: p.id, code: p.code, name: p.name }, debts, workers, kinds: DEBT_KINDS, totals: debtTotals(p.id), has_labor: !!laborRow(p.id) };
 }
 function readDebt(b, projectId) {
   const kind = DEBT_KINDS[b.kind] ? b.kind : null;
@@ -1117,6 +1117,7 @@ function readDebt(b, projectId) {
     amount: num(b.amount, 'Valor da dívida', { max: 1e9 }),
     reason: str(b.reason, { max: 1000, required: true, label: 'Motivo' }),
     worker_id: kind === 'pago_mais' ? null : intOrNull(b.worker_id),
+    saldo: readSaldo(b.saldo),
   };
   if (!d.origin_date) throw badRequest('Informe a data de origem da dívida.');
   if (!d.amount) throw badRequest('Informe o valor da dívida.');
@@ -1151,23 +1152,23 @@ export function createDebt(ctx, body, ip) {
   requireProject(ctx, projectId);
   const d = readDebt(b, projectId);
   const id = tx(() => {
-    const nid = Number(run('INSERT INTO field_debts (project_id, kind, worker_id, origin_date, amount, reason, created_by) VALUES (?,?,?,?,?,?,?)',
-      projectId, d.kind, d.worker_id, d.origin_date, d.amount, d.reason, ctx.user.id).lastInsertRowid);
+    const nid = Number(run('INSERT INTO field_debts (project_id, kind, worker_id, origin_date, amount, reason, saldo, created_by) VALUES (?,?,?,?,?,?,?,?)',
+      projectId, d.kind, d.worker_id, d.origin_date, d.amount, d.reason, d.saldo, ctx.user.id).lastInsertRowid);
     addDebtFiles(ctx, nid, b.files);
     return nid;
   });
-  audit(ctx.user.id, 'field', id, 'Dívida anterior lançada', { obra: projectId, tipo: d.kind, valor: d.amount }, ip);
+  audit(ctx.user.id, 'field', id, 'Dívida anterior lançada', { obra: projectId, tipo: d.kind, valor: d.amount, ...(d.saldo ? { saldo: SALDO_TXT[d.saldo] } : {}) }, ip);
   return { id, ...listDebts(ctx, projectId) };
 }
 export function updateDebt(ctx, id, body, ip) {
   const cur = loadDebt(ctx, id);
   const b = body || {};
-  const d = readDebt(b, cur.project_id);
+  const d = readDebt({ saldo: cur.saldo, ...b }, cur.project_id);
   tx(() => {
-    run(`UPDATE field_debts SET kind = ?, worker_id = ?, origin_date = ?, amount = ?, reason = ?, updated_at = datetime('now') WHERE id = ?`, d.kind, d.worker_id, d.origin_date, d.amount, d.reason, cur.id);
+    run(`UPDATE field_debts SET kind = ?, worker_id = ?, origin_date = ?, amount = ?, reason = ?, saldo = ?, updated_at = datetime('now') WHERE id = ?`, d.kind, d.worker_id, d.origin_date, d.amount, d.reason, d.saldo, cur.id);
     addDebtFiles(ctx, cur.id, b.files);
   });
-  audit(ctx.user.id, 'field', cur.id, 'Dívida anterior atualizada', { tipo: d.kind, valor: d.amount }, ip);
+  audit(ctx.user.id, 'field', cur.id, 'Dívida anterior atualizada', { tipo: d.kind, valor: d.amount, saldo: SALDO_TXT[d.saldo] }, ip);
   return { id: cur.id, ...listDebts(ctx, cur.project_id) };
 }
 // Quitar (data e observação) ou reabrir
@@ -1215,7 +1216,9 @@ export function debtFileForUser(ctx, fileId) {
 // (positivo: a empresa deve a ele; negativo: ele recebeu a mais). Folhas ainda sem medição ficam "aguardando medição".
 // Aditivo aumenta o valor do contrato; retrabalho por falha do fornecedor (pago pelo cliente) desconta do saldo dele
 // só quando marcado como válido para desconto. Obra já em andamento: já medido e saldo anteriores + folha inicial.
-const LABOR_KINDS = { aditivo: 'Aditivo', retrabalho: 'Retrabalho / gasto extra' };
+const LABOR_KINDS = { aditivo: 'Aditivo', retrabalho: 'Retrabalho / gasto extra', ajuste: 'Ajuste no saldo contratual' };
+// Efeito no saldo contratual: 1 = soma, -1 = subtrai, 0 = não entra
+const readSaldo = v => { const n = Number(v); return n === 1 || n === -1 ? n : 0; };
 const DAY_MS = 86400e3;
 const isoAdd = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 const calDays = s => Math.round((Date.parse(`${s.end_date}T00:00:00Z`) - Date.parse(`${s.start_date}T00:00:00Z`)) / DAY_MS) + 1;
@@ -1268,7 +1271,7 @@ export function laborContract(ctx, projectId) {
   }
   for (const m of meas.filter(x => !x.sheet_ids.length)) rows.push({ sheets: [], start_date: m.ref_date, end_date: m.ref_date, days: 0, paid: 0, measured: m.amount, diff: m.amount, measurement: { id: m.id, ref_date: m.ref_date, files: m.files } });
   const entries = all('SELECT * FROM field_labor_entries WHERE contract_id = ? ORDER BY ref_date, id', c.id)
-    .map(e => ({ id: e.id, kind: e.kind, kind_label: LABOR_KINDS[e.kind], ref_date: e.ref_date, amount: e.amount, description: e.description, deduct: !!e.deduct, files: laborFiles(e.id) }));
+    .map(e => ({ id: e.id, kind: e.kind, kind_label: LABOR_KINDS[e.kind], ref_date: e.ref_date, amount: e.amount, description: e.description, deduct: !!e.deduct, saldo: e.saldo || 0, files: laborFiles(e.id) }));
   const additions = r2(entries.filter(e => e.kind === 'aditivo').reduce((a, e) => a + e.amount, 0));
   const deducted = r2(entries.filter(e => e.kind === 'retrabalho' && e.deduct).reduce((a, e) => a + e.amount, 0));
   const noted = r2(entries.filter(e => e.kind === 'retrabalho' && !e.deduct).reduce((a, e) => a + e.amount, 0));
@@ -1278,6 +1281,13 @@ export function laborContract(ctx, projectId) {
   const paidMeasured = r2(measuredRows.reduce((a, r) => a + r.paid, 0));
   const pending = r2(pendingRows.reduce((a, r) => a + r.paid, 0));
   const value = r2(c.total + additions);
+  // Ajustes no saldo contratual: lançamentos e dívidas anteriores marcados para somar (+) ou subtrair (−)
+  const saldoItems = [
+    ...entries.filter(e => e.saldo).map(e => ({ source: 'lancamento', id: e.id, kind: e.kind, kind_label: LABOR_KINDS[e.kind], ref_date: e.ref_date, description: e.description, amount: e.amount, saldo: e.saldo, value: r2(e.saldo * e.amount) })),
+    ...all(`SELECT d.*, w.name AS worker_name FROM field_debts d LEFT JOIN field_workers w ON w.id = d.worker_id WHERE d.project_id = ? AND d.saldo <> 0 ORDER BY d.origin_date, d.id`, p.id)
+      .map(d => ({ source: 'divida', id: d.id, kind: d.kind, kind_label: `Dívida anterior · ${DEBT_KINDS[d.kind]}`, ref_date: d.origin_date, description: [d.worker_name, d.reason].filter(Boolean).join(' — '), amount: d.amount, saldo: d.saldo, status: d.status, value: r2(d.saldo * d.amount) })),
+  ].sort((a, b) => a.ref_date.localeCompare(b.ref_date));
+  const saldoAdjust = r2(saldoItems.reduce((a, x) => a + x.value, 0));
   // Acumulado folha a folha (base do gráfico e da tabela): começa no já medido/saldo anteriores
   rows.sort((a, b) => a.end_date.localeCompare(b.end_date));
   let mAcc = r2(c.prior_measured), pAcc = r2(c.prior_measured - c.prior_balance);
@@ -1303,7 +1313,7 @@ export function laborContract(ctx, projectId) {
       start_sheet: c.start_sheet_id ? base.sheets_options.find(o => o.id === c.start_sheet_id) || null : null,
       additions, value, measured, measured_total: measuredTotal, to_measure: toMeasure, measured_pct: pctOf(measuredTotal, value),
       paid: r2(paidMeasured + pending), paid_measured: paidMeasured, pending, pending_sheets: pendingRows.reduce((a, r) => a + r.sheets.length, 0),
-      deducted, noted, balance, off_contract: offContract,
+      deducted, noted, balance, off_contract: offContract, saldo_items: saldoItems, saldo_adjust: saldoAdjust,
       projection: lastM ? { base: lastM.sheets.map(x => x.code).join(', ') || 'medição', per_day: perDay, days, weeks: r2(days / 7), months: r2(days / 30.44), end_date: lastEnd && days ? isoAdd(lastEnd, days) : null } : null,
       start: { measured: r2(c.prior_measured), paid: r2(c.prior_measured - c.prior_balance) },
       rows, entries,
@@ -1357,14 +1367,19 @@ function addLaborFiles(ctx, entryId, files) {
 }
 function readLaborEntry(b, kind) {
   if (!LABOR_KINDS[kind]) throw badRequest('Tipo de lançamento inválido.');
-  const rw = kind === 'retrabalho';
-  const amount = rw ? num(b.amount, 'Valor do retrabalho', { max: 1e10 }) : num(b.amount, 'Valor do aditivo', { min: -1e10, max: 1e10 });
-  if (!amount) throw badRequest(rw ? 'Informe o valor do retrabalho / gasto extra.' : 'Informe o valor do aditivo (negativo para redução).');
+  const rw = kind === 'retrabalho', aj = kind === 'ajuste';
+  const amount = rw || aj ? num(b.amount, aj ? 'Valor do ajuste' : 'Valor do retrabalho', { max: 1e10 }) : num(b.amount, 'Valor do aditivo', { min: -1e10, max: 1e10 });
+  if (!amount) throw badRequest(aj ? 'Informe o valor do ajuste.' : rw ? 'Informe o valor do retrabalho / gasto extra.' : 'Informe o valor do aditivo (negativo para redução).');
   const refDate = date(b.ref_date, 'Data');
   if (!refDate) throw badRequest('Informe a data.');
-  return { amount, ref_date: refDate, deduct: rw && [true, 1, '1', 'true', 'on'].includes(b.deduct) ? 1 : 0,
-    description: str(b.description, { max: 1000, required: true, label: rw ? 'O que aconteceu' : 'Motivo do aditivo' }) };
+  // Aditivo já muda o valor do contrato; retrabalho escolhe; ajuste sempre soma ou subtrai
+  const saldo = kind === 'aditivo' ? 0 : readSaldo(b.saldo);
+  if (aj && !saldo) throw badRequest('Escolha se o ajuste soma ou subtrai do saldo contratual.');
+  return { amount, ref_date: refDate, saldo, deduct: rw && [true, 1, '1', 'true', 'on'].includes(b.deduct) ? 1 : 0,
+    description: str(b.description, { max: 1000, required: true, label: aj ? 'Motivo do ajuste' : rw ? 'O que aconteceu' : 'Motivo do aditivo' }) };
 }
+const SALDO_TXT = { 1: 'soma ao saldo contratual', '-1': 'subtrai do saldo contratual', 0: 'não entra no saldo contratual' };
+const ENTRY_AUDIT = { aditivo: ['Aditivo no contrato de mão de obra', 'Aditivo do contrato de mão de obra alterado'], retrabalho: ['Retrabalho do fornecedor lançado', 'Retrabalho do fornecedor alterado'], ajuste: ['Ajuste no saldo contratual lançado', 'Ajuste no saldo contratual alterado'] };
 function loadLaborEntry(ctx, id) {
   requireMoney(ctx);
   const e = one('SELECT e.*, c.project_id, c.supplier FROM field_labor_entries e JOIN field_labor_contracts c ON c.id = e.contract_id WHERE e.id = ?', id);
@@ -1380,23 +1395,23 @@ export function addLaborEntry(ctx, body, ip) {
   const kind = String(b.kind || '');
   const d = readLaborEntry(b, kind);
   tx(() => {
-    const id = Number(run('INSERT INTO field_labor_entries (contract_id, kind, ref_date, amount, description, deduct, created_by) VALUES (?,?,?,?,?,?,?)', c.id, kind, d.ref_date, d.amount, d.description, d.deduct, ctx.user.id).lastInsertRowid);
+    const id = Number(run('INSERT INTO field_labor_entries (contract_id, kind, ref_date, amount, description, deduct, saldo, created_by) VALUES (?,?,?,?,?,?,?,?)', c.id, kind, d.ref_date, d.amount, d.description, d.deduct, d.saldo, ctx.user.id).lastInsertRowid);
     addLaborFiles(ctx, id, b.files);
   });
-  audit(ctx.user.id, 'field', p.id, kind === 'aditivo' ? 'Aditivo no contrato de mão de obra' : 'Retrabalho do fornecedor lançado',
-    { fornecedor: c.supplier, valor: d.amount, descricao: d.description, ...(kind === 'retrabalho' ? { desconta: d.deduct ? 'sim' : 'não' } : {}) }, ip);
+  audit(ctx.user.id, 'field', p.id, ENTRY_AUDIT[kind][0],
+    { fornecedor: c.supplier, valor: d.amount, descricao: d.description, ...(kind === 'retrabalho' ? { desconta: d.deduct ? 'sim' : 'não' } : {}), ...(kind !== 'aditivo' ? { saldo: SALDO_TXT[d.saldo] } : {}) }, ip);
   return laborContract(ctx, p.id);
 }
 export function updateLaborEntry(ctx, id, body, ip) {
   const { e, p } = loadLaborEntry(ctx, id);
   const b = body || {};
-  const d = readLaborEntry({ ref_date: e.ref_date, amount: e.amount, description: e.description, deduct: !!e.deduct, ...b }, e.kind);
+  const d = readLaborEntry({ ref_date: e.ref_date, amount: e.amount, description: e.description, deduct: !!e.deduct, saldo: e.saldo, ...b }, e.kind);
   tx(() => {
-    run(`UPDATE field_labor_entries SET ref_date=?, amount=?, description=?, deduct=?, updated_at=datetime('now') WHERE id=?`, d.ref_date, d.amount, d.description, d.deduct, e.id);
+    run(`UPDATE field_labor_entries SET ref_date=?, amount=?, description=?, deduct=?, saldo=?, updated_at=datetime('now') WHERE id=?`, d.ref_date, d.amount, d.description, d.deduct, d.saldo, e.id);
     addLaborFiles(ctx, e.id, b.files);
   });
-  audit(ctx.user.id, 'field', p.id, e.kind === 'aditivo' ? 'Aditivo do contrato de mão de obra alterado' : 'Retrabalho do fornecedor alterado',
-    { fornecedor: e.supplier, valor: d.amount, ...(e.kind === 'retrabalho' ? { desconta: d.deduct ? 'sim' : 'não' } : {}) }, ip);
+  audit(ctx.user.id, 'field', p.id, ENTRY_AUDIT[e.kind][1],
+    { fornecedor: e.supplier, valor: d.amount, ...(e.kind === 'retrabalho' ? { desconta: d.deduct ? 'sim' : 'não' } : {}), ...(e.kind !== 'aditivo' ? { saldo: SALDO_TXT[d.saldo] } : {}) }, ip);
   return laborContract(ctx, p.id);
 }
 export function deleteLaborEntry(ctx, id, ip) {

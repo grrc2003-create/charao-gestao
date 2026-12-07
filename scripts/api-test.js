@@ -3000,6 +3000,20 @@ async function main() {
       && (await fcAna('POST', '/field/labor/entries', { project_id: 2, kind: 'retrabalho', amount: 10, ref_date: '2026-09-21', description: 'x', files: [{ name: 'a.txt', data: 'data:text/plain;base64,eA==' }] })).status === 400, 'retrabalho exige descrição; anexo só PDF ou foto');
     L = (await fcAna('PUT', '/field/labor', { project_id: 2, supplier: 'Empreiteira Teste', total: 100000, start_sheet_id: fcS2.id, prior_measured: 30000, prior_balance: -1000 })).data.contract;
     ok(L.rows.length === 1 && L.measured_total === 30000 + lcT2 && L.balance === -1000 - 300, 'obra já em andamento: já medido e saldo anteriores + conta a partir da folha escolhida');
+    // Ajustes no saldo contratual: retrabalho marcado, ajuste avulso e dívida anterior (dados fictícios)
+    ok((await fcAna('POST', '/field/labor/entries', { project_id: 2, kind: 'ajuste', amount: 100, ref_date: '2026-09-22', description: 'Ajuste teste' })).status === 400, 'ajuste exige soma ou subtrai');
+    let La = (await fcAna('POST', '/field/labor/entries', { project_id: 2, kind: 'ajuste', amount: 400, ref_date: '2026-09-22', description: 'Crédito teste', saldo: 1 })).data.contract;
+    ok(La.saldo_adjust === 400 && La.saldo_items.length === 1 && La.saldo_items[0].value === 400 && La.balance === L.balance, 'ajuste soma ao saldo contratual (não mexe no saldo do fornecedor)');
+    La = (await fcAna('PUT', `/field/labor-entries/${rw.id}`, { saldo: -1 })).data.contract;
+    ok(La.saldo_adjust === 100 && La.saldo_items.some(x => x.kind === 'retrabalho' && x.value === -300), 'retrabalho marcado subtrai do saldo contratual');
+    const dvA = (await fcAna('POST', '/field/debts', { project_id: 2, kind: 'pago_mais', origin_date: '2026-09-01', amount: 50, reason: 'Dívida teste no saldo', saldo: -1 })).data;
+    La = (await fcAna('GET', '/field/labor?obra=2')).data.contract;
+    ok(dvA.has_labor === true && La.saldo_adjust === 50 && La.saldo_items.some(x => x.source === 'divida' && x.value === -50), 'dívida anterior marcada entra no saldo contratual');
+    await fcAna('PUT', `/field/debts/${dvA.id}`, { kind: 'pago_mais', origin_date: '2026-09-01', amount: 50, reason: 'Dívida teste no saldo', saldo: 0 });
+    ok((await fcAna('GET', '/field/labor?obra=2')).data.contract.saldo_adjust === 100, 'desmarcar a dívida tira do saldo contratual');
+    await fcAna('DELETE', `/field/debts/${dvA.id}`);
+    for (const e of La.entries.filter(x => x.kind === 'ajuste')) await fcAna('DELETE', `/field/labor-entries/${e.id}`);
+    await fcAna('PUT', `/field/labor-entries/${rw.id}`, { saldo: 0 });
     // Linhas da folha fora da conta do contrato (continuam na folha e no pagamento)
     const offSh = (await fcAna('GET', `/field/sheets/${fcS2.id}`)).data;
     const offP = offSh.people[0];

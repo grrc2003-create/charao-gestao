@@ -4934,3 +4934,6 @@ body:has(.sticky-actions) .charao { bottom: calc(var(--bottombar-h) + env(safe-a
 .lc-pb-t td, .lc-pb-t th { font-size: 12.5px; }
 .frc .lc-pb-t td, .frc .lc-pb-t th { font-size: 11px; }
 .lc-av-h { margin: 12px 0 0; }
+/* Ajustes no saldo contratual */
+.lc-neg-t { color: var(--st-atrasada); font-weight: 600; }
+.lc-pos-t { color: var(--st-concluida); font-weight: 600; }

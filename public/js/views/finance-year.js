@@ -47,23 +47,13 @@ export async function view({ state, query, setQuery, render }) {
       <ul class="fs-list">${sug.map((g, k) => html`<li data-fs="${k}"><span><b>${g.title}</b><small>${g.count} despesa(s) · ${g.open} a resolver · previsto ${money(g.expected)} · de ${fmtDate(g.start)} a ${fmtDate(g.due)}${g.legacy_open ? ` · ${g.legacy_open} tarefa(s) antiga(s) aberta(s) viram checks` : ''}</small></span>
         <span class="fs-acts"><button type="button" class="btn btn-primary btn-sm" data-fs-yes="${k}">${icon('plus')}Sim, criar</button><button type="button" class="btn btn-ghost btn-sm" data-fs-no="${k}">Não</button></span></li>`)}</ul>
     </section>`;
-  const weekCard = !wk ? '' : html`<section class="card section fw-card">
-      <div class="card-head"><h2>${icon('alert')}Contas da semana</h2><span class="sub">até ${fmtDate(wk.week_end)}${wk.data_until ? ` · Mais Controle até ${fmtDate(wk.data_until)}` : ''}</span></div>
-      ${al.accounts.length || al.categories.length || al.reviews || al.issues || al.client_issues ? html`<a class="fw-alert" href="#/financeiro/mais-controle">${icon('alert')}<span><b>Mais Controle:</b>
+  // Tela principal sem a avaliação semanal das contas (Paguei / Justificar): fica só o aviso do Mais Controle, quando houver
+  const weekCard = !wk ? '' : html`${al.accounts.length || al.categories.length || al.reviews || al.issues || al.client_issues ? html`<a class="fw-alert" href="#/financeiro/mais-controle">${icon('alert')}<span><b>Mais Controle:</b>
         ${[al.client_issues ? `${al.client_issues} despesa(s) do centro de custo Empresa paga(s) por conta de cliente: decida o ajuste no Mais Controle` : '',
           ...al.accounts.map(a => `custo de ${money(a.total)} na conta ${a.label} (não classificada: ${a.categories.map(c => c.label).join(', ')})`),
           al.categories.length ? `${al.categories.length} categoria(s) sem tarefa (${money(al.categories.reduce((s, c) => s + c.total, 0))}): cadastre para trazer` : '',
           al.reviews ? `${al.reviews} despesa(s) para conferir a categoria` : '',
-          al.issues ? `${al.issues} lançamento(s) para ajustar no Mais Controle (cliente ou conta fora do centro de custo Empresa)` : ''].filter(Boolean).join(' · ')}</span></a>` : ''}
-      ${wItems.length ? html`<ul class="fw-list">${wItems.map(i => html`<li class="${WST[i.state][1]}">
-        <span class="fw-when">${dueLabel(i)}</span>
-        <span class="fw-main"><b>${i.title}</b><small>${i.category} · ${money(i.amount_expected)}${wNote(i) ? html` · <em>${wNote(i)}</em>` : ''}${i.justify_reason && i.justify_kind === 'vai_ocorrer' ? ` · reprogramado: ${i.justify_reason}` : ''}</small></span>
-        <span class="fw-acts">
-          ${i.state === 'aguardando' || i.state === 'nao_encontrado' ? html`<button type="button" class="btn btn-ghost btn-sm" data-w-unmark="${i.id}">Desfazer “Paguei”</button>`
-            : html`<button type="button" class="btn btn-primary btn-sm" data-w-mark="${i.id}">${icon('check')}Paguei</button>`}
-          ${['justificar', 'nao_encontrado', 'atrasada', 'no_mes', 'no_prazo', 'conferir'].includes(i.state) ? html`<button type="button" class="btn btn-ghost btn-sm" data-w-just="${i.id}">Justificar</button>` : ''}
-        </span></li>`)}</ul>` : html`<div class="card-body muted">Nenhuma conta a pagar nesta semana. 👍</div>`}
-    </section>`;
+          al.issues ? `${al.issues} lançamento(s) para ajustar no Mais Controle (cliente ou conta fora do centro de custo Empresa)` : ''].filter(Boolean).join(' · ')}</span></a>` : ''}`;
   const T = d.totals;
   const curIdx = d.months.indexOf(d.current);
   // Saldo do mês (previsto − real): estourou (real acima do previsto) ou positivo (abaixo); mês atual só marca se já estourou

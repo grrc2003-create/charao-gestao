@@ -3749,6 +3749,22 @@ async function main() {
     await qA('POST', `/quote-requests/${qR3}/receive`, { prices: [{ item_id: qI1, price: 900 }] });
     qM = (await qA('GET', `/projects/${qP}/quotes`)).data;
     const qIt1 = qM.items.find(i => i.id === qI1), qIt2 = qM.items.find(i => i.id === qI2);
+    // Seção Fornecedores: cadastro, histórico por fornecedor e pesquisa por item cotado
+    {
+      const dir = (await qA('GET', '/suppliers/directory')).data;
+      const dA = dir.suppliers.find(x => x.id === qS1.id), dG = dir.suppliers.find(x => x.id === qS3.id);
+      ok(dir.can_edit && dA.projects === 1 && dA.requests === 1 && dA.prices === 2 && dG.wins === 1, 'Fornecedores: estatísticas por fornecedor (projetos, solicitações, preços, menores preços)');
+      const sr = (await qA('GET', '/suppliers/search?q=agua gelada ficticio')).data.rows;
+      ok(sr.length === 3 && sr[0].supplier_id === qS3.id && sr[0].price === 900 && sr.every(x => x.project_id === qP), 'pesquisa por item cotado (sem acento): preços do menor para o maior');
+      ok((await qA('GET', '/suppliers/search?q=x')).data.rows.length === 0, 'pesquisa curta demais não traz nada');
+      const hs = (await qA('GET', `/suppliers/${qS1.id}/history`)).data;
+      ok(hs.supplier.id === qS1.id && hs.rows.length === 2 && hs.rows.every(x => x.project_code && x.price !== null), 'histórico do fornecedor: itens cotados com projeto e preço');
+      const ed = await qA('PUT', `/suppliers/${qS2.id}`, { name: 'Fornecedor Fictício Beta Ltda', contact: 'Contato Fictício', disciplines: 'Climatização', active: true });
+      ok(ed.status === 200 && ed.data.name === 'Fornecedor Fictício Beta Ltda' && ed.data.contact === 'Contato Fictício' && ed.data.disciplines[0] === 'Climatização', 'fornecedor editado depois de cadastrado');
+      ok((await qA('GET', `/projects/${qP}/quotes`)).data.items.find(i => i.id === qI1).offers.some(o => o.supplier_name === 'Fornecedor Fictício Beta Ltda'), 'o mapa de cotação mostra o nome novo');
+      ok((await qA('PUT', '/suppliers/999999', { name: 'X' })).status === 404 && (await qA('GET', '/suppliers/999999/history')).status === 404, 'fornecedor inexistente');
+      await qA('PUT', `/suppliers/${qS2.id}`, { name: 'Fornecedor Fictício Beta', active: true });
+    }
     ok(qIt1.received === 3 && qIt1.median === 1000 && qIt1.min === 900, `item com 3 propostas: mediano ${qIt1.median}, menor ${qIt1.min}`);
     ok(qIt2.received === 1 && qM.summary.buckets.tres === 1 && qM.summary.buckets.um === 1 && qM.summary.buckets.nenhuma === 1, 'resumo: 1 item com 3+, 1 com 1, 1 sem nenhuma');
     await qA('POST', `/quote-requests/${qR1}/receive`, { prices: [{ item_id: qI1, price: 950 }] });
@@ -4096,6 +4112,18 @@ async function main() {
     ok(r.status === 200 && r.data.stages.every(s => !s.planned_date || s.base_date === s.planned_date) && r.data.current.shift === 0, 'nova linha de base (gestor/administrador) zera o desvio e fica registrada');
     const mSum = (await mA('GET', '/master-list?project=1')).data;
     ok(mSum.items.length === 1 && mSum.summary.reasons.some(x => x.reason === 'Aprovações e licenças') && mSum.summary.by_stage.length === 1, 'resumo da obra: motivos das alterações e etapa atual');
+    // Concluir uma etapa conclui as anteriores sem data realizada, com a mesma data (registrado como automático)
+    {
+      const ax = (await mA('POST', '/master-list/items', { project_id: 1, type_id: mArq.id, name: 'Auto (teste)' })).data;
+      const ar = await mA('PUT', `/master-list/items/${ax.id}/stages`, { stages: [{ stage_id: ax.stages[2].id, done_date: mAdd(-5) }] });
+      ok(ar.status === 200 && ar.data.stages.slice(0, 3).every(x => x.done_date === mAdd(-5)) && !ar.data.stages[3].done_date && ar.data.current.name === ax.stages[3].name, 'realizado numa etapa: as anteriores vazias ficam concluídas na mesma data');
+      const ah = (await mA('GET', `/master-list/items/${ax.id}/history`)).data.changes;
+      ok(ah.filter(c => c.kind === 'realizado' && c.cascade).length === 2 && ah.filter(c => c.kind === 'realizado' && !c.cascade).length === 1, 'histórico: a etapa informada e as concluídas automaticamente');
+      const ar2 = await mA('PUT', `/master-list/items/${ax.id}/stages`, { stages: [{ stage_id: ax.stages[0].id, done_date: mAdd(-9) }, { stage_id: ax.stages[0].id, done_date: mAdd(-9) }] });
+      const ar3 = await mA('PUT', `/master-list/items/${ax.id}/stages`, { stages: [{ stage_id: ax.stages[5].id, done_date: mAdd(-1) }] });
+      ok(ar2.status === 200 && ar3.data.stages[0].done_date === mAdd(-9) && ar3.data.stages[3].done_date === mAdd(-1) && ar3.data.stages[4].done_date === mAdd(-1), 'etapas já concluídas mantêm a data; só as vazias recebem a nova');
+      await mA('DELETE', `/master-list/items/${ax.id}`);
+    }
     // permissões: colaborador sem ser responsável da obra não altera
     const mF = await login('felipe@charao.eng.br');
     const mFl = await mF('GET', '/master-list?project=1');

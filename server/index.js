@@ -317,6 +317,7 @@ api.get('/api/meta', (req, res, { ctx }) => {
       approve_processes: Processes.canApproveProcesses(ctx.user),
       payroll: Payroll.canPayroll(ctx.user),
       field: Field.canUseField(ctx),
+      suppliers: Quotes.canSuppliers(ctx),
       field_money: Field.canFieldMoney(ctx.user),
     },
     // Fotos de perfil (id → versão), para trocar as iniciais pela foto
@@ -442,6 +443,9 @@ api.post('/api/reimbursements/:id/release', (req, res, { ctx, params }) => send(
 api.post('/api/reimbursements/:id/reject', (req, res, { ctx, params, body }) => send(res, 200, Reimb.rejectReimbursement(ctx, intOrNull(params.id), body, clientIp(req))));
 api.get('/api/reimbursement-files/:id', (req, res, { ctx, params }) => sendFile(req, res, Reimb.reimbursementFileForUser(ctx, intOrNull(params.id))));
 api.get('/api/suppliers', (req, res, { ctx }) => send(res, 200, Quotes.listSuppliers(ctx)));
+api.get('/api/suppliers/directory', (req, res, { ctx }) => send(res, 200, Quotes.supplierDirectory(ctx)));
+api.get('/api/suppliers/search', (req, res, { ctx, query }) => send(res, 200, Quotes.searchQuotedItems(ctx, String(query.get('q') || '').slice(0, 200))));
+api.get('/api/suppliers/:id/history', (req, res, { ctx, params }) => send(res, 200, Quotes.supplierHistory(ctx, intOrNull(params.id))));
 api.post('/api/suppliers', (req, res, { ctx, body }) => send(res, 201, Quotes.saveSupplier(ctx, null, body, clientIp(req))));
 api.put('/api/suppliers/:id', (req, res, { ctx, params, body }) => send(res, 200, Quotes.saveSupplier(ctx, intOrNull(params.id), body, clientIp(req))));
 api.get('/api/projects/:id/alerts', (req, res, { ctx, params }) => send(res, 200, ProjectAlerts.getAlerts(ctx, intOrNull(params.id))));

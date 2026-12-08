@@ -3,6 +3,7 @@
 import { html, api, icon, fmtDate, todayISO, statusBadge } from '../core.js';
 import { toast, sheet, confirmSheet, readAttachments } from '../ui.js';
 import { pageHead } from './shared.js';
+import { supplierSheet } from './supplier-form.js';
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const money = v => (v === null || v === undefined ? '—' : BRL.format(Number(v) || 0));
@@ -378,18 +379,7 @@ async function abcSheet(d, done) {
   if (r) { toast(`Curva ABC: ${r.filled} preenchido(s)${r.changed ? `, ${r.changed} alterado(s)` : ''}${r.kept ? `, ${r.kept} mantido(s) como estavam` : ''}.`); done(); }
 }
 
-async function newSupplier(prefill = {}) {
-  return sheet({
-    title: 'Novo fornecedor',
-    body: html`<div class="field"><label class="req" for="qs-n">Nome</label><input type="text" id="qs-n" name="name" required maxlength="160" value="${prefill.name || ''}"></div>
-      <div class="form-row"><div class="field"><label for="qs-c">CNPJ</label><input type="text" id="qs-c" name="cnpj" maxlength="30"></div><div class="field"><label for="qs-p">Telefone</label><input type="text" id="qs-p" name="phone" maxlength="80"></div></div>
-      <div class="form-row"><div class="field"><label for="qs-e">E-mail</label><input type="email" id="qs-e" name="email" maxlength="160"></div><div class="field"><label for="qs-ct">Contato</label><input type="text" id="qs-ct" name="contact" maxlength="120"></div></div>
-      <div class="field"><label for="qs-a">Endereço</label><input type="text" id="qs-a" name="address" maxlength="300"></div>
-      <div class="field"><label for="qs-d">Disciplinas que atende</label><input type="text" id="qs-d" name="disciplines" maxlength="400" value="${prefill.disciplines || ''}" placeholder="Separe por vírgula. Ex.: HVAC, Elétrica"></div>`,
-    submitLabel: 'Cadastrar',
-    onSubmit: x => api('/suppliers', { method: 'POST', body: x }),
-  });
-}
+const newSupplier = (prefill = {}) => supplierSheet(null, prefill);
 
 // Solicitar proposta: fornecedor, itens, envio, meio, prazo e evidência (obrigatória)
 async function requestSheet(d, { disc = '', itemId = null } = {}, done) {
@@ -558,8 +548,9 @@ async function suppliersSheet(done) {
   const list = await api('/suppliers');
   const r = await sheet({
     title: 'Fornecedores', wide: true,
-    body: html`${list.length ? html`<div class="table-wrap"><table class="data"><thead><tr><th>Fornecedor</th><th>CNPJ</th><th>Contato</th><th>Disciplinas</th></tr></thead>
-      <tbody>${list.map(s => html`<tr><td><b>${s.name}</b></td><td class="nowrap">${s.cnpj || '—'}</td><td>${[s.contact, s.phone, s.email].filter(Boolean).join(' · ') || '—'}</td><td>${s.disciplines.join(', ') || '—'}</td></tr>`)}</tbody></table></div>`
+    body: html`${list.length ? html`<div class="table-wrap"><table class="data"><thead><tr><th>Fornecedor</th><th>CNPJ</th><th>Contato</th><th>Disciplinas</th><th></th></tr></thead>
+      <tbody>${list.map(s => html`<tr class="${s.active ? '' : 'is-muted'}"><td><b>${s.name}</b>${s.active ? '' : html` <small class="muted">(inativo)</small>`}</td><td class="nowrap">${s.cnpj || '—'}</td><td>${[s.contact, s.phone, s.email].filter(Boolean).join(' · ') || '—'}</td><td>${s.disciplines.join(', ') || '—'}</td>
+        <td><button type="button" class="btn btn-ghost btn-sm" data-qs-edit="${s.id}">${icon('edit')}Editar</button></td></tr>`)}</tbody></table></div>`
       : html`<p class="muted">Nenhum fornecedor cadastrado.</p>`}
       <button type="button" class="btn btn-ghost btn-sm" data-qs-new>${icon('plus')}Novo fornecedor</button>`,
     submitLabel: 'Fechar',
@@ -567,6 +558,16 @@ async function suppliersSheet(done) {
   void r;
   done();
 }
+// Editar fornecedor (dentro da lista de fornecedores das Cotações)
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-qs-edit]');
+  if (!b) return;
+  try {
+    const s = (await api('/suppliers')).find(x => x.id === Number(b.dataset.qsEdit));
+    if (!s) return;
+    if (await supplierSheet(s)) { toast('Fornecedor atualizado.'); document.querySelector('.sheet-backdrop:last-child [data-close]')?.click(); }
+  } catch (ex) { toast(ex.message, 'error'); }
+});
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-qs-new]');
   if (!b) return;

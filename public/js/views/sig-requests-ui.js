@@ -1,5 +1,5 @@
 // Pedidos de troca/remoção de assinatura salva: o administrador aprova ou recusa (card no topo do Meu painel)
-import { html, api, icon, fmtDateTime } from '../core.js';
+import { html, api, icon, fmtDateTime, scopedSignal } from '../core.js';
 import { toast, sheet } from '../ui.js';
 
 export async function loadSigRequests(user) {
@@ -45,5 +45,5 @@ export function bindSigRequests(root, render) {
       toast(ok ? 'Troca de assinatura aprovada.' : 'Pedido recusado.');
       render();
     } catch (ex) { toast(ex.message, 'error'); }
-  });
+  }, { signal: scopedSignal(root, 'sigreq') });
 }

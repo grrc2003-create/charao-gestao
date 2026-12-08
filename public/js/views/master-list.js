@@ -1,7 +1,7 @@
 // Lista Mestra de projetos: os projetos de cada obra (arquitetura, estrutural, complementares…) — etapa atual, próximas
 // datas previstas, desvio em relação à data base e o histórico das alterações com o motivo (padrão de mercado:
 // linha de base congelada + previsão atual + código do motivo e explicação).
-import { html, api, icon, fmtDate, fmtDateTime, todayISO } from '../core.js';
+import { html, api, icon, fmtDate, fmtDateTime, todayISO, scopedSignal } from '../core.js';
 import { toast, sheet, confirmSheet } from '../ui.js';
 import { pageHead, kpi, nOf } from './shared.js';
 import { printToolbar, bindPrintToolbar, setPageFooter } from './print-common.js';
@@ -152,6 +152,7 @@ export async function view({ params, query, setQuery, render }) {
 // Abre/fecha o detalhe e liga as ações (usado na Lista Mestra e no card do projeto)
 export function bindItems(root, d, reload) {
   const byId = new Map(d.items.map(i => [i.id, i]));
+  // o container da tela é reaproveitado: liga o clique só até o próximo desenho (senão as janelas abriam em dobro)
   root.addEventListener('click', async e => {
     const tg = e.target.closest('[data-toggle]');
     if (tg) {
@@ -181,7 +182,7 @@ export function bindItems(root, d, reload) {
         try { await api(`/master-list/items/${it.id}`, { method: 'DELETE' }); toast('Projeto excluído da Lista Mestra.'); reload(); } catch (ex) { toast(ex.message, 'error'); }
       }
     }
-  });
+  }, { signal: scopedSignal(root, 'ml') });
 }
 
 // Campos de datas previstas iniciais (no cadastro)
@@ -234,6 +235,7 @@ async function datesSheet(d, it, done) {
           <td data-l="Realizado"><span class="ml-done"><input type="date" data-d value="${s.done_date || ''}" max="${t}" aria-label="Realizado: ${s.name}">
             <button type="button" class="btn btn-ghost btn-sm" data-today title="Concluída hoje">Hoje</button></span></td></tr>`)}
       </tbody></table></div>
+      <p class="hint" style="margin:6px 0 0">Ao informar o realizado de uma etapa, as etapas anteriores ainda sem data ficam concluídas na mesma data.</p>
       <label class="ml-check"><input type="checkbox" data-cascade checked> Ao mudar uma previsão, deslocar as etapas seguintes (ainda não concluídas) pelo mesmo número de dias</label>
       ${d.can_rebase ? html`<label class="ml-check"><input type="checkbox" name="rebaseline" data-rebase> Redefinir a linha de base com estas datas (replanejamento aprovado / aditivo)</label>` : ''}
       <div class="ml-why" data-why hidden>
@@ -254,6 +256,15 @@ document.addEventListener('change', e => {
   const form = e.target.closest('form');
   if (!form?.querySelector('.ml-dt')) return;
   const rows = [...form.querySelectorAll('tr[data-st]')];
+  if (e.target.matches('[data-d]') && e.target.value) {
+    const tr = e.target.closest('tr');
+    for (const pv of rows.slice(0, rows.indexOf(tr))) {
+      const d = pv.querySelector('[data-d]');
+      if (d.value) continue;
+      d.value = e.target.value;
+      pv.classList.add('is-shifted');
+    }
+  }
   if (e.target.matches('[data-p]')) {
     const inp = e.target;
     const tr = inp.closest('tr');

@@ -20,6 +20,7 @@ import * as Project from './views/project.js';
 import * as Quotes from './views/quotes.js';
 import * as QuotesPrint from './views/quotes-print.js';
 import * as MasterList from './views/master-list.js';
+import * as Suppliers from './views/suppliers.js';
 import * as DepMap from './views/dep-map.js';
 import * as ChecklistPlan from './views/checklist-plan.js';
 import * as Tasks from './views/tasks.js';
@@ -134,6 +135,7 @@ const routes = [
   ['/contratos/:id/editar', Contracts.form],
   ['/medicoes/:id', Contracts.measurement],
   ['/campo', Field.list],
+  ['/fornecedores', Suppliers.view],
   ['/campo/profissionais', Field.workers],
   ['/campo/empreitadas', Field.contracts],
   ['/campo/consolidado', Field.summary],
@@ -246,6 +248,7 @@ function mobileNav() {
   const c = state.meta?.can || {};
   const all = [...navItems(),
     ...(c.field ? [['/campo', 'Folha de Campo', 'team']] : []),
+    ...(c.suppliers ? [['/fornecedores', 'Fornecedores', 'users']] : []),
     ...(showUsersNav() ? [USERS_NAV] : []),
     ...(c.sales ? [['/vendas', 'Vendas e Prospecção', 'sales']] : []),
     ...(c.contracts ? [['/contratos', 'Contratos', 'contract']] : []),
@@ -284,6 +287,7 @@ function shell() {
       <div class="sidebar-tag">Gestão de Obras</div>
       <nav>${navItems().map(([href, label, ic]) => html`<a href="#${href}" data-nav="${href}">${icon(ic)}<span>${label}</span></a>`)}
         ${state.meta?.can.field ? html`<a href="#/campo" data-nav="/campo">${icon('team')}<span>Folha de Campo</span></a>` : ''}
+        ${state.meta?.can.suppliers ? html`<a href="#/fornecedores" data-nav="/fornecedores">${icon('users')}<span>Fornecedores</span></a>` : ''}
         <div class="sidebar-tag sidebar-group">Gestão da Empresa</div>
         ${state.meta?.can.sales ? html`<a href="#/vendas" data-nav="/vendas">${icon('sales')}<span>Vendas e Prospecção</span></a>` : ''}
         ${state.meta?.can.contracts ? html`<a href="#/contratos" data-nav="/contratos">${icon('contract')}<span>Contratos</span></a>` : ''}

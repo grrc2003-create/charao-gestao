@@ -2,7 +2,7 @@
 // evidência do envio, cobranças e propostas recebidas (preço por item, revisões e arquivo). Meta: 3 propostas por item.
 import { all, one, run, tx } from '../db.js';
 import { badRequest, forbidden, notFound, str, date, intOrNull } from '../lib/http.js';
-import { canAccessProject, usersWithProjectAccess, userHasProjectAccess } from '../lib/permissions.js';
+import { canAccessProject, usersWithProjectAccess, userHasProjectAccess, isAdmin } from '../lib/permissions.js';
 import { audit, taskHistory } from './audit.js';
 import { createTask, listVisible, loadVisible, reassignTask } from './tasks.js';
 import { today } from './metrics.js';
@@ -167,6 +167,72 @@ function loadMap(projectId) {
   });
   return { items: its, requests: reqs };
 }
+// ---------- Seção Fornecedores (Gestão de Obras): cadastro único + histórico de cotações por fornecedor ----------
+// Vê quem não é terceirizado e acessa alguma obra com cotações (administrador sempre). O histórico mostra só as obras que a pessoa acessa.
+export function canSuppliers(ctx) {
+  if (ctx.user.is_external) return false;
+  if (isAdmin(ctx.user)) return true;
+  return all('SELECT id FROM projects WHERE has_quotes = 1').some(p => canAccessProject(ctx.user, p.id, ctx.projects));
+}
+const requireSuppliers = ctx => { if (!canSuppliers(ctx)) throw forbidden('Sem acesso aos fornecedores.'); };
+const normQ = v => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+function historyRows(ctx, supplierId = null) {
+  const projs = all(`SELECT DISTINCT p.id, p.code, p.name FROM projects p JOIN quote_requests r ON r.project_id = p.id ${supplierId ? 'WHERE r.supplier_id = ?' : ''} ORDER BY p.code`, ...(supplierId ? [supplierId] : []))
+    .filter(p => canAccessProject(ctx.user, p.id, ctx.projects));
+  const rows = [];
+  for (const p of projs) {
+    for (const it of loadMap(p.id).items) {
+      for (const o of it.offers) {
+        if (supplierId && o.supplier_id !== supplierId) continue;
+        rows.push({ project_id: p.id, project_code: p.code, project_name: p.name, item_id: it.id, discipline: it.discipline, code: it.code, location: it.location,
+          description: it.description, qty: it.qty, unit: it.unit, supplier_id: o.supplier_id, supplier_name: o.supplier_name, request_id: o.request_id,
+          status: o.status, sent_date: o.sent_date, received_date: o.received_date, revision: o.revision,
+          price: o.price_raw, price_freight: o.price, best: o.price !== null && o.price === it.min && it.received > 1, offers: it.received });
+      }
+    }
+  }
+  return rows;
+}
+export function supplierDirectory(ctx) {
+  requireSuppliers(ctx);
+  const rows = historyRows(ctx);
+  const st = new Map();
+  for (const r of rows) {
+    const x = st.get(r.supplier_id) || { projects: new Set(), requests: new Set(), prices: 0, declined: new Set(), wins: 0, last: null };
+    x.projects.add(r.project_id); x.requests.add(r.request_id);
+    if (r.price !== null) x.prices++;
+    if (r.status === 'declinou') x.declined.add(r.request_id);
+    if (r.best) x.wins++;
+    const d = r.received_date || r.sent_date;
+    if (d && (!x.last || d > x.last)) x.last = d;
+    st.set(r.supplier_id, x);
+  }
+  return {
+    can_edit: !ctx.user.is_external,
+    suppliers: all('SELECT * FROM suppliers ORDER BY active DESC, name COLLATE NOCASE').map(supplierView).map(sp => {
+      const x = st.get(sp.id);
+      return { ...sp, projects: x ? x.projects.size : 0, requests: x ? x.requests.size : 0, prices: x?.prices || 0, declined: x ? x.declined.size : 0, wins: x?.wins || 0, last_date: x?.last || null };
+    }),
+  };
+}
+export function supplierHistory(ctx, id) {
+  requireSuppliers(ctx);
+  const sp = one('SELECT * FROM suppliers WHERE id = ?', id);
+  if (!sp) throw notFound('Fornecedor não encontrado.');
+  const rows = historyRows(ctx, id).sort((a, b) => String(b.received_date || b.sent_date).localeCompare(String(a.received_date || a.sent_date)) || a.description.localeCompare(b.description, 'pt-BR'));
+  return { supplier: supplierView(sp), rows };
+}
+// Pesquisa por item cotado (todas as palavras, sem acento) nas obras que a pessoa acessa: preços recebidos, do menor para o maior
+export function searchQuotedItems(ctx, q) {
+  requireSuppliers(ctx);
+  const words = normQ(q).split(/\s+/).filter(w => w.length >= 2).slice(0, 8);
+  if (!words.length) return { q: q || '', rows: [] };
+  const rows = historyRows(ctx).filter(r => r.price !== null && words.every(w => normQ(`${r.description} ${r.code || ''} ${r.discipline} ${r.location || ''}`).includes(w)))
+    .sort((a, b) => a.description.localeCompare(b.description, 'pt-BR') || (a.unit || '').localeCompare(b.unit || '') || a.price_freight - b.price_freight)
+    .slice(0, 500);
+  return { q, rows };
+}
+
 const bucketOf = n => (n >= TARGET ? 'tres' : n === 2 ? 'dois' : n === 1 ? 'um' : 'nenhuma');
 function summarize(items, requests) {
   const b = { tres: 0, dois: 0, um: 0, nenhuma: 0 };

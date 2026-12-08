@@ -1,6 +1,6 @@
 // Assinatura eletrônica nos documentos: quadro para assinar com o dedo/caneta (tablet ou celular), assinatura salva da
 // pessoa cadastrada (com a senha dela), exibição sobre a linha de assinatura e aviso quando o documento muda depois.
-import { html, api, icon } from '../core.js';
+import { html, api, icon, scopedSignal } from '../core.js';
 import { sheet, toast } from '../ui.js';
 
 // ---------- Quadro de assinatura (canvas) ----------
@@ -172,7 +172,7 @@ export function bindSignatures(root, S, reload) {
     if (b) { e.preventDefault(); return openSign(S, b.dataset, reload); }
     const rm = e.target.closest('[data-sig-rm]');
     if (rm) { e.preventDefault(); removeSig(rm.dataset.sigRm, reload); }
-  });
+  }, { signal: scopedSignal(root, 'sig') });
 }
 
 // ---------- Assinatura carregada do computador (foto ou escaneada) ----------

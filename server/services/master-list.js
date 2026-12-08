@@ -357,6 +357,28 @@ export function updateStages(ctx, id, body, ip) {
     else if (!base && planned) base = planned;
     if (ch.length || base !== (old.base_date || null)) plan.push({ sid, st, planned, done, base, ch });
   }
+  // Concluir uma etapa conclui também as etapas anteriores ainda sem data realizada, com a mesma data
+  // (se uma anterior já estiver concluída antes, as que vêm antes dela usam a data mais antiga, para manter a ordem)
+  if (plan.some(x => x.done && x.ch.some(c => c.kind === 'realizado'))) {
+    const order = all('SELECT id, name, active FROM ml_type_stages WHERE type_id = ? ORDER BY sort_order, id', item.type_id);
+    const planBy = new Map(plan.map(x => [x.sid, x]));
+    const finalDone = sid => (planBy.has(sid) ? planBy.get(sid).done : cur.get(sid)?.done_date || null);
+    let fill = null;
+    for (let i = order.length - 1; i >= 0; i--) {
+      const st = order[i];
+      const x = planBy.get(st.id);
+      const fd = finalDone(st.id);
+      if (x && x.done && x.ch.some(c => c.kind === 'realizado')) { fill = fill && fill < x.done ? fill : x.done; continue; }
+      if (fd) { if (fill && fd < fill) fill = fd; continue; }
+      if (!fill || !st.active) continue;
+      const old = cur.get(st.id) || {};
+      if (x) { x.done = fill; x.ch.push({ kind: 'realizado', old: old.done_date || null, new: fill, cascade: 1 }); }
+      else {
+        const nx = { sid: st.id, st: valid.get(st.id), planned: old.planned_date || null, done: fill, base: old.base_date || null, ch: [{ kind: 'realizado', old: null, new: fill, cascade: 1 }] };
+        plan.push(nx); planBy.set(st.id, nx);
+      }
+    }
+  }
   const reason = str(b.reason, { max: 80, label: 'Motivo' });
   const explanation = str(b.explanation, { max: 1000, label: 'Explicação' });
   if (needReason) {

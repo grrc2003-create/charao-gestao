@@ -186,3 +186,14 @@ export function chartW(min = 560, max = 1800) {
   const w = (v?.clientWidth || window.innerWidth) - 72;
   return Math.round(Math.max(min, Math.min(max, w)));
 }
+
+// O container da tela (#view) é reaproveitado entre telas e ao redesenhar: cliques ligados nele valem só até o próximo
+// desenho ou a saída da tela (senão cada "Salvar" somava outra cópia e as janelas abriam em dobro)
+export function scopedSignal(el, key = 'default') {
+  const k = `__off_${key}`;
+  el[k]?.abort();
+  const c = new AbortController();
+  el[k] = c;
+  window.addEventListener('hashchange', () => c.abort(), { once: true, signal: c.signal });
+  return c.signal;
+}

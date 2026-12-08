@@ -5,6 +5,7 @@ import { toast, sheet, confirmSheet, readAttachments } from '../ui.js';
 import { pageHead } from './shared.js';
 import { filesLinks, rejectSheet } from './reimb-ui.js';
 import { pixButton, bindPixButtons, PIX_TYPES } from '../pix.js';
+import { invoiceSheet } from './invoice-ui.js';
 
 export const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 export const money = v => BRL.format(Number(v) || 0);
@@ -184,6 +185,17 @@ export async function list({ navigate, render }) {
 }
 
 // ---------- Folha do mês ----------
+// Nota fiscal de quem emite nota: pendente (alerta no Meu painel da pessoa) ou informada (número, data e arquivo)
+const nfLine = (m, e, open) => {
+  if (open) return e.needs_invoice ? html`<div class="nf-line"><span class="nf-tag">emite nota</span><small class="muted">a pessoa é avisada para emitir a nota quando a folha for fechada</small></div>` : '';
+  if (!e.invoice_required && !e.invoice) return '';
+  const i = e.invoice;
+  return html`<div class="nf-line">${i ? html`<span class="nf-tag nf-ok">${icon('check')}NF ${i.number}</span><small class="muted">emitida em ${fmtDate(i.issue_date)}</small>
+      ${i.file_url ? html`<a class="btn btn-ghost btn-sm" href="${i.file_url}" target="_blank" rel="noopener">${icon('file')}Ver nota</a>` : html`<small class="muted">sem arquivo</small>`}
+      <button type="button" class="btn btn-ghost btn-sm" data-nf-edit="${e.id}">${icon('edit')}Alterar</button><button type="button" class="btn btn-ghost btn-sm pf-danger" data-nf-del="${e.id}">Excluir</button>`
+    : html`<span class="nf-tag nf-pend">${icon('alert')}NF pendente</span><small class="muted">a pessoa foi avisada no Meu painel</small>
+      <button type="button" class="btn btn-ghost btn-sm" data-nf-edit="${e.id}">${icon('file')}Informar nota</button>`}</div>`;
+};
 export async function month({ params, render }) {
   const m = await api(`/payroll/months/${params.id}`);
   const open = m.status === 'aberta';
@@ -202,6 +214,7 @@ export async function month({ params, render }) {
         <div><dt>Reemb.${e.requests?.length ? ` (${e.requests.length})` : ''}</dt><dd>${money(c.reimbursement)}</dd></div>
         <div class="pf-tot"><dt>Total</dt><dd>${money(c.total)}</dd></div>
       </dl>
+      ${nfLine(m, e, open)}
       <div class="pf-acts">${open ? html`<button type="button" class="btn btn-ghost btn-sm" data-edit="${e.id}">${icon('edit')}Lançar</button>` : ''}
         <a class="btn btn-ghost btn-sm" href="#/imprimir/folha/${m.id}?pessoa=${e.id}">${icon('print')}Recibo</a></div>
     </li>`;
@@ -272,6 +285,14 @@ export async function month({ params, render }) {
         try { await api(`/payroll/months/${m.id}/people`, { method: 'POST', body: { person_id: Number(v) } }); render(); } catch (ex) { toast(ex.message, 'error'); }
       });
       root.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => entrySheet(m, m.entries.find(x => x.id === Number(b.dataset.edit)), render)));
+      root.querySelectorAll('[data-nf-edit]').forEach(b => b.addEventListener('click', async () => {
+        const e = m.entries.find(x => x.id === Number(b.dataset.nfEdit));
+        if (await invoiceSheet({ entryId: e.id, ref: m.ref, amount: e.calc.total, company: e.company_name, who: e.name, current: e.invoice })) render();
+      }));
+      root.querySelectorAll('[data-nf-del]').forEach(b => b.addEventListener('click', async () => {
+        if (!(await confirmSheet('Excluir nota fiscal', 'A nota (e o arquivo) é excluída e a pessoa volta a ser avisada para informar a nota deste mês.', 'Excluir', true))) return;
+        try { await api(`/payroll/entries/${b.dataset.nfDel}/invoice`, { method: 'DELETE' }); toast('Nota excluída.'); render(); } catch (ex) { toast(ex.message, 'error'); }
+      }));
       const include = async list => {
         try { for (const r of list) await api(`/reimbursements/${r.id}/include`, { method: 'POST', body: { entry_id: r.entry_id } }); toast(list.length > 1 ? 'Reembolsos incluídos na folha.' : 'Reembolso incluído na folha.'); render(); } catch (ex) { toast(ex.message, 'error'); render(); }
       };
@@ -351,7 +372,7 @@ export async function people() {
       })}
       ${data.people.length ? html`<section class="card"><ul class="rows">${data.people.map(p => html`<li><a class="row-link ${p.active ? '' : 'is-off'}" href="#/folha/pessoas/${p.id}">
           ${avatar(p.name, 'sm', p.user_id)}<div class="grow"><div class="row-title">${p.name}${p.active ? '' : html` <span class="pf-st pf-st-fechada">Inativa</span>`}</div>
-          <div class="row-meta"><span>${p.job_title || '—'}</span><span>${p.kind === 'profissional' ? 'Profissional' : 'Estágio'}</span><span>${money(p.monthly_value)}</span>
+          <div class="row-meta"><span>${p.job_title || '—'}</span><span>${p.kind === 'profissional' ? 'Profissional' : 'Estágio'}</span><span>${money(p.monthly_value)}</span>${p.needs_invoice ? html`<span class="nf-tag">emite nota</span>` : ''}
             ${p.kind !== 'profissional' && scheduleText(p.schedule, 'vt') ? html`<span>VT ${scheduleText(p.schedule, 'vt')}</span>` : ''}${p.kind !== 'profissional' && scheduleText(p.schedule, 'vr') ? html`<span>VR ${scheduleText(p.schedule, 'vr')}</span>` : ''}<span>${p.company_name}</span></div></div>
           <span class="chev">${icon('chevron')}</span></a></li>`)}</ul></section>`
         : html`<div class="empty-state"><h2>Nenhuma pessoa na folha</h2><p>Inclua as pessoas (estagiários e demais) com o valor mensal e a escala de VT/VR.</p></div>`}`,
@@ -392,6 +413,7 @@ export async function personForm({ params, navigate }) {
           <table class="pp-grid"><thead><tr><th></th>${Object.values(WD).map(d => html`<th>${d}</th>`)}</tr></thead><tbody>
             ${['vt', 'vr'].map(k => html`<tr><th>${k.toUpperCase()}</th>${Object.keys(WD).map(w => html`<td><input type="checkbox" data-w="${w}" data-k="${k}" ${v.schedule?.[w]?.[k] ? 'checked' : ''} aria-label="${k.toUpperCase()} ${WD[w]}"></td>`)}</tr>`)}
           </tbody></table></fieldset>
+        <label class="pr-se-check"><input type="checkbox" name="needs_invoice" ${v.needs_invoice ? 'checked' : ''}> Emite nota fiscal (a pessoa recebe no Meu painel o alerta para emitir a nota do valor de cada folha fechada — ao marcar agora, vale também para as folhas já fechadas e pagas sem nota)</label>
         <div class="field"><label for="pp-n">Observações</label><textarea id="pp-n" name="notes" rows="2" maxlength="1000">${v.notes || ''}</textarea></div>
         ${editing ? html`<label class="pr-se-check"><input type="checkbox" name="active" ${v.active ? 'checked' : ''}> Ativa na folha (entra automaticamente nas novas folhas)</label>` : ''}
         <div class="form-actions"><a class="btn btn-ghost" href="#/folha/pessoas">Cancelar</a><button type="submit" class="btn btn-primary">${icon('check')}Salvar</button></div>
@@ -405,6 +427,7 @@ export async function personForm({ params, navigate }) {
         d.schedule = {};
         f.querySelectorAll('[data-w]').forEach(c => { (d.schedule[c.dataset.w] ||= {})[c.dataset.k] = c.checked; });
         if (editing) d.active = !!f.querySelector('[name=active]')?.checked;
+        d.needs_invoice = !!f.querySelector('[name=needs_invoice]')?.checked;
         try {
           await api(editing ? `/payroll/people/${p.id}` : '/payroll/people', { method: editing ? 'PUT' : 'POST', body: d });
           toast('Cadastro da folha salvo.');

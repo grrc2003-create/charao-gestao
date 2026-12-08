@@ -98,6 +98,7 @@ function readPerson(body, current = null) {
     start_date: date(b.start_date, 'Início do contrato'),
     end_date: date(b.end_date, 'Término do contrato'),
     notes: str(b.notes, { max: 1000, label: 'Observações' }),
+    needs_invoice: [true, 1, '1', 'on', 'true'].includes(b.needs_invoice) ? 1 : 0,
     active: b.active === false || b.active === 0 || b.active === '0' ? 0 : 1,
   };
   if (d.start_date && d.end_date && d.end_date < d.start_date) throw badRequest('O término do contrato não pode ser antes do início.');
@@ -107,8 +108,8 @@ function readPerson(body, current = null) {
 export function createPerson(ctx, body, ip) {
   requirePayroll(ctx);
   const d = readPerson(body);
-  const id = Number(run(`INSERT INTO payroll_people (user_id, company, kind, monthly_value, shift, regime, schedule, pix, pix_type, cost_center, start_date, end_date, notes, active, created_by)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, d.user_id, d.company, d.kind, d.monthly_value, d.shift, d.regime, d.schedule, d.pix, d.pix_type, d.cost_center, d.start_date, d.end_date, d.notes, d.active, ctx.user.id).lastInsertRowid);
+  const id = Number(run(`INSERT INTO payroll_people (user_id, company, kind, monthly_value, shift, regime, schedule, pix, pix_type, cost_center, start_date, end_date, notes, needs_invoice, active, created_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, d.user_id, d.company, d.kind, d.monthly_value, d.shift, d.regime, d.schedule, d.pix, d.pix_type, d.cost_center, d.start_date, d.end_date, d.notes, d.needs_invoice, d.active, ctx.user.id).lastInsertRowid);
   audit(ctx.user.id, 'payroll', id, 'Pessoa incluída na folha', { pessoa: one('SELECT name FROM users WHERE id = ?', d.user_id)?.name }, ip);
   return getPerson(ctx, id);
 }
@@ -118,8 +119,14 @@ export function updatePerson(ctx, id, body, ip) {
   const cur = one('SELECT * FROM payroll_people WHERE id = ?', id);
   if (!cur) throw notFound('Pessoa não encontrada na folha.');
   const d = readPerson(body, cur);
-  run(`UPDATE payroll_people SET company=?, kind=?, monthly_value=?, shift=?, regime=?, schedule=?, pix=?, pix_type=?, cost_center=?, start_date=?, end_date=?, notes=?, active=?, updated_at=datetime('now') WHERE id=?`,
-    d.company, d.kind, d.monthly_value, d.shift, d.regime, d.schedule, d.pix, d.pix_type, d.cost_center, d.start_date, d.end_date, d.notes, d.active, id);
+  run(`UPDATE payroll_people SET company=?, kind=?, monthly_value=?, shift=?, regime=?, schedule=?, pix=?, pix_type=?, cost_center=?, start_date=?, end_date=?, notes=?, needs_invoice=?, active=?, updated_at=datetime('now') WHERE id=?`,
+    d.company, d.kind, d.monthly_value, d.shift, d.regime, d.schedule, d.pix, d.pix_type, d.cost_center, d.start_date, d.end_date, d.notes, d.needs_invoice, d.active, id);
+  // Passou a emitir nota: todas as folhas já fechadas (pagas ou não) sem nota passam a pedir a nota; deixou de emitir: tira o alerta do que não tem nota
+  if (d.needs_invoice !== (cur.needs_invoice || 0)) {
+    if (d.needs_invoice) run(`UPDATE payroll_entries SET invoice_required = 1 WHERE person_id = ? AND snapshot IS NOT NULL
+      AND month_id IN (SELECT id FROM payroll_months WHERE status = 'fechada') AND id NOT IN (SELECT entry_id FROM payroll_invoices)`, id);
+    else run('UPDATE payroll_entries SET invoice_required = 0 WHERE person_id = ? AND id NOT IN (SELECT entry_id FROM payroll_invoices)', id);
+  }
   audit(ctx.user.id, 'payroll', id, 'Cadastro da folha atualizado', { pessoa: one('SELECT name FROM users WHERE id = ?', cur.user_id)?.name }, ip);
   return getPerson(ctx, id);
 }
@@ -177,14 +184,14 @@ function entryView(month, e) {
   if (month.status === 'fechada' && e.snapshot) {
     const s = JSON.parse(e.snapshot);
     return { id: e.id, person_id: e.person_id, ...s.person, calc: s.calc, input: s.input, requests: s.requests || [], reimbursement_note: e.reimbursement_note, notes: e.notes, obligation_id: e.obligation_id,
-      ...payState(month, e, s.calc?.total || 0) };
+      ...payState(month, e, s.calc?.total || 0), invoice_required: !!e.invoice_required, invoice: invoiceOf(e.id) };
   }
   const p = one(`${PERSON_SQL} WHERE p.id = ?`, e.person_id);
   const requests = entryReimbursements(e.id).map(reqView);
   return {
     id: e.id, person_id: e.person_id, user_id: p.user_id, ...personSnapshot(p), calc: compute(month, e, p, requests), requests,
     input: { start_date: e.start_date, end_date: e.end_date, absences: e.absences, ho_days: e.ho_days, vt_adjust: e.vt_adjust, vr_adjust: e.vr_adjust, reimbursement: e.reimbursement },
-    reimbursement_note: e.reimbursement_note, notes: e.notes, obligation_id: e.obligation_id,
+    reimbursement_note: e.reimbursement_note, notes: e.notes, obligation_id: e.obligation_id, needs_invoice: !!p.needs_invoice,
   };
 }
 
@@ -385,7 +392,7 @@ export function closeMonth(ctx, id, ip) {
       const calcs = rows.map(e => { const p = one(`${PERSON_SQL} WHERE p.id = ?`, e.person_id); const requests = entryReimbursements(e.id).map(reqView); return { e, p, requests, calc: compute(m, e, p, requests) }; });
       for (const { e, p, calc, requests } of calcs) {
         const snap = { person: personSnapshot(p), calc, requests, input: { start_date: e.start_date, end_date: e.end_date, absences: e.absences, ho_days: e.ho_days, vt_adjust: e.vt_adjust, vr_adjust: e.vr_adjust, reimbursement: e.reimbursement } };
-        run(`UPDATE payroll_entries SET snapshot = ?, obligation_id = NULL, updated_at = datetime('now') WHERE id = ?`, JSON.stringify(snap), e.id);
+        run(`UPDATE payroll_entries SET snapshot = ?, obligation_id = NULL, invoice_required = ?, updated_at = datetime('now') WHERE id = ?`, JSON.stringify(snap), p.needs_invoice ? 1 : 0, e.id);
       }
       const total = r2(calcs.reduce((s, x) => s + x.calc.total, 0));
       const detail = ['Folha ' + refLabel(m.ref) + ' (valores por pessoa):', ...calcs.map(({ p, calc }) => `· ${p.name}: ${brl(calc.total)}${p.pix ? ` — PIX ${p.pix}` : ''}`)].join('\n');
@@ -407,7 +414,7 @@ export function closeMonth(ctx, id, ip) {
         });
         generated++;
       }
-      run(`UPDATE payroll_entries SET snapshot = ?, obligation_id = ?, updated_at = datetime('now') WHERE id = ?`, JSON.stringify(snap), obligation, e.id);
+      run(`UPDATE payroll_entries SET snapshot = ?, obligation_id = ?, invoice_required = ?, updated_at = datetime('now') WHERE id = ?`, JSON.stringify(snap), obligation, p.needs_invoice ? 1 : 0, e.id);
     }
     run(`UPDATE payroll_months SET status = 'fechada', closed_at = ?, closed_by = ?, updated_at = datetime('now') WHERE id = ?`, new Date().toISOString(), ctx.user.id, m.id);
   });
@@ -424,12 +431,13 @@ export function reopenMonth(ctx, id, ip) {
   if (rows.some(e => e.paid_at) || one('SELECT 1 FROM payroll_payments p JOIN payroll_entries e ON e.id = p.entry_id WHERE e.month_id = ? LIMIT 1', m.id))
     throw badRequest('Há pagamentos registrados nesta folha. Desfaça os pagamentos antes de reabrir.');
   if (rows.some(e => e.obligation_id && obligationPaid(e.obligation_id))) throw badRequest('Há pagamento registrado no Financeiro para esta folha. Desfaça o pagamento antes de reabrir.');
+  if (one('SELECT 1 FROM payroll_invoices i JOIN payroll_entries e ON e.id = i.entry_id WHERE e.month_id = ? LIMIT 1', m.id)) throw badRequest('Há nota fiscal informada nesta folha (valor do mês). Exclua a nota antes de reabrir.');
   const linked = m.finance_item_id ? one('SELECT * FROM finance_items WHERE id = ?', m.finance_item_id) : null;
   if (linked?.status === 'paga') throw badRequest('A folha pré-lançada já foi paga no Financeiro. Desfaça o pagamento antes de reabrir.');
   tx(() => {
     if (linked && m.finance_estimate != null) setItemAmountInternal(linked.id, m.finance_estimate, ctx.user.id, { estimated: 1, history: `Folha ${refLabel(m.ref)} reaberta: volta ao valor estimado` });
     for (const e of rows) if (e.obligation_id) removeObligationInternal(e.obligation_id, ctx.user.id, `Folha ${refLabel(m.ref)} reaberta para correção`);
-    run(`UPDATE payroll_entries SET snapshot = NULL, obligation_id = NULL, updated_at = datetime('now') WHERE month_id = ?`, m.id);
+    run(`UPDATE payroll_entries SET snapshot = NULL, obligation_id = NULL, invoice_required = 0, updated_at = datetime('now') WHERE month_id = ?`, m.id);
     run(`UPDATE payroll_months SET status = 'aberta', closed_at = NULL, closed_by = NULL, updated_at = datetime('now') WHERE id = ?`, m.id);
   });
   audit(ctx.user.id, 'payroll', m.id, 'Folha reaberta', { mes: m.ref }, ip);
@@ -599,4 +607,62 @@ export function myPayrollMonth(ctx, id) {
   const { bolsa, benefit } = periodsOf(m.ref);
   return { id: m.id, ref: m.ref, status: m.status, pay_date: m.pay_date, vt_fare: m.vt_fare, vr_daily: m.vr_daily, bolsa, benefit, companies: COMPANIES,
     entries: [{ ...own, payments: ownPayments(v, me.id) }] };
+}
+
+// ---------- Nota fiscal de quem emite nota (Meu painel avisa até a pessoa informar a nota do mês) ----------
+function invoiceOf(entryId) {
+  const i = one('SELECT id, number, issue_date, mime, original_name, created_at, stored_name FROM payroll_invoices WHERE entry_id = ?', entryId);
+  if (!i) return null;
+  const { stored_name: st, ...rest } = i;
+  return { ...rest, file_url: st ? `/api/payroll-invoices/${i.id}/file` : null };
+}
+// Pendentes da própria pessoa: folha fechada, nota pedida e ainda não informada
+export function myPendingInvoices(ctx) {
+  const me = myPerson(ctx);
+  if (!me) return [];
+  return all(`SELECT e.*, m.ref FROM payroll_entries e JOIN payroll_months m ON m.id = e.month_id
+    WHERE e.person_id = ? AND m.status = 'fechada' AND e.invoice_required = 1 AND e.id NOT IN (SELECT entry_id FROM payroll_invoices) ORDER BY m.ref`, me.id).map(e => {
+    const snap = e.snapshot ? JSON.parse(e.snapshot) : null;
+    return { entry_id: e.id, month_id: e.month_id, ref: e.ref, amount: snap?.calc?.total ?? null, company_name: COMPANIES[snap?.person?.company]?.name || null };
+  });
+}
+// Informar a nota: a própria pessoa (do lançamento dela) ou quem tem a Folha. Informar de novo substitui a anterior.
+export function saveInvoice(ctx, entryId, body, ip) {
+  const e = one(`SELECT e.*, m.ref, m.status, p.user_id FROM payroll_entries e JOIN payroll_months m ON m.id = e.month_id JOIN payroll_people p ON p.id = e.person_id WHERE e.id = ?`, entryId);
+  const own = e && e.user_id === ctx.user.id;
+  if (!e || (!own && !canPayroll(ctx.user))) throw notFound('Lançamento não encontrado.');
+  if (e.status !== 'fechada') throw badRequest('A nota é informada depois que a folha do mês é fechada.');
+  const b = body || {};
+  const number = str(b.number, { max: 40, required: true, label: 'Número da nota' });
+  const issue = date(b.issue_date, 'Data de emissão');
+  if (!issue) throw badRequest('Informe a data de emissão da nota.');
+  if (issue > today()) throw badRequest('A data de emissão não pode ser futura.');
+  const saved = b.file?.data ? saveImageFromDataUrl(b.file.data) : null;
+  const old = one('SELECT * FROM payroll_invoices WHERE entry_id = ?', e.id);
+  tx(() => {
+    if (old) {
+      run('DELETE FROM payroll_invoices WHERE id = ?', old.id);
+    }
+    run('INSERT INTO payroll_invoices (entry_id, number, issue_date, stored_name, mime, size, original_name, created_by) VALUES (?,?,?,?,?,?,?,?)', e.id, number, issue,
+      saved?.stored_name || (old && !saved ? old.stored_name : null), saved?.mime || (old && !saved ? old.mime : null), saved?.size || (old && !saved ? old.size : null),
+      saved ? cleanFileName(b.file.name) : old && !saved ? old.original_name : null, ctx.user.id);
+  });
+  if (old?.stored_name && saved) deleteStored(old.stored_name);
+  audit(ctx.user.id, 'payroll', e.month_id, old ? 'Nota fiscal da folha substituída' : 'Nota fiscal da folha informada',
+    { mes: e.ref, pessoa: one('SELECT name FROM users WHERE id = ?', e.user_id)?.name, nota: number, emissao: issue, arquivo: saved ? 'sim' : undefined }, ip);
+  return { ok: true, invoice: invoiceOf(e.id) };
+}
+export function deleteInvoice(ctx, entryId, ip) {
+  requirePayroll(ctx);
+  const i = one('SELECT i.*, e.month_id, m.ref, p.user_id FROM payroll_invoices i JOIN payroll_entries e ON e.id = i.entry_id JOIN payroll_months m ON m.id = e.month_id JOIN payroll_people p ON p.id = e.person_id WHERE i.entry_id = ?', entryId);
+  if (!i) throw notFound('Nota não encontrada.');
+  run('DELETE FROM payroll_invoices WHERE id = ?', i.id);
+  if (i.stored_name) deleteStored(i.stored_name);
+  audit(ctx.user.id, 'payroll', i.month_id, 'Nota fiscal da folha excluída', { mes: i.ref, pessoa: one('SELECT name FROM users WHERE id = ?', i.user_id)?.name, nota: i.number }, ip);
+  return { ok: true };
+}
+export function invoiceFile(ctx, id) {
+  const i = one('SELECT i.*, p.user_id FROM payroll_invoices i JOIN payroll_entries e ON e.id = i.entry_id JOIN payroll_people p ON p.id = e.person_id WHERE i.id = ?', id);
+  if (!i || !i.stored_name || (i.user_id !== ctx.user.id && !canPayroll(ctx.user))) throw notFound('Arquivo não encontrado.');
+  return { stored_name: i.stored_name, mime: i.mime, original_name: i.original_name };
 }

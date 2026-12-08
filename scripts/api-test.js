@@ -1894,9 +1894,32 @@ async function main() {
   ok((await fo('POST', '/payroll/months', { ref: '2026-10' })).status === 400, 'uma folha por mês');
   // Pagamentos registrados na própria folha (valor, data, comprovante), como na Folha de Campo
   {
+    // Quem emite nota: ao fechar a folha, recebe no Meu painel o alerta para emitir a nota do valor do mês
+    const nfP = (await fo('GET', `/payroll/people/${foP1.id}`)).data;
+    ok((await fo('PUT', `/payroll/people/${foP1.id}`, { ...nfP, needs_invoice: true })).data.needs_invoice === 1, 'pessoa da folha marcada como "emite nota fiscal"');
+    const nfCam = await login('camila@charao.eng.br');
+    ok((await nfCam('GET', '/me/invoices')).data.length === 0, 'com a folha aberta, ainda não pede a nota');
     const pg = (await fo('POST', `/payroll/months/${foM.id}/close`)).data;
     const pgE = pg.entries.find(e => e.person_id === foP1.id);
     const pgDue = pgE.calc.total;
+    {
+      let nfL = (await nfCam('GET', '/me/invoices')).data;
+      ok(nfL.length === 1 && nfL[0].entry_id === pgE.id && Math.abs(nfL[0].amount - pgDue) < 0.01 && pgE.invoice_required && !pgE.invoice, 'folha fechada: alerta para emitir a nota do valor do mês');
+      ok((await nfCam('PUT', `/payroll/entries/${pgE.id}/invoice`, { issue_date: '2026-10-03' })).status === 400, 'nota exige o número');
+      ok((await nfCam('PUT', `/payroll/entries/${pgE.id}/invoice`, { number: '1', issue_date: '2099-01-01' })).status === 400, 'data de emissão não pode ser futura');
+      ok((await prFel('PUT', `/payroll/entries/${pgE.id}/invoice`, { number: '1', issue_date: '2026-10-03' })).status === 404, 'outra pessoa não informa a nota de quem não é ela');
+      const nfS = (await nfCam('PUT', `/payroll/entries/${pgE.id}/invoice`, { number: 'NF-123 (teste)', issue_date: '2026-10-03', file: { data: tinyPng(), name: 'nota.png' } })).data;
+      ok(nfS.invoice.number === 'NF-123 (teste)' && nfS.invoice.file_url && (await nfCam('GET', '/me/invoices')).data.length === 0, 'a pessoa informa a nota e o alerta sai');
+      ok((await nfCam('GET', nfS.invoice.file_url.replace('/api', ''))).status === 200 && (await prFel('GET', nfS.invoice.file_url.replace('/api', ''))).status === 404, 'arquivo da nota: abre para a pessoa, não para outros');
+      const nfMv = (await fo('GET', `/payroll/months/${foM.id}`)).data.entries.find(e => e.id === pgE.id);
+      ok(nfMv.invoice?.number === 'NF-123 (teste)' && (await fo('GET', nfS.invoice.file_url.replace('/api', ''))).status === 200, 'na folha do mês, quem tem a Folha vê a nota e o arquivo');
+      ok((await fo('POST', `/payroll/months/${foM.id}/reopen`)).status === 400, 'com nota informada, a folha não reabre');
+      ok((await nfCam('DELETE', `/payroll/entries/${pgE.id}/invoice`)).status === 403, 'a pessoa não exclui a nota (quem tem a Folha exclui)');
+      ok((await fo('DELETE', `/payroll/entries/${pgE.id}/invoice`)).status === 200 && (await nfCam('GET', '/me/invoices')).data.length === 1, 'nota excluída: o alerta volta');
+      ok((await fo('PUT', `/payroll/people/${foP1.id}`, { ...nfP, needs_invoice: false })).status === 200 && (await nfCam('GET', '/me/invoices')).data.length === 0, 'deixou de emitir nota: o alerta pendente sai');
+      ok((await fo('PUT', `/payroll/people/${foP1.id}`, { ...nfP, needs_invoice: true })).status === 200 && (await nfCam('GET', '/me/invoices')).data.length === 1, 'voltou a emitir: as folhas já fechadas sem nota pedem a nota de novo');
+      await fo('PUT', `/payroll/people/${foP1.id}`, { ...nfP, needs_invoice: false });
+    }
     const pgItem = async () => (await fo('GET', `/finance/obligations/${pgE.obligation_id}`)).data.items[0];
     ok((await fo('POST', `/payroll/months/${foRe.id}/paid`, { entries: [pgE.id], paid_date: '2099-01-01' })).status === 400, 'pagamento: data futura recusada');
     let pr = (await fo('POST', `/payroll/months/${foM.id}/paid`, { entries: [pgE.id], amount: 500, paid_date: '2026-10-05', notes: 'Primeira parte', files: [{ data: tinyPng(), name: 'comprovante.png' }] })).data;
@@ -1947,6 +1970,8 @@ async function main() {
     pe = pr.entries.find(e => e.id === pgE.id);
     ok(pe.paid_at === '2026-10-06' && Math.abs(pe.paid_amount - pgDue) < 0.01 && (await pgItem()).status === 'paga', 'pagar o restante: pessoa paga e o pagamento dela baixado no Financeiro');
     ok((await fo('POST', `/payroll/months/${foM.id}/paid`, { entries: [pgE.id] })).status === 400, 'não paga duas vezes');
+    ok((await fo('PUT', `/payroll/people/${foP1.id}`, { ...nfP, needs_invoice: true })).status === 200 && (await nfCam('GET', '/me/invoices')).data.some(i => i.entry_id === pgE.id), 'marcar "emite nota" agora: a folha já fechada e paga também pede a nota');
+    await fo('PUT', `/payroll/people/${foP1.id}`, { ...nfP, needs_invoice: false });
     ok((await fo('POST', `/payroll/months/${foM.id}/reopen`)).status === 400, 'com pagamentos registrados na folha, ela não reabre');
     const others = pr.entries.filter(e => e.calc.total > 0 && e.id !== pgE.id);
     pr = (await fo('POST', `/payroll/months/${foM.id}/paid`, { entries: others.map(e => e.id), paid_date: '2026-10-06' })).data;

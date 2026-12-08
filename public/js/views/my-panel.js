@@ -13,12 +13,13 @@ import { myReimbCard, bindMyReimbCard } from './reimb-ui.js';
 import { evolutionSection, bindEvolution } from './evolution.js';
 import { myReceiptsCard, receiptsSummary, pendingSignAlert } from './my-receipts.js';
 import { loadSigRequests, sigRequestsCard, bindSigRequests } from './sig-requests-ui.js';
+import { pendingInvoiceAlert, bindInvoiceAlert } from './invoice-ui.js';
 
 const dec = v => String(v ?? '—').replace('.', ',');
 
 export async function view({ state, query, setQuery, render }) {
   const me = state.user;
-  const [myRc, sigReqs] = await Promise.all([api('/me/receipts').catch(() => ({ items: [] })), loadSigRequests(me)]);
+  const [myRc, sigReqs, myNf] = await Promise.all([api('/me/receipts').catch(() => ({ items: [] })), loadSigRequests(me), api('/me/invoices').catch(() => [])]);
   const [d, vac, reimb, rq, abs] = await Promise.all([api(`/users/${me.id}`), api('/vacations/me').catch(() => null), api('/reimbursements/me').catch(() => null), api('/review-queue').catch(() => []), me.is_external ? null : api('/absences/me').catch(() => null)]);
   const s = d.stats;
   const reviewN = Array.isArray(rq) ? rq.length : 0;
@@ -121,6 +122,7 @@ export async function view({ state, query, setQuery, render }) {
         actions: html`${sec('dashboard') ? html`<a class="btn btn-ghost" href="#/empresa">${icon('dashboard')}Visão da empresa</a>` : ''}
           <a class="btn btn-ghost" href="#/painel/desempenho">${icon('user')}Meu desempenho completo</a>`,
       })}
+      ${pendingInvoiceAlert(myNf)}
       ${pendingSignAlert(myRc.items)}
       ${sigRequestsCard(sigReqs)}
       <div class="kpis kpis-6">
@@ -154,6 +156,7 @@ export async function view({ state, query, setQuery, render }) {
       ${teamSection}`,
     mount(root) {
       if (sigReqs.length) bindSigRequests(root, render);
+      if (myNf.length) bindInvoiceAlert(root, myNf, render);
       bindCommon(root);
       bindEvolution(root);
       bindChecklistCards(root);

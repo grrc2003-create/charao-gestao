@@ -4995,3 +4995,16 @@ body:has(.sticky-actions) .charao { bottom: calc(var(--bottombar-h) + env(safe-a
   .sup-main { grid-template-columns: 1fr; }
   .sup-acts { justify-content: flex-start; }
 }
+
+/* Folha: nota fiscal de quem emite nota */
+.nf-alert { border-color: #1F6FB2; background: #EAF3FB; }
+.nf-alert .mr-alert-h, .nf-alert .mr-alert-h small { color: #123F66; }
+.nf-alert .mr-alert-h > svg { color: #1F6FB2; }
+.nf-alert .mr-alert-l li { border-color: #BCD6EE; }
+.nf-alert .mr-sign-btn { background: #1F6FB2; border-color: #1F6FB2; }
+.nf-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
+.nf-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: #EEF3F8; color: #2A3D50; }
+.nf-tag svg { width: 14px; height: 14px; }
+.nf-tag.nf-pend { background: #FFF3D6; color: #7A5200; }
+.nf-tag.nf-ok { background: #E3F4E8; color: #1E6B3A; }
+.pf-row .nf-line { grid-column: 1 / -1; order: 1; margin-top: 0; }

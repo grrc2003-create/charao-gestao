@@ -409,6 +409,10 @@ api.post('/api/payroll/months/:id/reopen', (req, res, { ctx, params }) => send(r
 api.post('/api/payroll/months/:id/paid', (req, res, { ctx, params, body }) => send(res, 200, Payroll.markPaid(ctx, intOrNull(params.id), body, clientIp(req))));
 api.get('/api/payroll-pay-files/:id', (req, res, { ctx, params }) => sendFile(req, res, Payroll.payFileForUser(ctx, intOrNull(params.id))));
 api.put('/api/payroll/entries/:id', (req, res, { ctx, params, body }) => send(res, 200, Payroll.updateEntry(ctx, intOrNull(params.id), body, clientIp(req))));
+api.put('/api/payroll/entries/:id/invoice', (req, res, { ctx, params, body }) => send(res, 200, Payroll.saveInvoice(ctx, intOrNull(params.id), body, clientIp(req))));
+api.delete('/api/payroll/entries/:id/invoice', (req, res, { ctx, params }) => send(res, 200, Payroll.deleteInvoice(ctx, intOrNull(params.id), clientIp(req))));
+api.get('/api/payroll-invoices/:id/file', (req, res, { ctx, params }) => sendFile(req, res, Payroll.invoiceFile(ctx, intOrNull(params.id))));
+api.get('/api/me/invoices', (req, res, { ctx }) => send(res, 200, Payroll.myPendingInvoices(ctx)));
 api.delete('/api/payroll/entries/:id', (req, res, { ctx, params }) => send(res, 200, Payroll.removeEntry(ctx, intOrNull(params.id))));
 // ---------- Reembolsos (Meu painel → Folha) ----------
 // ---------- Assinatura eletrônica dos documentos ----------

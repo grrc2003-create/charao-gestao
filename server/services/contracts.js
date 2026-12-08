@@ -511,7 +511,8 @@ export function measurementAction(ctx, id, action, body = {}, ip) {
               `Contrato: ${c.code}${c.number ? ` (nº ${c.number})` : ''} · ${c.title}`, `Cliente: ${c.client}${c.client_doc ? ` · ${c.client_doc}` : ''}`,
               c.project_code ? `Obra: ${c.project_code} · ${c.project_name}` : '', `Empresa: ${c.company_name}`,
               `Boletim: ${m.code} · referência ${monthLabel(m.ref_month)}`, m.nf_number ? `Nota fiscal: ${m.nf_number} de ${dmy(m.nf_date)}` : 'Sem nota fiscal',
-              `Recebido em ${dmy(pd)}: ${brl(amount)}${Math.abs(amount - view.totals.to_bill) > 0.005 ? ` (boletim ${brl(view.totals.to_bill)})` : ''}${!closes ? ` · pagamento parcial; saldo em aberto ${brl(openAfter)}` : ''}`,
+              // sem valores na tarefa: o valor recebido e o saldo ficam na medição (link abaixo)
+              `Recebido em ${dmy(pd)}${!closes ? ' · pagamento parcial (saldo em aberto na medição)' : ''}`,
               `Abrir a medição: #/medicoes/${m.id}`].filter(Boolean).join('\n'),
             due_date: due, assignee_id: intOrNull(body.mc_assignee_id), stage: 'Mais Controle', userId: ctx.user.id,
           });

@@ -228,7 +228,12 @@ api.get('/api/evolution', (req, res, { ctx, query }) => {
   if (scope !== 'empresa') throw badRequest('Recorte inválido.');
   requireSection(ctx.user, 'dashboard');
   const visible = Tasks.listVisible(ctx);
-  const units = [...visible, ...Checklist.checklistItemsAsSubtasks(visible)];
+  let units = [...visible, ...Checklist.checklistItemsAsSubtasks(visible)];
+  // "Sem terceirizados": quem não é da empresa de fato sai da corrida e do total
+  if (query.get('internos') === '1') {
+    const ext = new Set(all('SELECT id FROM users WHERE is_external = 1').map(u => u.id));
+    units = units.filter(t => !ext.has(t.assignee_id));
+  }
   const counted = new Set(units.filter(countsInIndicators).map(t => t.assignee_id));
   const people = all('SELECT id, name, job_title FROM users WHERE active = 1 ORDER BY name').filter(u => counted.has(u.id) && canSeeUser(ctx, u.id)).map(person);
   send(res, 200, { scope, ...evolution({ tasks: units, people, overallLabel: companyLabel }) });
@@ -398,6 +403,7 @@ api.get('/api/payroll/people', (req, res, { ctx }) => send(res, 200, Payroll.lis
 api.post('/api/payroll/people', (req, res, { ctx, body }) => send(res, 201, Payroll.createPerson(ctx, body, clientIp(req))));
 api.get('/api/payroll/people/:id', (req, res, { ctx, params }) => send(res, 200, Payroll.getPerson(ctx, intOrNull(params.id))));
 api.put('/api/payroll/people/:id', (req, res, { ctx, params, body }) => send(res, 200, Payroll.updatePerson(ctx, intOrNull(params.id), body, clientIp(req))));
+api.get('/api/payroll/summary', (req, res, { ctx }) => send(res, 200, Payroll.payrollSummary(ctx)));
 api.get('/api/payroll/months', (req, res, { ctx }) => send(res, 200, Payroll.listMonths(ctx)));
 api.post('/api/payroll/months', (req, res, { ctx, body }) => send(res, 201, Payroll.createMonth(ctx, body, clientIp(req))));
 api.get('/api/payroll/months/:id', (req, res, { ctx, params }) => send(res, 200, Payroll.getMonth(ctx, intOrNull(params.id))));

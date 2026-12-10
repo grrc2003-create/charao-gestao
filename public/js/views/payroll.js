@@ -6,6 +6,7 @@ import { pageHead } from './shared.js';
 import { filesLinks, rejectSheet } from './reimb-ui.js';
 import { pixButton, bindPixButtons, PIX_TYPES } from '../pix.js';
 import { invoiceSheet } from './invoice-ui.js';
+import { payrollSummary, bindPayrollSummary } from './payroll-summary.js';
 
 export const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 export const money = v => BRL.format(Number(v) || 0);
@@ -124,7 +125,7 @@ async function askPaid(m, ids, who, dueAmt, done, paidSoFar = 0) {
 
 // ---------- Folhas ----------
 export async function list({ navigate, render }) {
-  const [data, pend] = await Promise.all([api('/payroll/months'), api('/reimbursements/pending')]);
+  const [data, pend, sum] = await Promise.all([api('/payroll/months'), api('/reimbursements/pending'), api('/payroll/summary').catch(() => null)]);
   return {
     title: 'Folha (Administrativa)',
     html: html`
@@ -136,7 +137,8 @@ export async function list({ navigate, render }) {
           <button type="button" class="btn btn-primary" data-new>${icon('plus')}Nova folha</button>`,
       })}
       ${!data.people_count ? html`<div class="notice notice-warn section">${icon('info')}<span>Comece cadastrando as <a href="#/folha/pessoas">pessoas da folha</a>: valor mensal, turno, PIX e a escala de VT/VR de cada uma.</span></div>` : ''}
-      ${pend.length ? html`<section class="card section"><div class="card-head"><h2>${icon('wallet')}Reembolsos aguardando a folha</h2><span class="sub">${pend.length} · ${money(pend.reduce((s, r) => s + r.amount, 0))}</span></div>
+      ${payrollSummary(sum)}
+      ${pend.length ? html`<section class="card section" id="rb-pend"><div class="card-head"><h2>${icon('wallet')}Reembolsos aguardando a folha</h2><span class="sub">${pend.length} · ${money(pend.reduce((s, r) => s + r.amount, 0))}</span></div>
         <ul class="rows">${pend.map(r => html`<li class="rb-row"><div class="grow"><div class="row-title">${r.user_name} · ${r.description}</div>
           <div class="row-meta"><span>${fmtDate(r.expense_date)}</span>${filesLinks(r.files)}${r.in_payroll ? html`<span>Puxe para o pagamento dentro da folha do mês</span>` : html`<span class="rb-why">Pessoa fora da folha: inclua-a em Pessoas da folha ou recuse</span>`}</div></div>
           <div class="rb-right"><b>${money(r.amount)}</b><button type="button" class="btn btn-ghost btn-sm pf-danger" data-rb-reject="${r.id}">Recusar</button></div></li>`)}</ul></section>` : ''}
@@ -149,6 +151,7 @@ export async function list({ navigate, render }) {
         : html`<div class="empty-state"><h2>Nenhuma folha ainda</h2><p>Crie a folha do mês: o sistema calcula a bolsa proporcional, o VT e o VR de cada pessoa e gera os recibos.</p></div>`}
       <button type="button" class="fab" data-new aria-label="Nova folha">${icon('plus')}</button>`,
     mount(root) {
+      bindPayrollSummary(root);
       root.querySelectorAll('[data-rb-reject]').forEach(b => b.addEventListener('click', () => rejectSheet(pend.find(r => r.id === Number(b.dataset.rbReject)), render)));
       // Ao trocar o mês, pré-seleciona a folha pré-lançada daquele mês
       document.addEventListener('change', function onRef(e) {

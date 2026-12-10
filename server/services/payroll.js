@@ -666,3 +666,75 @@ export function invoiceFile(ctx, id) {
   if (!i || !i.stored_name || (i.user_id !== ctx.user.id && !canPayroll(ctx.user))) throw notFound('Arquivo não encontrado.');
   return { stored_name: i.stored_name, mime: i.mime, original_name: i.original_name };
 }
+
+// ---------- Resumo da Folha: análises dos últimos meses e pendências (de quem cuida da folha e das pessoas) ----------
+const SUMMARY_MONTHS = 12;
+const signedReceipt = (monthId, entryId) => !!one("SELECT 1 FROM document_signatures WHERE doc_type = 'folha' AND doc_key = ? AND slot = 'funcionario' AND removed_at IS NULL", `${monthId}:${entryId}`);
+export function payrollSummary(ctx) {
+  requirePayroll(ctx);
+  const months = all('SELECT * FROM payroll_months ORDER BY ref DESC LIMIT ?', SUMMARY_MONTHS).reverse();
+  const cur = today().slice(0, 7);
+  const series = [], perPerson = new Map(), unpaid = [], people = new Map();
+  const personOf = (e, v) => {
+    if (!people.has(e.person_id)) people.set(e.person_id, { person_id: e.person_id, user_id: v.user_id ?? null, name: v.name, items: [] });
+    return people.get(e.person_id);
+  };
+  for (const m of months) {
+    const rows = all('SELECT * FROM payroll_entries WHERE month_id = ?', m.id);
+    const entries = rows.map(e => ({ e, v: entryView(m, e) }));
+    const t = totalsOf(entries.map(x => x.v));
+    series.push({ id: m.id, ref: m.ref, status: m.status, people: entries.length, ...t });
+    for (const { e, v } of entries) {
+      const total = v.calc?.total || 0;
+      if (!perPerson.has(e.person_id)) perPerson.set(e.person_id, { person_id: e.person_id, name: v.name, values: {} });
+      perPerson.get(e.person_id).values[m.ref] = total;
+      if (m.status !== 'fechada') continue;
+      if (total > PAY_EPS && (v.paid_at === null || v.paid_at === undefined)) {
+        unpaid.push({ month_id: m.id, ref: m.ref, name: v.name, due: r2(total - (v.paid_amount || 0)) });
+      }
+      if (v.invoice_required && !v.invoice) personOf(e, v).items.push({ kind: 'nf', month_id: m.id, ref: m.ref, label: `Nota fiscal da folha ${m.ref.slice(5)}/${m.ref.slice(0, 4)}` });
+      if (wasPaid(v) && !signedReceipt(m.id, e.id)) personOf(e, v).items.push({ kind: 'assinatura', month_id: m.id, ref: m.ref, label: `Assinar o recibo da folha ${m.ref.slice(5)}/${m.ref.slice(0, 4)}` });
+    }
+  }
+  // Quem tem a pessoa da folha ligada ao usuário (para separar o que é "seu")
+  const uidOf = new Map(all('SELECT id, user_id FROM payroll_people').map(p => [p.id, p.user_id]));
+  for (const p of people.values()) p.user_id = uidOf.get(p.person_id) ?? null;
+
+  // Pendências de quem cuida da folha
+  const mine = [];
+  const open = all("SELECT id, ref FROM payroll_months WHERE status = 'aberta' ORDER BY ref");
+  for (const m of open) mine.push({ kind: 'fechar', href: `#/folha/${m.id}`, label: `Fechar a folha ${m.ref.slice(5)}/${m.ref.slice(0, 4)}`, detail: 'os valores só ficam definitivos e vão ao Financeiro depois de fechar' });
+  if (!one('SELECT 1 FROM payroll_months WHERE ref = ?', cur) && one('SELECT 1 FROM payroll_people WHERE active = 1')) mine.push({ kind: 'criar', href: null, label: `Criar a folha ${cur.slice(5)}/${cur.slice(0, 4)}`, detail: 'a folha do mês atual ainda não foi criada' });
+  const byMonth = new Map();
+  for (const u of unpaid) {
+    if (!byMonth.has(u.month_id)) byMonth.set(u.month_id, { ref: u.ref, n: 0, due: 0 });
+    const b = byMonth.get(u.month_id); b.n++; b.due = r2(b.due + u.due);
+  }
+  for (const [id, b] of byMonth) mine.push({ kind: 'pagar', href: `#/folha/${id}`, label: `Pagar a folha ${b.ref.slice(5)}/${b.ref.slice(0, 4)}`, detail: `${b.n} ${b.n === 1 ? 'pessoa a pagar' : 'pessoas a pagar'}`, amount: b.due });
+  const reimb = pendingReimbursements();
+  if (reimb.length) mine.push({ kind: 'reembolso', href: null, label: `${reimb.length} ${reimb.length === 1 ? 'reembolso aguardando' : 'reembolsos aguardando'} a folha`, detail: 'puxe para a folha do mês ou recuse (quadro abaixo)', amount: r2(reimb.reduce((s, r) => s + r.amount, 0)) });
+  const incomplete = all(`${PERSON_SQL} WHERE p.active = 1 ORDER BY u.name`).filter(p => !p.pix || !(p.monthly_value > 0));
+  for (const p of incomplete) mine.push({ kind: 'cadastro', href: `#/folha/pessoas/${p.id}`, label: `Completar o cadastro de ${p.name}`, detail: [!p.pix ? 'sem PIX' : '', !(p.monthly_value > 0) ? 'sem valor mensal' : ''].filter(Boolean).join(' · ') });
+
+  // Análises: última folha x anterior, custo médio por pessoa, total dos meses, e cada pessoa ao longo dos meses
+  const last = series[series.length - 1] || null, prev = series[series.length - 2] || null;
+  const refs = series.map(s => s.ref);
+  const personRows = [...perPerson.values()].map(p => {
+    const vals = refs.map(r => p.values[r]).filter(v => v !== undefined);
+    return { person_id: p.person_id, name: p.name, values: refs.map(r => p.values[r] ?? null), avg: vals.length ? r2(vals.reduce((a, b) => a + b, 0) / vals.length) : 0, months: vals.length };
+  }).sort((a, b) => (b.values[b.values.length - 1] ?? -1) - (a.values[a.values.length - 1] ?? -1) || a.name.localeCompare(b.name, 'pt-BR'));
+  return {
+    series,
+    last, prev,
+    change_pct: last && prev && prev.total ? r2(((last.total - prev.total) / prev.total) * 100) : null,
+    avg_per_person: last && last.people ? r2(last.total / last.people) : null,
+    period_total: r2(series.reduce((s, x) => s + x.total, 0)),
+    active_people: one('SELECT COUNT(*) AS n FROM payroll_people WHERE active = 1').n,
+    people: personRows,
+    pending: {
+      mine,
+      own: (people.get([...uidOf].find(([, u]) => u === ctx.user.id)?.[0])?.items) || [],
+      team: [...people.values()].filter(p => p.items.length && p.user_id !== ctx.user.id).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    },
+  };
+}

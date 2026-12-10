@@ -1918,6 +1918,13 @@ async function main() {
       ok((await fo('DELETE', `/payroll/entries/${pgE.id}/invoice`)).status === 200 && (await nfCam('GET', '/me/invoices')).data.length === 1, 'nota excluída: o alerta volta');
       ok((await fo('PUT', `/payroll/people/${foP1.id}`, { ...nfP, needs_invoice: false })).status === 200 && (await nfCam('GET', '/me/invoices')).data.length === 0, 'deixou de emitir nota: o alerta pendente sai');
       ok((await fo('PUT', `/payroll/people/${foP1.id}`, { ...nfP, needs_invoice: true })).status === 200 && (await nfCam('GET', '/me/invoices')).data.length === 1, 'voltou a emitir: as folhas já fechadas sem nota pedem a nota de novo');
+      // Resumo da Folha: análises e pendências (de quem cuida da folha e das pessoas)
+      const sm = (await fo('GET', '/payroll/summary')).data;
+      const smM = sm.series.find(x => x.id === foM.id);
+      ok(smM && Math.abs(smM.total - pg.entries.reduce((a, e) => a + e.calc.total, 0)) < 0.01 && sm.people.length > 0, 'resumo: total de cada folha e valores por pessoa');
+      ok(sm.pending.mine.some(i => i.kind === 'pagar' && i.href === `#/folha/${foM.id}`), 'resumo: folha fechada e não paga aparece nas pendências de quem cuida da folha');
+      ok(sm.pending.team.some(p => p.person_id === foP1.id && p.items.some(i => i.kind === 'nf' && i.month_id === foM.id)), 'resumo: nota fiscal pendente aparece nas pendências da pessoa');
+      ok((await prFel('GET', '/payroll/summary')).status === 403, 'resumo: só quem tem a seção Folha');
       await fo('PUT', `/payroll/people/${foP1.id}`, { ...nfP, needs_invoice: false });
     }
     const pgItem = async () => (await fo('GET', `/finance/obligations/${pgE.obligation_id}`)).data.items[0];

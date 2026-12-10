@@ -27,8 +27,9 @@ const INDICATORS = [
 let chosen = 'on_time'; // vale enquanto o sistema estiver aberto
 const monthLabel = ym => `${MONTH[Number(ym.slice(5, 7)) - 1]}/${ym.slice(2, 4)}`;
 
-export const evolutionSection = ({ scope, id = null, sub = 'mês a mês, acumulado até o fim de cada mês' }) => html`<section class="card section ev-card" data-ev-scope="${scope}" data-ev-id="${id ?? ''}">
-  <div class="card-head"><h2>${icon('team')}Corrida dos indicadores</h2><span class="sub">${sub}</span></div>
+// tools: algo a mais no cabeçalho (ex.: o botão "Sem terceirizados"); internal: tira os terceirizados da corrida
+export const evolutionSection = ({ scope, id = null, sub = 'mês a mês, acumulado até o fim de cada mês', internal = false, tools = '' }) => html`<section class="card section ev-card" data-ev-scope="${scope}" data-ev-id="${id ?? ''}" data-ev-internal="${internal ? '1' : ''}">
+  <div class="card-head"><h2>${icon('team')}Corrida dos indicadores</h2><span class="sub">${sub}</span>${tools}</div>
   <div class="card-body" data-ev-body>Carregando…</div></section>`;
 
 // Escala do eixo Y: até 5 linhas, em números redondos
@@ -312,7 +313,7 @@ export function bindEvolution(root) {
   root.querySelectorAll('[data-ev-scope]').forEach(async card => {
     const id = card.dataset.evId;
     try {
-      const d = await api('/evolution', { query: { scope: card.dataset.evScope, ...(id ? { id } : {}) } });
+      const d = await api('/evolution', { query: { scope: card.dataset.evScope, ...(id ? { id } : {}), ...(card.dataset.evInternal ? { internos: 1 } : {}) } });
       if (card.isConnected) chart(card, d);
     } catch (err) {
       if (card.isConnected) card.querySelector('[data-ev-body]').textContent = `Não foi possível carregar o gráfico: ${err.message || 'tente de novo'}.`;

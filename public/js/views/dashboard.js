@@ -56,6 +56,11 @@ function bindProjectFold(root, total) {
   fit();
 }
 
+// "Sem terceirizados": tira quem não é da empresa de fato da corrida e dos comparativos entre responsáveis (fica salvo no aparelho)
+const EXT_KEY = 'charao-dash-sem-terceiros';
+const noExternals = () => { try { return localStorage.getItem(EXT_KEY) === '1'; } catch { return false; } };
+const extToggle = on => html`<button type="button" class="chip ext-toggle no-print" data-ext-toggle aria-pressed="${String(on)}" title="Desconsiderar os terceirizados nestes quadros">Sem terceirizados</button>`;
+
 export async function view({ state, query, setQuery }) {
   const empresa = query?.get('empresa') || '';
   const [d, impactRank] = await Promise.all([api('/dashboard', { query: { empresa } }), api('/impact-ranking').catch(() => [])]);
@@ -66,7 +71,12 @@ export async function view({ state, query, setQuery }) {
   const mood = moodSummary(s, empresa ? ' nesta empresa' : ' na empresa',
     { late: d.late || [], more: { label: 'Ver todas as atrasadas em Tarefas', href: `#/tarefas?status=atrasada${empresa ? `&empresa=${encodeURIComponent(empresa)}` : ''}` } });
   const firstName = u.name.split(' ')[0];
-  const ranking = rankUsers(d.users);
+  // O botão só aparece quando há terceirizados com tarefas na tela
+  const hasExt = d.users.some(x => x.is_external);
+  const noExt = hasExt && noExternals();
+  const people = noExt ? d.users.filter(x => !x.is_external) : d.users;
+  const tog = hasExt ? extToggle(noExt) : '';
+  const ranking = rankUsers(people);
   const projects = [...d.projects].sort((a, b) => (a.status === 'concluido') - (b.status === 'concluido') || b.summary.late - a.summary.late);
 
   const taskMini = t => {
@@ -125,10 +135,10 @@ export async function view({ state, query, setQuery }) {
 
       ${typeAnalysis(d.by_type)}
 
-      ${evolutionSection({ scope: 'empresa' })}
+      ${evolutionSection({ scope: 'empresa', internal: noExt, tools: tog, sub: noExt ? 'mês a mês, acumulado · sem terceirizados' : undefined })}
 
       ${fold('desempenho', nOf(ranking.length, 'pessoa', 'pessoas'), rkLate ? nOf(rkLate, 'pessoa com atraso', 'pessoas com atraso') : '', html`<section class="card section">
-        <div class="card-head"><h2>${icon('team')}Desempenho por usuário</h2><span class="sub">ordenado por entregas no prazo</span></div>
+        <div class="card-head"><h2>${icon('team')}Desempenho por usuário</h2><span class="sub">ordenado por entregas no prazo${noExt ? ' · sem terceirizados' : ''}</span>${tog}</div>
         ${ranking.length ? html`<ul class="rows">${ranking.map(userRankRow)}</ul>` : html`<div class="card-body muted">Sem dados de usuários para o seu perfil.</div>`}
       </section>`)}
 
@@ -138,8 +148,8 @@ export async function view({ state, query, setQuery }) {
         distBy: d.dist_by,
         chronicMin: d.chronic_min,
         sub: 'constância de atrasos e de repactuações',
-        extra: html`${d.users.length ? html`<div><div class="sub-label">Por responsável</div>${deadlineTable(
-          [...d.users].filter(u => u.stats.with_due).sort((a, b) => (b.stats.late_rate ?? 0) - (a.stats.late_rate ?? 0))
+        extra: html`${people.length ? html`<div><div class="sub-label ext-label">Por responsável${noExt ? ' · sem terceirizados' : ''}${tog}</div>${deadlineTable(
+          [...people].filter(u => u.stats.with_due).sort((a, b) => (b.stats.late_rate ?? 0) - (a.stats.late_rate ?? 0))
             .map(u => ({ label: u.name, s: u.stats, href: `#/usuarios/${u.id}` })), 'Responsável')}</div>` : ''}
           ${d.deadline_watch.length ? html`<div><div class="sub-label">Em atenção — tarefas que atrasaram mais de uma vez ou são crônicas</div>
             <ul class="rows dl-watch">${d.deadline_watch.map(t => html`<li><a class="row-link" href="#/tarefas/${t.id}"><div class="grow">
@@ -185,6 +195,11 @@ export async function view({ state, query, setQuery }) {
       bindCommon(root);
       bindChecklistCards(root);
       bindEvolution(root);
+      root.querySelectorAll('[data-ext-toggle]').forEach(b => b.addEventListener('click', e => {
+        e.stopPropagation(); // dentro do cabeçalho de quadro recolhível: não abre/fecha o quadro
+        try { localStorage.setItem(EXT_KEY, noExternals() ? '0' : '1'); } catch { /* sem armazenamento: não guarda */ }
+        ctx.render();
+      }));
       bindFolds(root, 'empresa');
     },
   };

@@ -416,18 +416,19 @@ export function laborHighlight(c) {
 // Saldo contratual até a última medição: pelo medido (avanço = BM ÷ contrato) e pela folha paga no mesmo período,
 // com a comparação avanço × folha. Folhas depois da última medição ficam à parte (aguardando BM).
 const bmDate = n => (n.lastBM ? fmtDate(n.lastBM) : n.hasBM ? 'medição anterior ao sistema' : 'sem medição ainda');
-// Comparação no mesmo período: avanço medido (BM ÷ contrato) × folha paga até a medição
+// Avanço medido (BM ÷ contrato) × tudo o que já foi pago (antes do sistema + todas as folhas, inclusive as ainda sem BM)
 export function laborAvCompare(c, n = laborNums(c)) {
   const w = v => Math.min(100, Math.max(0, v));
-  const gap = n.gapPts;
+  const gap = r2m(n.paidPct - (n.medPct || 0));
   const pts = v => `${String(Math.round(v * 10) / 10).replace('.', ',')} ${Math.abs(v) === 1 ? 'ponto' : 'pontos'}`;
-  const gapTxt = Math.abs(gap) < 0.05 ? 'Folha paga igual ao avanço' : gap > 0 ? `Folha paga acima do avanço: ${pts(gap)} do contrato a mais` : `Folha paga abaixo do avanço: ${pts(-gap)} do contrato a menos`;
-  return html`<h4 class="fr-h4 lc-av-h">Avanço medido × folha paga até a última medição (${bmDate(n)})</h4>
+  const gapTxt = Math.abs(gap) < 0.05 ? 'Pago igual ao avanço medido' : gap > 0 ? `Pago acima do avanço medido: ${pts(gap)} do contrato a mais` : `Pago abaixo do avanço medido: ${pts(-gap)} do contrato a menos`;
+  const parts = [n.before ? `${money(n.before)} antes da ${c.start_sheet?.code || 'conta'}` : '', c.paid ? `${money(c.paid)} em ${n.sheetsN} folha(s)` : ''].filter(Boolean).join(' + ');
+  return html`<h4 class="fr-h4 lc-av-h">Avanço medido × pago até hoje (última medição: ${bmDate(n)})</h4>
     <div class="lc-av ${gap > 0.05 ? 'is-over' : gap < -0.05 ? 'is-under' : ''}">
       <div class="lc-av-row"><span>Avanço medido (BM ÷ contrato)</span><div class="lc-av-bar lc-av-med"><i style="width:${w(n.medPct)}%"></i></div><b>${pctTxt(n.medPct)}</b></div>
-      <div class="lc-av-row"><span>Folha paga até a medição ÷ contrato</span><div class="lc-av-bar lc-av-pago"><i style="width:${w(n.paidToBMPct)}%"></i></div><b>${pctTxt(n.paidToBMPct)}</b></div>
-      <p class="lc-av-res"><b>${gapTxt}</b>${Math.abs(gap) >= 0.05 ? ` (${signed(r2m(c.measured_total - n.paidToBM))} entre medido e folha paga)` : ''}</p>
-      ${c.pending ? html`<p class="small muted lc-av-note">Depois da última medição: ${money(c.pending)} pago em ${c.pending_sheets} folha(s) ainda sem BM. Entram na comparação quando a próxima medição for lançada.</p>` : ''}
+      <div class="lc-av-row"><span>Pago até hoje, com as folhas ÷ contrato</span><div class="lc-av-bar lc-av-pago"><i style="width:${w(n.paidPct)}%"></i></div><b>${pctTxt(n.paidPct)}</b></div>
+      <p class="lc-av-res"><b>${gapTxt}</b>${Math.abs(gap) >= 0.05 ? ` (${signed(n.diff)} entre medido e pago)` : ''}</p>
+      ${parts ? html`<p class="small muted lc-av-note">Pago até hoje: ${parts}${c.pending ? (Math.abs(c.pending - c.paid) < 0.01 ? ', todas ainda sem BM' : ` (${money(c.pending)} em ${c.pending_sheets} folha(s) ainda sem BM)`) : ''}.</p>` : ''}
     </div>`;
 }
 const r2m = v => Math.round(v * 100) / 100;

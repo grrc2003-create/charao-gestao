@@ -211,11 +211,11 @@ export function canSeePersonalData(ctx, userId) {
 
 // ---------- Seções liberadas por usuário ----------
 // Gestão de Obras · Gestão da Empresa · Administração. Sem lista salva, vale o padrão do perfil.
-export const SECTIONS = ['dashboard', 'projetos', 'tarefas', 'usuarios', 'relatorios', 'contratos', 'financeiro', 'equipe', 'cadastro_usuarios', 'processos', 'folha', 'folha_campo', 'auditoria', 'configuracoes', 'vendas'];
+export const SECTIONS = ['dashboard', 'projetos', 'tarefas', 'usuarios', 'relatorios', 'contratos', 'financeiro', 'equipe', 'cadastro_usuarios', 'processos', 'folha', 'folha_campo', 'auditoria', 'configuracoes', 'vendas', 'fornecedores'];
 export const SECTION_LABEL = { dashboard: 'Visão da empresa', projetos: 'Projetos', tarefas: 'Tarefas', usuarios: 'Desempenho das pessoas', relatorios: 'Relatórios',
-  contratos: 'Contratos', financeiro: 'Financeiro', equipe: 'Organograma e Férias', cadastro_usuarios: 'Cadastro da Equipe', processos: 'Processos da Empresa (edição)', folha: 'Folha (Administrativa)', folha_campo: 'Folha de Campo (valores e fechamento)', auditoria: 'Auditoria', configuracoes: 'Configurações', vendas: 'Vendas e Prospecção' };
+  contratos: 'Contratos', financeiro: 'Financeiro', equipe: 'Organograma e Férias', cadastro_usuarios: 'Cadastro da Equipe', processos: 'Processos da Empresa (edição)', folha: 'Folha (Administrativa)', folha_campo: 'Folha de Campo (valores e fechamento)', auditoria: 'Auditoria', configuracoes: 'Configurações', vendas: 'Vendas e Prospecção', fornecedores: 'Fornecedores' };
 export function defaultSections(u) {
-  const s = ['dashboard', 'projetos', 'tarefas', 'usuarios', 'relatorios'];
+  const s = ['dashboard', 'projetos', 'tarefas', 'usuarios', 'relatorios', 'fornecedores'];
   if (u.can_contracts) s.push('contratos');
   if (u.can_finance) s.push('financeiro');
   if (isAdmin(u)) s.push('vendas'); // demais usuários: liberar em Cadastro da Equipe → Seções

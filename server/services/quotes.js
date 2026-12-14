@@ -2,7 +2,7 @@
 // evidência do envio, cobranças e propostas recebidas (preço por item, revisões e arquivo). Meta: 3 propostas por item.
 import { all, one, run, tx } from '../db.js';
 import { badRequest, forbidden, notFound, str, date, intOrNull } from '../lib/http.js';
-import { canAccessProject, usersWithProjectAccess, userHasProjectAccess, isAdmin } from '../lib/permissions.js';
+import { canAccessProject, usersWithProjectAccess, userHasProjectAccess, isAdmin, hasSection } from '../lib/permissions.js';
 import { audit, taskHistory } from './audit.js';
 import { createTask, listVisible, loadVisible, reassignTask } from './tasks.js';
 import { today } from './metrics.js';
@@ -171,6 +171,8 @@ function loadMap(projectId) {
 // Vê quem não é terceirizado e acessa alguma obra com cotações (administrador sempre). O histórico mostra só as obras que a pessoa acessa.
 export function canSuppliers(ctx) {
   if (ctx.user.is_external) return false;
+  // Seção Fornecedores (Cadastro da Equipe → Seções liberadas); o histórico mostra as cotações dos projetos que a pessoa acessa
+  if (!hasSection(ctx.user, 'fornecedores')) return false;
   if (isAdmin(ctx.user)) return true;
   return all('SELECT id FROM projects WHERE has_quotes = 1').some(p => canAccessProject(ctx.user, p.id, ctx.projects));
 }

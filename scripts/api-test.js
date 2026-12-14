@@ -1551,7 +1551,7 @@ async function main() {
   const secAna2 = await login('ana@charao.eng.br');
   ok((await secAna2('GET', '/meta')).data.can.sections.includes('cadastro_usuarios') && (await secAna2('GET', '/audit')).status === 403, 'administrador nunca perde o Cadastro de usuários; Auditoria pode ser desligada');
   ok((await secAna2('GET', '/meta')).data.can.home === 'pessoal', 'tela de entrada padrão: Meu painel');
-  await secAna2('PUT', `/users/${kAnaId}`, { ...secAna, sections: ['dashboard', 'projetos', 'tarefas', 'usuarios', 'relatorios', 'contratos', 'financeiro', 'auditoria', 'configuracoes'] });
+  await secAna2('PUT', `/users/${kAnaId}`, { ...secAna, sections: ['dashboard', 'projetos', 'tarefas', 'usuarios', 'relatorios', 'contratos', 'financeiro', 'auditoria', 'configuracoes', 'fornecedores'] });
   // Cadastro de usuários como seção própria (gestor liberado) e tela de entrada
   const cuAna = await login('ana@charao.eng.br');
   const cuR = (await cuAna('GET', '/users/2')).data.user;
@@ -3796,6 +3796,17 @@ async function main() {
       ok((await qA('GET', `/projects/${qP}/quotes`)).data.items.find(i => i.id === qI1).offers.some(o => o.supplier_name === 'Fornecedor Fictício Beta Ltda'), 'o mapa de cotação mostra o nome novo');
       ok((await qA('PUT', '/suppliers/999999', { name: 'X' })).status === 404 && (await qA('GET', '/suppliers/999999/history')).status === 404, 'fornecedor inexistente');
       await qA('PUT', `/suppliers/${qS2.id}`, { name: 'Fornecedor Fictício Beta', active: true });
+      // Fornecedores é uma seção liberável no Cadastro da Equipe (teste com o gestor fictício Ricardo)
+      const qRiId = (await (await login('ricardo@charao.eng.br'))('GET', '/auth/me')).data.user.id;
+      const qRiU = (await qA('GET', `/users/${qRiId}`)).data.user;
+      const qRiSec = list => qA('PUT', `/users/${qRiId}`, { ...qRiU, sections: list });
+      await qRiSec([...new Set([...qRiU.section_list, 'projetos', 'fornecedores'])]);
+      const qRi = await login('ricardo@charao.eng.br');
+      ok((await qRi('GET', '/meta')).data.can.suppliers && (await qRi('GET', '/suppliers/directory')).status === 200, 'seção Fornecedores liberada: aparece no menu');
+      await qRiSec(qRiU.section_list.filter(x => x !== 'fornecedores'));
+      const qRi2 = await login('ricardo@charao.eng.br');
+      ok(!(await qRi2('GET', '/meta')).data.can.suppliers && (await qRi2('GET', '/suppliers/directory')).status === 403, 'seção Fornecedores desmarcada: some do menu e fica bloqueada');
+      await qRiSec(qRiU.section_list); // volta como estava
     }
     ok(qIt1.received === 3 && qIt1.median === 1000 && qIt1.min === 900, `item com 3 propostas: mediano ${qIt1.median}, menor ${qIt1.min}`);
     ok(qIt2.received === 1 && qM.summary.buckets.tres === 1 && qM.summary.buckets.um === 1 && qM.summary.buckets.nenhuma === 1, 'resumo: 1 item com 3+, 1 com 1, 1 sem nenhuma');

@@ -3050,6 +3050,26 @@ async function main() {
     ok(L.balance === -300 && L.pending_sheets === 0 && Math.abs(L.to_measure - (100000 - (lcT1 + lcT2 - 300))) < 0.01 && L.projection?.base === 'FC-02' && Math.abs(L.projection.per_day - Math.round(lcT2 / 7 * 100) / 100) < 0.01, 'acumulado: medido − pago das folhas; prazo pelo valor pago por dia na última folha');
     await fcAna('PUT', `/field/sheets/${fcS2.id}/measurement`, { amount: lcT2 });
     ok((await fcAna('GET', '/field/labor?obra=2')).data.contract.balance === 500 && (await fcAna('GET', '/field/measurements?obra=2')).data.measurements.filter(m => m.supplier === 'Empreiteira Teste').length === 2, 'corrigir a medição da folha atualiza a mesma medição (aparece em Medição do terceiro)');
+    // Como o BM foi pago no período que também teve folha: só o saldo ou integral (em duplicidade)
+    {
+      const pm = async b => (await fcAna('PUT', `/field/sheets/${fcS.id}/measurement`, { amount: lcT1 + 500, ...b })).data;
+      const get = async () => (await fcAna('GET', '/field/labor?obra=2')).data.contract;
+      const near = (a, b) => Math.abs(a - b) < 0.01;
+      let P = await get();
+      ok(P.mode_missing === 2 && near(P.bm_paid, P.measured) && P.bm_known === 0, 'BM com folha sem dizer como foi pago: pede a informação e a conta não muda');
+      ok((await fcAna('PUT', `/field/sheets/${fcS.id}/measurement`, { amount: lcT1 + 500, paid_mode: 'x' })).status === 400, 'forma de pagamento do BM inválida');
+      ok((await pm({ paid_mode: 'saldo' })).labor.measurement.paid_mode === 'saldo', 'BM pago só no saldo fica gravado');
+      P = await get();
+      let R = P.rows.find(r => r.sheets.some(x => x.id === fcS.id));
+      ok(near(R.bm_paid, 500) && R.duplicated === 0 && P.mode_missing === 1 && near(P.bm_paid, 500 + lcT2) && near(P.balance, 0) && near(P.paid, lcT1 + lcT2), 'só o saldo: pago no BM = BM − folha, e o saldo do fornecedor zera');
+      ok((await pm({})).labor.measurement.paid_mode === 'saldo', 'salvar sem informar mantém a forma de pagamento');
+      await pm({ paid_mode: 'integral' });
+      P = await get();
+      R = P.rows.find(r => r.sheets.some(x => x.id === fcS.id));
+      ok(near(R.bm_paid, lcT1 + 500) && near(R.duplicated, lcT1) && near(P.duplicated, lcT1) && near(P.balance, -lcT1) && near(P.rows.at(-1).diff_acc, P.balance), 'integral: BM cheio, folha em duplicidade e o fornecedor fica devendo a folha');
+      await pm({ paid_mode: null });
+      ok((await get()).balance === 500, 'sem a informação a conta volta ao que era');
+    }
     L = (await fcAna('POST', '/field/labor/entries', { project_id: 2, kind: 'aditivo', amount: 20000, ref_date: '2026-09-20', description: 'Aditivo teste' })).data.contract;
     ok(L.value === 120000 && L.balance === 500, 'aditivo aumenta o valor do contrato (não mexe no saldo do encontro)');
     L = (await fcAna('POST', '/field/labor/entries', { project_id: 2, kind: 'retrabalho', amount: 300, ref_date: '2026-09-21', description: 'Reboco refeito (falha do fornecedor)' })).data.contract;

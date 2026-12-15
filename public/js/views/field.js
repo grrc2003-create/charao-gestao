@@ -64,6 +64,28 @@ const MEAS_RES = {
 const diffBadge = (result, diff) => { const r = MEAS_RES[result] || MEAS_RES.sem_folhas; return html`<span class="fm-badge ${r.cls}">${r.label}${['pago_mais', 'pago_menos'].includes(result) ? ` ${money(Math.abs(diff))}` : ''}</span>`; };
 const resultOf = (amount, total, n) => (!n ? 'sem_folhas' : Math.abs(amount - total) < 0.005 ? 'igual' : amount > total ? 'pago_menos' : 'pago_mais');
 const bmLink = f => html`<a class="fm-file" href="/api/field-measurement-files/${f.id}" target="_blank" rel="noopener">${icon(f.mime === 'application/pdf' ? 'file' : 'image')}${f.original_name || (f.mime === 'application/pdf' ? 'BM.pdf' : 'BM (imagem)')}</a>`;
+// BM com folha no mesmo período: como o valor do BM foi pago (só o saldo, ou inteiro, em duplicidade com a folha)
+export const PAID_MODE = { saldo: 'pago só o saldo, descontando a folha', integral: 'pago integral, em duplicidade com a folha' };
+const paidModeField = (name, cur) => html`<div class="field bm-mode" data-bm-mode hidden><span class="label">Como este BM foi pago?</span>
+  <div class="segmented">
+    <label><input type="radio" name="${name}" value="saldo" ${cur === 'saldo' ? 'checked' : ''}>Só o saldo<small>Descontou a folha: pagou <b data-bm-s></b></small></label>
+    <label><input type="radio" name="${name}" value="integral" ${cur === 'integral' ? 'checked' : ''}>Integral<small>Pagou <b data-bm-i></b>, em duplicidade com a folha</small></label>
+  </div></div>`;
+// Só pergunta quando há BM e folha com valor; mostra quanto foi pago em cada opção
+const syncPaidMode = (root, amount, paid) => {
+  const box = root.querySelector('[data-bm-mode]');
+  if (!box) return;
+  box.hidden = !(amount > 0.004 && paid > 0.004);
+  box.querySelector('[data-bm-s]').textContent = money(Math.max(0, amount - paid));
+  box.querySelector('[data-bm-i]').textContent = money(amount);
+};
+const readPaidMode = root => {
+  const box = root.querySelector('[data-bm-mode]');
+  if (!box || box.hidden) return undefined;
+  const v = box.querySelector('input:checked')?.value;
+  if (!v) throw new Error('Diga como o BM foi pago: só o saldo (descontando a folha) ou integral (em duplicidade).');
+  return v;
+};
 // Um card só: medição do terceiro + dívidas anteriores — totais juntos, o detalhe do "anterior" e as duas listas
 function measSection(m, dv) {
   const t = m.totals, dt = dv?.totals || { empresa_deve: 0, profissional_deve: 0, pago_mais: 0 };
@@ -97,6 +119,7 @@ function measSection(m, dv) {
           ${diffBadge(x.result, x.diff)}
         </div>
         ${x.sheets.length ? html`<div class="fm-sheets">${x.sheets.map(s => html`<a href="#/campo/${s.id}">${s.code} <small>${dm(s.start_date)}–${dm(s.end_date)} · ${money(s.total)}</small></a>`)}</div>` : ''}
+        ${x.sheets_total > 0.004 ? (x.paid_mode ? html`<p class="small fm-mode">BM ${PAID_MODE[x.paid_mode]}</p>` : html`<p class="fc-warn fm-nofile">${icon('alert')}Falta dizer como o BM foi pago (toque em Editar)</p>`) : ''}
         ${x.files.length ? html`<div class="fm-files">${x.files.map(bmLink)}</div>` : html`<p class="fc-warn fm-nofile">${icon('alert')}BM não anexado</p>`}
         ${x.notes ? html`<p class="muted fm-notes">${x.notes}</p>` : ''}
       </li>`)}</ul>`
@@ -115,9 +138,10 @@ function measForm(m, x, obra, done) {
       <div class="field"><label class="req" for="fm-d">Data da medição</label><input type="date" id="fm-d" name="ref_date" required value="${x?.ref_date || todayISO()}"></div></div>
       <div class="field"><label class="req" for="fm-v">Valor da medição (BM)</label><input type="number" step="0.01" min="0" id="fm-v" name="amount" required value="${x?.amount ?? ''}"></div>
       <fieldset class="field fw-obras"><legend>Folhas que a medição deveria cobrir</legend>
-        ${sheets.length ? html`<div class="fw-ob">${sheets.map(s => html`<label><input type="checkbox" data-fm-sheet="${s.id}" data-total="${s.total}" ${sel.has(s.id) ? 'checked' : ''}><span><b>${s.code}</b> ${fmtDate(s.start_date)} a ${fmtDate(s.end_date)} · ${money(s.total)}${s.status === 'aberta' ? ' · aberta' : ''}</span></label>`)}</div>`
+        ${sheets.length ? html`<div class="fw-ob">${sheets.map(s => html`<label><input type="checkbox" data-fm-sheet="${s.id}" data-total="${s.total}" data-inc="${s.in_contract ?? s.total}" ${sel.has(s.id) ? 'checked' : ''}><span><b>${s.code}</b> ${fmtDate(s.start_date)} a ${fmtDate(s.end_date)} · ${money(s.total)}${s.status === 'aberta' ? ' · aberta' : ''}</span></label>`)}</div>`
           : html`<p class="muted">Todas as folhas desta obra já estão em outra medição.</p>`}</fieldset>
       <div class="fm-live" id="fm-live"></div>
+      ${paidModeField('bm_paid_mode', x?.paid_mode)}
       <div class="field"><label for="fm-f">Anexar BM (PDF)</label><input type="file" id="fm-f" accept="application/pdf,.pdf" multiple>
         <span class="hint">Somente PDF, até 8 MB por arquivo. No relatório, o BM é unido ao final do PDF.</span>
         ${x?.files.length ? html`<div class="fm-files fm-files-ed">${x.files.map(f => html`<span>${bmLink(f)}<button type="button" class="icon-btn" data-fm-rmf="${f.id}" aria-label="Remover ${f.original_name || 'arquivo'}">${icon('x')}</button></span>`)}</div>` : ''}</div>
@@ -125,7 +149,8 @@ function measForm(m, x, obra, done) {
       ${x ? html`<button type="button" class="btn btn-ghost btn-sm pf-danger" id="fm-del" data-close>${icon('trash')}Excluir medição</button>` : ''}`,
     submitLabel: x ? 'Salvar' : 'Lançar medição',
     async onSubmit(f, form) {
-      const body = { ...f, project_id: obra, sheet_ids: [...form.querySelectorAll('[data-fm-sheet]:checked')].map(c => Number(c.dataset.fmSheet)) };
+      const { bm_paid_mode: _m, ...fields } = f;
+      const body = { ...fields, project_id: obra, paid_mode: readPaidMode(form), sheet_ids: [...form.querySelectorAll('[data-fm-sheet]:checked')].map(c => Number(c.dataset.fmSheet)) };
       // BM vai junto no mesmo envio; se for grande demais, o restante segue em lotes depois
       const picked = [...(form.querySelector('#fm-f').files || [])];
       const notPdf = picked.find(x => !isPdfFile(x));
@@ -142,6 +167,7 @@ function measForm(m, x, obra, done) {
   const upd = () => {
     const marked = [...form.querySelectorAll('[data-fm-sheet]:checked')];
     const total = marked.reduce((a, c) => a + Number(c.dataset.total), 0), amount = num(form.querySelector('#fm-v').value);
+    syncPaidMode(form, amount, marked.reduce((a, c) => a + Number(c.dataset.inc), 0));
     live.innerHTML = html`<span>Folhas marcadas: <b>${money(total)}</b> (${marked.length})</span><span>Diferença: <b>${money(amount - total)}</b></span>${diffBadge(resultOf(amount, total, marked.length), amount - total)}`.toString();
   };
   form.addEventListener('input', upd); form.addEventListener('change', upd); upd();
@@ -296,12 +322,12 @@ const bucketLabel = (end, g) => {
   if (g === 'quinzenal') return `${end.slice(8) === '15' ? '1ª' : '2ª'} qz ${m}`;
   return dm(end);
 };
-// Lançamentos com data: folha paga (fim do período da folha), BM (data da medição), retrabalho descontado e aditivo
+// Lançamentos com data: folha paga (fim do período da folha), BM (data da medição; o que dele foi pago, quando informado), retrabalho descontado e aditivo
 export function laborEvents(c) {
   const ev = [];
   for (const r of c.rows) {
     for (const s of r.sheets) ev.push({ date: s.end_date, kind: 'folha', paid: s.total, text: `${s.code} (${dm(s.start_date)}–${dm(s.end_date)}) paga`, amount: s.total });
-    if (r.measured !== null) ev.push({ date: r.measurement.ref_date, kind: 'bm', med: r.measured, text: `medição de ${fmtDate(r.measurement.ref_date)}${r.sheets.length ? ` (${r.sheets.map(x => x.code).join(', ')})` : ''}`, amount: r.measured });
+    if (r.measured !== null) ev.push({ date: r.measurement.ref_date, kind: 'bm', med: r.measured, paid: r.bm_known || 0, text: `medição de ${fmtDate(r.measurement.ref_date)}${r.sheets.length ? ` (${r.sheets.map(x => x.code).join(', ')})` : ''}${r.measurement.paid_mode && r.paid > 0.004 ? ` · pago ${money(r.bm_paid)}` : ''}`, amount: r.measured });
   }
   for (const e of c.entries) {
     if (e.kind === 'retrabalho' && e.deduct) ev.push({ date: e.ref_date, kind: 'retrabalho', med: -e.amount, text: `descontado · ${e.description}`, amount: -e.amount });
@@ -370,7 +396,7 @@ export function laborChart(c, g, W = chartW()) {
     <line class="g-base" x1="${L}" x2="${W - R}" y1="${T + ih}" y2="${T + ih}"/>
     ${areas.join('')}
     <line class="lc-ln-ct" x1="${L}" x2="${W - R}" y1="${y(c.value)}" y2="${y(c.value)}"/>
-    <text class="lc-ct-lbl" x="${L + 6}" y="${y(c.value) - 6}">Contrato ${BRLs(c.value)} · falta ${BRLs(Math.max(0, c.value - last.paid))} pelo pago em folha</text>
+    <text class="lc-ct-lbl" x="${L + 6}" y="${y(c.value) - 6}">Contrato ${BRLs(c.value)} · falta ${BRLs(Math.max(0, c.value - last.paid))} pelo ${c.start?.paid || c.bm_known ? 'total pago' : 'pago em folha'}</text>
     ${pts.map((p, i) => ((li - i) % step === 0 || i === 0 ? `<text class="g-xtick" x="${x(i)}" y="${H - 12}" text-anchor="middle">${p.label}</text>` : '')).join('')}
     <line class="g-cross" x1="0" x2="0" y1="${T}" y2="${T + ih}" visibility="hidden"/>
     ${line('paid', 'lc-ln-pago')}${line('med', 'lc-ln-med')}
@@ -385,30 +411,34 @@ export function laborChart(c, g, W = chartW()) {
 export function laborNums(c) {
   const r = v => Math.round(v * 100) / 100;
   const before = c.start?.paid || 0;
-  const paidAll = r(c.paid + before);
+  const bmKnown = c.bm_known || 0; // BM com pagamento informado
+  const paidAll = r(c.paid + before + bmKnown);
   const pct = v => (c.value > 0 ? r((v / c.value) * 100) : 0);
   // Comparação no mesmo período: avanço (BM ÷ contrato) × folha paga das folhas já cobertas por medição
   const lastBM = c.rows.filter(x => x.measurement).map(x => x.measurement.ref_date).sort().at(-1) || null;
   const paidToBM = r(before + (c.paid_measured || 0));
-  return { before, paidAll, paidPct: pct(paidAll), medPct: c.measured_pct, diff: r(c.measured_total - paidAll),
+  // folha = só o que foi pago nas folhas lançadas; paidAll = tudo o que foi pago (antes da 1ª folha + folhas + o que foi pago dos BMs)
+  return { before, folha: r(c.paid), folhaPct: pct(c.paid), paidAll, paidPct: pct(paidAll), medPct: c.measured_pct, diff: r(c.measured_total - paidAll),
     leftPaid: r(c.value - paidAll), leftMed: c.to_measure, sheetsN: c.rows.reduce((a, x) => a + x.sheets.length, 0),
     lastBM, paidToBM, paidToBMPct: pct(paidToBM), leftBMPaid: r(c.value - paidToBM), gapPts: r(pct(paidToBM) - (c.measured_pct || 0)),
     hasBM: !!lastBM || c.prior_measured > 0 };
 }
+// Linha do pago no gráfico: acumula também o que foi pago antes da 1ª folha do sistema
+export const paidLine = c => (c.start?.paid || c.bm_known ? `Total pago (${[c.start?.paid ? `antes da ${c.start_sheet?.code || 'conta'}` : '', 'folhas', c.bm_known ? 'BMs' : ''].filter(Boolean).join(' + ')})` : 'Pago nas folhas');
 // Destaque: pagamento de folha × o que o fornecedor mediu, com a diferença e o saldo do fornecedor
 export function laborHighlight(c) {
   const n = laborNums(c);
   const w = v => Math.min(100, Math.max(0, v));
   return html`<div class="lc-hl">
-    <div class="lc-hl-col lc-hl-pago"><span class="lc-hl-l">Pago em folha</span><b class="lc-hl-v">${money(n.paidAll)}</b>
-      <small>${pctTxt(n.paidPct)} do contrato · ${n.sheetsN} folha(s)${n.before ? ` · inclui ${money(n.before)} antes da ${c.start_sheet?.code || 'conta'}` : ''}</small>
-      <div class="lc-hl-bar"><span style="width:${w(n.paidPct)}%"></span></div></div>
+    <div class="lc-hl-col lc-hl-pago"><span class="lc-hl-l">Pago em folha</span><b class="lc-hl-v">${money(n.folha)}</b>
+      <small>${pctTxt(n.folhaPct)} do contrato · ${n.sheetsN} folha(s)${n.before ? ` · fora ${money(n.before)} pagos antes da ${c.start_sheet?.code || 'conta'}` : ''}${c.bm_known ? ` · fora ${money(c.bm_known)} pagos nos BMs` : ''}</small>
+      <div class="lc-hl-bar"><span style="width:${w(n.folhaPct)}%"></span></div></div>
     <div class="lc-hl-col lc-hl-med"><span class="lc-hl-l">Medido pelo fornecedor</span><b class="lc-hl-v">${money(c.measured_total)}</b>
       <small>${pctTxt(n.medPct)} do contrato${c.pending ? ` · ${money(c.pending)} de folha ainda sem medição` : ''}</small>
       <div class="lc-hl-bar"><span style="width:${w(n.medPct)}%"></span></div></div>
     <div class="lc-hl-res ${saldoCls(n.diff)}">
-      <div><span class="lc-hl-l">Medido − pago em folha</span><b>${signed(n.diff)}</b>
-        <small>${n.diff < -0.004 ? 'a folha pagou mais do que o fornecedor mediu' : n.diff > 0.004 ? 'o fornecedor mediu mais do que foi pago' : 'pago e medido iguais'}</small></div>
+      <div><span class="lc-hl-l">${n.before || c.bm_known ? `Medido − total pago (${money(n.paidAll)})` : 'Medido − pago em folha'}</span><b>${signed(n.diff)}</b>
+        <small>${n.diff < -0.004 ? 'foi pago mais do que o fornecedor mediu' : n.diff > 0.004 ? 'o fornecedor mediu mais do que foi pago' : 'pago e medido iguais'}</small></div>
       ${c.deducted ? html`<div><span class="lc-hl-l">Retrabalhos descontados</span><b class="lc-neg">${signed(-c.deducted)}</b><small>falhas do fornecedor pagas pelo cliente</small></div>` : ''}
       <div class="lc-hl-sal ${saldoCls(c.balance)}"><span class="lc-hl-l">Saldo do fornecedor</span><b>${signed(c.balance)}</b><small>${saldoTxt(c.balance)}</small></div>
     </div></div>`;
@@ -422,7 +452,7 @@ export function laborAvCompare(c, n = laborNums(c)) {
   const gap = r2m(n.paidPct - (n.medPct || 0));
   const pts = v => `${String(Math.round(v * 10) / 10).replace('.', ',')} ${Math.abs(v) === 1 ? 'ponto' : 'pontos'}`;
   const gapTxt = Math.abs(gap) < 0.05 ? 'Pago igual ao avanço medido' : gap > 0 ? `Pago acima do avanço medido: ${pts(gap)} do contrato a mais` : `Pago abaixo do avanço medido: ${pts(-gap)} do contrato a menos`;
-  const parts = [n.before ? `${money(n.before)} antes da ${c.start_sheet?.code || 'conta'}` : '', c.paid ? `${money(c.paid)} em ${n.sheetsN} folha(s)` : ''].filter(Boolean).join(' + ');
+  const parts = [n.before ? `${money(n.before)} antes da ${c.start_sheet?.code || 'conta'}` : '', c.paid ? `${money(c.paid)} em ${n.sheetsN} folha(s)` : '', c.bm_known ? `${money(c.bm_known)} nos BMs` : ''].filter(Boolean).join(' + ');
   return html`<h4 class="fr-h4 lc-av-h">Avanço medido × pago até hoje (última medição: ${bmDate(n)})</h4>
     <div class="lc-av ${gap > 0.05 ? 'is-over' : gap < -0.05 ? 'is-under' : ''}">
       <div class="lc-av-row"><span>Avanço medido (BM ÷ contrato)</span><div class="lc-av-bar lc-av-med"><i style="width:${w(n.medPct)}%"></i></div><b>${pctTxt(n.medPct)}</b></div>
@@ -448,9 +478,10 @@ export function laborSaldoBlock(c) {
 // Folha = só o pago nas folhas lançadas (o "pago antes" do encontro de contas é a própria medição anterior e não entra de novo)
 export const laborStatus = (c, n = laborNums(c)) => {
   const folha = r2m(c.paid || 0);
-  const paid = r2m(c.measured_total + folha);
+  const bm = r2m(c.bm_paid ?? c.measured_total); // o que foi pago nas medições (só o saldo ou integral, conforme informado em cada BM)
+  const paid = r2m(bm + folha);
   const adjust = r2m(c.saldo_adjust || 0);
-  return { folha, folhaPct: c.value > 0 ? r2m((folha / c.value) * 100) : 0, paid, adjust, items: c.saldo_items || [], left: r2m(c.value - paid + adjust), pct: c.value > 0 ? r2m((paid / c.value) * 100) : 0 };
+  return { folha, bm, bmPct: c.value > 0 ? r2m((bm / c.value) * 100) : 0, folhaPct: c.value > 0 ? r2m((folha / c.value) * 100) : 0, paid, adjust, items: c.saldo_items || [], left: r2m(c.value - paid + adjust), pct: c.value > 0 ? r2m((paid / c.value) * 100) : 0 };
 };
 export const offNote = c => (c.off_contract > 0.004 ? html`<p class="small muted lc-sc-note">Não entram na conta: ${money(c.off_contract)} de linhas das folhas sinalizadas como fora do contrato.</p>` : '');
 export function laborContractOnly(c, tail = '') {
@@ -461,7 +492,7 @@ export function laborContractOnly(c, tail = '') {
   return html`<div class="lc-sc">
     <table class="lc-sc-t lc-st-t"><tbody>
       <tr class="lc-sc-sub"><td>Valor do contrato${adds.length ? ` (original ${money(c.total)} + ${adds.length} aditivo(s) ${signed(c.additions)})` : ''}</td><td class="num">${money(c.value)}</td></tr>
-      <tr><td>Valor pago em medição (até ${n.lastBM ? fmtDate(n.lastBM) : 'a data'} · ${pctTxt(n.medPct)} do contrato)${c.prior_measured ? ` · inclui ${money(c.prior_measured)} antes da ${c.start_sheet?.code || 'conta'}` : ''}</td><td class="num">${money(c.measured_total)}</td></tr>
+      <tr><td>Valor pago em medição (até ${n.lastBM ? fmtDate(n.lastBM) : 'a data'} · ${pctTxt(st.bmPct)} do contrato)${c.prior_measured ? ` · inclui ${money(c.prior_measured)} antes da ${c.start_sheet?.code || 'conta'}` : ''}</td><td class="num">${money(st.bm)}</td></tr>
       <tr><td>Valor pago em folha (${n.sheetsN} folha(s) · ${pctTxt(st.folhaPct)} do contrato)</td><td class="num">${money(st.folha)}</td></tr>
       <tr class="lc-sc-sub"><td>= Valor pago (medição + folha · ${pctTxt(st.pct)} do contrato)</td><td class="num">${money(st.paid)}</td></tr>
       ${st.items.length ? html`<tr class="lc-sc-sub"><td>Contrato − valor pago</td><td class="num">${signedOrMoney(r2m(c.value - st.paid))}</td></tr>
@@ -470,7 +501,7 @@ export function laborContractOnly(c, tail = '') {
     </tbody></table>
     <div class="lc-sc-big lc-sc-one">
       <div class="${neg ? 'lc-neg' : ''}"><span>Saldo contratual</span><b>${neg ? signed(st.left) : money(st.left)}</b>
-        <small>contrato ${money(c.value)} − valor pago ${money(st.paid)} (medição ${money(c.measured_total)} + folha ${money(st.folha)})${st.items.length ? ` ${st.adjust < 0 ? '−' : '+'} ajustes ${money(Math.abs(st.adjust))}` : ''}</small></div>
+        <small>contrato ${money(c.value)} − valor pago ${money(st.paid)} (medição ${money(st.bm)} + folha ${money(st.folha)})${st.items.length ? ` ${st.adjust < 0 ? '−' : '+'} ajustes ${money(Math.abs(st.adjust))}` : ''}</small></div>
     </div>
     ${laborPaidBreak(c, n, st)}
     ${tail}
@@ -486,15 +517,17 @@ function laborPaidBreak(c, n, st) {
   const label = x => (x.sheets.length ? x.sheets.map(y => y.code).join(', ') : 'Medição avulsa');
   return html`<div class="lc-pb">
     <h4 class="fr-h4">Valor pago destrinchado: folha × medição</h4>
-    <div class="lc-pb-bar" role="img" aria-label="Folha ${pctTxt(w(st.folha))}, medição ${pctTxt(w(c.measured_total))} do valor pago">
-      <span class="lc-pb-f" style="width:${w(st.folha)}%"></span><span class="lc-pb-m" style="width:${w(c.measured_total)}%"></span></div>
-    <p class="small lc-pb-leg"><i class="lc-pb-f"></i>Pago em folha ${money(st.folha)} (${pctTxt(w(st.folha))}) <i class="lc-pb-m"></i>Pago em medição ${money(c.measured_total)} (${pctTxt(w(c.measured_total))})</p>
-    <div class="table-wrap"><table class="r-table lc-pb-t"><thead><tr><th>Folha / medição</th><th>Período</th><th class="num">Pago em folha</th><th class="num">Pago em medição</th><th class="num">Total pago</th></tr></thead><tbody>
-      ${prior ? html`<tr><td><b>Antes da ${c.start_sheet?.code || 'conta'}</b></td><td class="small">medição anterior</td><td class="num muted">—</td><td class="num">${money(c.prior_measured || 0)}</td><td class="num">${money(c.prior_measured || 0)}</td></tr>` : ''}
+    <div class="lc-pb-bar" role="img" aria-label="Folha ${pctTxt(w(st.folha))}, medição ${pctTxt(w(st.bm))} do valor pago">
+      <span class="lc-pb-f" style="width:${w(st.folha)}%"></span><span class="lc-pb-m" style="width:${w(st.bm)}%"></span></div>
+    <p class="small lc-pb-leg"><i class="lc-pb-f"></i>Pago em folha ${money(st.folha)} (${pctTxt(w(st.folha))}) <i class="lc-pb-m"></i>Pago em medição ${money(st.bm)} (${pctTxt(w(st.bm))})</p>
+    <div class="table-wrap"><table class="r-table lc-pb-t"><thead><tr><th>Folha / medição</th><th>Período</th><th class="num">Pago em folha</th><th class="num">Valor do BM</th><th class="num">Pago no BM</th><th class="num">Total pago</th></tr></thead><tbody>
+      ${prior ? html`<tr><td><b>Antes da ${c.start_sheet?.code || 'conta'}</b></td><td class="small">medição anterior</td><td class="num muted">—</td><td class="num">${money(c.prior_measured || 0)}</td><td class="num">${money(c.prior_measured || 0)}</td><td class="num">${money(c.prior_measured || 0)}</td></tr>` : ''}
       ${rows.map(x => html`<tr><td class="nowrap"><b>${label(x)}</b></td><td class="small nowrap">${fmtDate(x.start_date).slice(0, 5)}${x.end_date !== x.start_date ? ` a ${fmtDate(x.end_date).slice(0, 5)}` : ''}${x.measurement ? html`<br><span class="muted">BM ${fmtDate(x.measurement.ref_date)}</span>` : ''}</td>
-        <td class="num">${money(x.paid)}</td><td class="num">${x.measured === null ? html`<span class="muted">aguardando BM</span>` : money(x.measured)}</td><td class="num">${money(x.paid + (x.measured || 0))}</td></tr>`)}
-      <tr class="fr-sum"><td colspan="2">Total</td><td class="num">${money(st.folha)}</td><td class="num">${money(c.measured_total)}</td><td class="num">${money(st.paid)}</td></tr>
+        <td class="num">${money(x.paid)}</td><td class="num">${x.measured === null ? html`<span class="muted">aguardando BM</span>` : money(x.measured)}</td>
+        <td class="num">${x.measured === null ? html`<span class="muted">—</span>` : html`${money(x.bm_paid)}${x.mode_missing ? html`<br><span class="small lc-neg-t">informar como foi pago</span>` : x.duplicated ? html`<br><span class="small lc-neg-t">integral · ${money(x.duplicated)} em duplicidade</span>` : x.measurement.paid_mode && x.paid > 0.004 ? html`<br><span class="small muted">só o saldo</span>` : ''}`}</td><td class="num">${money(x.paid + x.bm_paid)}</td></tr>`)}
+      <tr class="fr-sum"><td colspan="2">Total</td><td class="num">${money(st.folha)}</td><td class="num">${money(c.measured_total)}</td><td class="num">${money(st.bm)}</td><td class="num">${money(st.paid)}</td></tr>
     </tbody></table></div>
+    ${c.duplicated ? html`<p class="small lc-neg-t">Pago em duplicidade (BM integral sobre período com folha): <b>${money(c.duplicated)}</b>.</p>` : ''}
   </div>`;
 }
 function laborResumo(c) {
@@ -505,18 +538,19 @@ function laborResumo(c) {
       <h2>${icon('dashboard')}<span class="lc-title"><span>Resumo do contrato de mão de obra</span><small>Fornecedor: ${c.supplier}${c.supplier_doc ? ` · ${c.supplier_doc}` : ''}</small></span></h2></div>
     <div class="lc-kpis">
       <div><span>Contrato</span><b>${money(c.value)}</b><small>${c.additions ? `${money(c.total)} + aditivos` : 'sem aditivos'}</small></div>
-      <div class="lc-kp-pago"><span>Pago em folha</span><b>${money(n.paidAll)}</b><small>${pctTxt(n.paidPct)} do contrato</small></div>
+      <div class="lc-kp-pago"><span>Pago em folha</span><b>${money(n.folha)}</b><small>${pctTxt(n.folhaPct)} do contrato · ${n.sheetsN} folha(s)</small></div>
       <div class="lc-kp-med"><span>Medido</span><b>${money(c.measured_total)}</b><small>${pctTxt(n.medPct)} do contrato</small></div>
       <div class="lc-sal ${saldoCls(c.balance)}"><span>Saldo do fornecedor</span><b>${signed(c.balance)}</b><small>${saldoTxt(c.balance)}</small></div>
       ${(() => { const st = laborStatus(c, n); return html`<div class="${st.left < -0.004 ? 'lc-sal lc-neg' : ''}"><span>Saldo contratual</span><b>${st.left < -0.004 ? signed(st.left) : money(st.left)}</b><small>contrato − valor pago ${money(st.paid)} (medição + folha)</small></div>`; })()}
     </div>
     <div class="card-body lc-body">
+      ${c.mode_missing ? html`<div class="lc-say lc-warn">${icon('alert')}<span>${c.mode_missing === 1 ? '1 BM tem' : `${c.mode_missing} BMs têm`} folha no mesmo período e ainda não ${c.mode_missing === 1 ? 'diz' : 'dizem'} como ${c.mode_missing === 1 ? 'foi pago' : 'foram pagos'}. Até informar, o saldo contratual considera o BM pago por inteiro.<br>${c.rows.filter(x => x.mode_missing).map(x => html`<button type="button" class="btn btn-ghost btn-sm" data-meas-ed="${x.measurement.id}">${icon('edit')}BM de ${fmtDate(x.measurement.ref_date)}</button> `)}</span></div>` : ''}
       <h3 class="fm-subh lc-hl-h">Pagamento de folha × medição do fornecedor</h3>
       ${laborHighlight(c)}
-      ${ch ? html`<div class="lc-chart-head"><h3 class="fm-subh">Acumulado: medido × pago nas folhas</h3>
+      ${ch ? html`<div class="lc-chart-head"><h3 class="fm-subh">Acumulado: medido × ${c.start?.paid || c.bm_known ? 'total pago' : 'pago nas folhas'}</h3>
           <div class="chips lc-gran" role="group" aria-label="Período do gráfico">${Object.entries(GRAN).map(([k, l]) => html`<button type="button" class="chip" data-lc-gran="${k}" aria-pressed="${k === g}">${l}</button>`)}</div></div>
-        <ul class="ct-legend lc-legend2"><li><i class="ln-key lc-k-med"></i>Medido (− retrabalhos descontados)</li><li><i class="ln-key lc-k-pago"></i>Pago nas folhas</li><li><i class="ln-key lc-k-ct"></i>Valor final do contrato</li>
-          <li><i class="lc-k-area lc-ar-pos"></i>Medido acima (a Charão deve)</li><li><i class="lc-k-area lc-ar-neg"></i>Folha acima da medição</li></ul>
+        <ul class="ct-legend lc-legend2"><li><i class="ln-key lc-k-med"></i>Medido (− retrabalhos descontados)</li><li><i class="ln-key lc-k-pago"></i>${paidLine(c)}</li><li><i class="ln-key lc-k-ct"></i>Valor final do contrato</li>
+          <li><i class="lc-k-area lc-ar-pos"></i>Medido acima (a Charão deve)</li><li><i class="lc-k-area lc-ar-neg"></i>Pago acima da medição</li></ul>
         <div class="ct-chart-box lc-chart">${raw(ch.svg)}<div class="ct-tip lc-tip" hidden></div></div>
         <p class="hint lc-hint">Passe o mouse (ou toque) num ponto para ver as folhas, BMs e retrabalhos daquele período. A folha entra na data de fim do período dela; o BM, na data da medição.${ch.y0 ? ` O eixo vertical começa em ${BRLs(ch.y0)} (não em zero) para mostrar melhor a diferença.` : ''}</p>`
         : html`<p class="muted">O gráfico aparece com a primeira folha da obra. Lance a medição do fornecedor dentro de cada folha.</p>`}
@@ -599,7 +633,7 @@ function bindLaborChart(root, c, render) {
     tip.innerHTML = html`<div class="ct-tip-h">${p.first ? 'Início do contrato' : `${p.label} · ${dm(p.ini)} a ${dm(p.end)}`}</div>
       <div class="ct-tip-r"><i class="ln lc-k-med"></i><b>${money(p.med)}</b><span>medido acumulado</span></div>
       <div class="ct-tip-r"><i class="ln lc-k-pago"></i><b>${money(p.paid)}</b><span>pago acumulado</span></div>
-      <div class="ct-tip-r"><i class="ln" style="background:transparent"></i><b class="${saldoCls(d)}">${signed(d)}</b><span>${d < -0.004 ? 'folha acima da medição' : d > 0.004 ? 'medido acima' : 'empatado'}</span></div>
+      <div class="ct-tip-r"><i class="ln" style="background:transparent"></i><b class="${saldoCls(d)}">${signed(d)}</b><span>${d < -0.004 ? 'pago acima da medição' : d > 0.004 ? 'medido acima' : 'empatado'}</span></div>
       ${p.first ? (c.prior_measured || c.prior_balance ? html`<div class="lc-tip-ev"><span>Já medido e saldo de antes da ${c.start_sheet?.code || 'conta'}</span></div>` : '')
         : html`<div class="lc-tip-sub">Neste período</div>${p.events.length ? p.events.map(e => html`<div class="lc-tip-ev ${e.info ? 'is-info' : ''}"><span>${ICON[e.kind] ? html`<em>${ICON[e.kind]}</em> ` : ''}${e.text.length > 70 ? `${e.text.slice(0, 68)}…` : e.text}</span><b>${e.kind === 'folha' ? money(e.amount) : signed(e.amount)}</b></div>`)
           : html`<div class="lc-tip-ev is-info"><span>nenhum lançamento</span></div>`}`}`.toString();
@@ -721,6 +755,7 @@ function sheetLaborCard(s) {
         <label><span>Medição do fornecedor (R$)</span><input type="number" id="lc-mv" step="0.01" min="0" inputmode="decimal" value="${m ? m.amount : ''}" placeholder="valor do BM"></label>
         <div><span>Diferença</span><b id="lc-diff">—</b><small id="lc-difft"></small></div>
       </div>
+      ${paidModeField('lc-pm', m?.paid_mode)}
       <div class="form-row"><label class="fc-payd">Data da medição<input type="date" id="lc-md" value="${m?.ref_date || s.end_date}"></label>
         <label class="fc-payd">Anexar BM (PDF)<input type="file" id="lc-mf" accept="application/pdf,.pdf" multiple></label></div>
       ${m?.files.length ? html`<div class="fm-files">${m.files.map(bmFile)}</div>` : ''}
@@ -780,23 +815,30 @@ function bindSheetLabor(root, s, paidNow) {
   const upd = () => {
     const paid = paidNow();
     root.querySelector('#lc-paid').textContent = money(paid);
+    syncPaidMode(root, num(v.value) || 0, paid);
     const d = v.value === '' ? null : num(v.value) - paid;
     const el = root.querySelector('#lc-diff');
     el.textContent = d === null ? '—' : signed(d);
     el.className = d === null ? '' : saldoCls(d);
-    root.querySelector('#lc-difft').textContent = d === null ? 'lance a medição do período' : saldoTxt(d);
+    // Com a forma de pagamento informada: saldo pago ou folha em duplicidade (não é mais dívida da Charão)
+    const box = root.querySelector('[data-bm-mode]'), mode = box && !box.hidden ? box.querySelector('input:checked')?.value : null;
+    root.querySelector('#lc-difft').textContent = d === null ? 'lance a medição do período'
+      : mode === 'integral' ? `BM pago integral: ${money(Math.min(paid, num(v.value)))} em duplicidade` : mode === 'saldo' && d > 0.004 ? 'saldo já pago no BM' : saldoTxt(d);
   };
   v.addEventListener('input', upd);
+  root.querySelector('[data-bm-mode]')?.addEventListener('change', upd);
   root.querySelector('#lc-msave').addEventListener('click', async e => {
     const btn = e.currentTarget;
     if (v.value === '' || num(v.value) <= 0) return toast('Informe o valor da medição do fornecedor.', 'error');
     const picked = [...(root.querySelector('#lc-mf').files || [])];
     const notPdf = picked.find(x => !isPdfFile(x));
     if (notPdf) return toast(`O BM precisa ser PDF ("${notPdf.name}" não é).`, 'error');
+    let mode;
+    try { mode = readPaidMode(root); } catch (ex) { return toast(ex.message, 'error'); }
     btn.disabled = true;
     try {
       const files = await readAttachments(picked);
-      await api(`/field/sheets/${s.id}/measurement`, { method: 'PUT', body: { amount: v.value, ref_date: root.querySelector('#lc-md').value, files } });
+      await api(`/field/sheets/${s.id}/measurement`, { method: 'PUT', body: { amount: v.value, paid_mode: mode, ref_date: root.querySelector('#lc-md').value, files } });
       toast(files.length ? 'Medição e BM salvos.' : 'Medição do fornecedor salva.');
       root.querySelector('#lc-mf').value = '';
       btn.innerHTML = `${icon('check')}Salvar medição`;

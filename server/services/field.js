@@ -947,7 +947,7 @@ function measurementView(m, sheetsById) {
   const sheetsTotal = r2(list.reduce((a, s) => a + s.total, 0));
   const diff = r2(m.amount - sheetsTotal);
   return {
-    id: m.id, project_id: m.project_id, supplier: m.supplier, ref_date: m.ref_date, amount: m.amount, notes: m.notes,
+    id: m.id, project_id: m.project_id, supplier: m.supplier, ref_date: m.ref_date, amount: m.amount, notes: m.notes, paid_mode: m.paid_mode || null,
     sheets: list.map(s => ({ id: s.id, code: s.code, start_date: s.start_date, end_date: s.end_date, total: s.total, status: s.status })),
     sheets_total: sheetsTotal, diff,
     result: !list.length ? 'sem_folhas' : Math.abs(diff) < MEAS_DIFF ? 'igual' : diff > 0 ? 'pago_menos' : 'pago_mais',
@@ -961,7 +961,7 @@ export function listMeasurements(ctx, projectId) {
     .map(r => [r.sheet_id, r.measurement_id]));
   const sheets = all('SELECT * FROM field_sheets WHERE project_id = ? ORDER BY start_date, id', p.id).map(s => {
     const t = computeSheet(s).totals;
-    return { id: s.id, code: fcCode(s.seq), start_date: s.start_date, end_date: s.end_date, status: s.status, total: t.total, company: t.company, measurement_id: link.get(s.id) || null };
+    return { id: s.id, code: fcCode(s.seq), start_date: s.start_date, end_date: s.end_date, status: s.status, total: t.total, in_contract: r2(t.total - (t.off_contract || 0)), company: t.company, measurement_id: link.get(s.id) || null };
   });
   const byId = new Map(sheets.map(s => [s.id, s]));
   const measurements = all('SELECT * FROM field_measurements WHERE project_id = ? ORDER BY ref_date DESC, id DESC', p.id).map(m => measurementView(m, byId));
@@ -980,7 +980,9 @@ export function listMeasurements(ctx, projectId) {
       paid_more_prior: debtTotals(p.id).pago_mais },
   };
 }
-function readMeasurement(b, projectId, currentId = 0) {
+// Como o BM foi pago quando há folha no mesmo período: só o saldo (BM − folhas) ou o valor cheio (em duplicidade)
+const PAID_MODES = ['saldo', 'integral'];
+function readMeasurement(b, projectId, currentId = 0, curMode = null) {
   const d = {
     supplier: str(b.supplier, { max: 120, label: 'Terceiro' }),
     ref_date: date(b.ref_date, 'Data da medição'),
@@ -996,7 +998,9 @@ function readMeasurement(b, projectId, currentId = 0) {
     const other = one('SELECT measurement_id FROM field_measurement_sheets WHERE sheet_id = ? AND measurement_id <> ?', id, currentId);
     if (other) throw badRequest(`A folha ${fcCode(s.seq)} já está em outra medição.`);
   }
-  return { ...d, sheet_ids: ids };
+  const mode = b.paid_mode === undefined ? curMode : b.paid_mode || null;
+  if (mode && !PAID_MODES.includes(mode)) throw badRequest('Diga se o BM foi pago só no saldo ou no valor integral.');
+  return { ...d, sheet_ids: ids, paid_mode: ids.length ? mode : null };
 }
 function addMeasurementFiles(ctx, id, files) {
   const list = Array.isArray(files) ? files.slice(0, 10) : [];
@@ -1028,24 +1032,24 @@ export function createMeasurement(ctx, body, ip) {
   requireProject(ctx, projectId);
   const d = readMeasurement(b, projectId);
   const id = tx(() => {
-    const nid = Number(run('INSERT INTO field_measurements (project_id, supplier, ref_date, amount, notes, created_by) VALUES (?,?,?,?,?,?)',
-      projectId, d.supplier, d.ref_date, d.amount, d.notes, ctx.user.id).lastInsertRowid);
+    const nid = Number(run('INSERT INTO field_measurements (project_id, supplier, ref_date, amount, notes, paid_mode, created_by) VALUES (?,?,?,?,?,?,?)',
+      projectId, d.supplier, d.ref_date, d.amount, d.notes, d.paid_mode, ctx.user.id).lastInsertRowid);
     setMeasurementSheets(nid, d.sheet_ids);
     addMeasurementFiles(ctx, nid, b.files);
     return nid;
   });
-  audit(ctx.user.id, 'field', id, 'Medição do terceiro lançada', { obra: projectId, valor: d.amount, folhas: d.sheet_ids.length }, ip);
+  audit(ctx.user.id, 'field', id, 'Medição do terceiro lançada', { obra: projectId, valor: d.amount, folhas: d.sheet_ids.length, pagamento: d.paid_mode || undefined }, ip);
   return { id, ...listMeasurements(ctx, projectId) };
 }
 export function updateMeasurement(ctx, id, body, ip) {
   const m = loadMeasurement(ctx, id);
-  const d = readMeasurement(body || {}, m.project_id, m.id);
+  const d = readMeasurement(body || {}, m.project_id, m.id, m.paid_mode);
   tx(() => {
-    run(`UPDATE field_measurements SET supplier = ?, ref_date = ?, amount = ?, notes = ?, updated_at = datetime('now') WHERE id = ?`, d.supplier, d.ref_date, d.amount, d.notes, m.id);
+    run(`UPDATE field_measurements SET supplier = ?, ref_date = ?, amount = ?, notes = ?, paid_mode = ?, updated_at = datetime('now') WHERE id = ?`, d.supplier, d.ref_date, d.amount, d.notes, d.paid_mode, m.id);
     setMeasurementSheets(m.id, d.sheet_ids);
     addMeasurementFiles(ctx, m.id, body?.files);
   });
-  audit(ctx.user.id, 'field', m.id, 'Medição do terceiro atualizada', { valor: d.amount, folhas: d.sheet_ids.length }, ip);
+  audit(ctx.user.id, 'field', m.id, 'Medição do terceiro atualizada', { valor: d.amount, folhas: d.sheet_ids.length, pagamento: d.paid_mode || undefined }, ip);
   return { id: m.id, ...listMeasurements(ctx, m.project_id) };
 }
 export function addMeasurementFilesApi(ctx, id, body, ip) {
@@ -1267,7 +1271,7 @@ export function laborContract(ctx, projectId) {
     grp.forEach(x => done.add(x.id));
     const paid = r2(grp.reduce((a, x) => a + tot.get(x.id), 0));
     rows.push({ sheets: grp.map(shOut), start_date: grp[0].start_date, end_date: grp.at(-1).end_date,
-      days: grp.reduce((a, x) => a + calDays(x), 0), paid, measured: m.amount, diff: r2(m.amount - paid), measurement: { id: m.id, ref_date: m.ref_date, files: m.files } });
+      days: grp.reduce((a, x) => a + calDays(x), 0), paid, measured: m.amount, diff: r2(m.amount - paid), measurement: { id: m.id, ref_date: m.ref_date, files: m.files, paid_mode: m.paid_mode || null } });
   }
   for (const m of meas.filter(x => !x.sheet_ids.length)) rows.push({ sheets: [], start_date: m.ref_date, end_date: m.ref_date, days: 0, paid: 0, measured: m.amount, diff: m.amount, measurement: { id: m.id, ref_date: m.ref_date, files: m.files } });
   const entries = all('SELECT * FROM field_labor_entries WHERE contract_id = ? ORDER BY ref_date, id', c.id)
@@ -1275,6 +1279,17 @@ export function laborContract(ctx, projectId) {
   const additions = r2(entries.filter(e => e.kind === 'aditivo').reduce((a, e) => a + e.amount, 0));
   const deducted = r2(entries.filter(e => e.kind === 'retrabalho' && e.deduct).reduce((a, e) => a + e.amount, 0));
   const noted = r2(entries.filter(e => e.kind === 'retrabalho' && !e.deduct).reduce((a, e) => a + e.amount, 0));
+  // Quanto do BM foi pago. Com folha no mesmo período depende do que foi informado: só o saldo ou o valor integral (duplicado).
+  // bm_known = pagamento informado (entra no saldo do fornecedor); sem informar, a conta fica como sempre foi.
+  for (const r of rows) {
+    const both = r.measured !== null && r.paid > 0.004, mode = both ? r.measurement.paid_mode : null;
+    r.bm_paid = r.measured === null ? 0 : mode === 'saldo' ? r2(Math.max(0, r.measured - r.paid)) : r.measured;
+    r.bm_known = mode ? r.bm_paid : 0;
+    r.duplicated = mode === 'integral' ? r2(Math.min(r.paid, r.measured)) : 0;
+    r.mode_missing = both && !mode;
+  }
+  const sumOf = k => r2(rows.reduce((a, r) => a + r[k], 0));
+  const bmPaid = sumOf('bm_paid'), bmKnown = sumOf('bm_known'), duplicated = sumOf('duplicated');
   const measuredRows = rows.filter(r => r.measured !== null);
   const pendingRows = rows.filter(r => r.measured === null);
   const measured = r2(measuredRows.reduce((a, r) => a + r.measured, 0));
@@ -1292,12 +1307,13 @@ export function laborContract(ctx, projectId) {
   rows.sort((a, b) => a.end_date.localeCompare(b.end_date));
   let mAcc = r2(c.prior_measured), pAcc = r2(c.prior_measured - c.prior_balance);
   for (const r of rows) {
-    mAcc = r2(mAcc + (r.measured || 0)); pAcc = r2(pAcc + r.paid);
+    mAcc = r2(mAcc + (r.measured || 0)); pAcc = r2(pAcc + r.paid + r.bm_known);
     Object.assign(r, { measured_acc: mAcc, paid_acc: pAcc, diff_acc: r2(mAcc - pAcc), measured_pct: pctOf(mAcc, value) });
   }
   // Saldo do fornecedor = tudo o que ele mediu − tudo o que foi pago nas folhas (+ saldo anterior − retrabalhos descontados).
   // Folha ainda sem medição já conta como paga (a folha está à frente da medição até o BM chegar).
-  const balance = r2(c.prior_balance + measured - paidMeasured - pending - deducted);
+  // BM com pagamento informado também conta como pago: saldo → a linha zera; integral → a folha vira valor a devolver.
+  const balance = r2(c.prior_balance + measured - paidMeasured - pending - bmKnown - deducted);
   const measuredTotal = r2(c.prior_measured + measured);
   const toMeasure = r2(value - measuredTotal);
   // Prazo: o que falta medir ÷ valor pago por dia corrido na última folha (a mais recente com valor)
@@ -1312,7 +1328,7 @@ export function laborContract(ctx, projectId) {
       id: c.id, supplier: c.supplier, supplier_doc: c.supplier_doc, total: c.total, notes: c.notes, prior_measured: c.prior_measured, prior_balance: c.prior_balance,
       start_sheet: c.start_sheet_id ? base.sheets_options.find(o => o.id === c.start_sheet_id) || null : null,
       additions, value, measured, measured_total: measuredTotal, to_measure: toMeasure, measured_pct: pctOf(measuredTotal, value),
-      paid: r2(paidMeasured + pending), paid_measured: paidMeasured, pending, pending_sheets: pendingRows.reduce((a, r) => a + r.sheets.length, 0),
+      paid: r2(paidMeasured + pending), paid_measured: paidMeasured, bm_paid: r2(c.prior_measured + bmPaid), bm_known: bmKnown, duplicated, mode_missing: rows.filter(r => r.mode_missing).length, pending, pending_sheets: pendingRows.reduce((a, r) => a + r.sheets.length, 0),
       deducted, noted, balance, off_contract: offContract, saldo_items: saldoItems, saldo_adjust: saldoAdjust,
       projection: lastM ? { base: lastM.sheets.map(x => x.code).join(', ') || 'medição', per_day: perDay, days, weeks: r2(days / 7), months: r2(days / 30.44), end_date: lastEnd && days ? isoAdd(lastEnd, days) : null } : null,
       start: { measured: r2(c.prior_measured), paid: r2(c.prior_measured - c.prior_balance) },
@@ -1466,7 +1482,7 @@ export function sheetLabor(ctx, s) {
   const mid = one('SELECT measurement_id FROM field_measurement_sheets WHERE sheet_id = ?', s.id)?.measurement_id;
   const m = mid ? one('SELECT * FROM field_measurements WHERE id = ?', mid) : null;
   const shared = m ? measSheets(m.id).length > 1 : false;
-  return { supplier: c.supplier, measurement: m ? { id: m.id, ref_date: m.ref_date, amount: m.amount, shared,
+  return { supplier: c.supplier, measurement: m ? { id: m.id, ref_date: m.ref_date, amount: m.amount, paid_mode: m.paid_mode || null, shared,
     files: all('SELECT id, mime, original_name FROM field_measurement_files WHERE measurement_id = ? ORDER BY id', m.id) } : null };
 }
 export function setSheetMeasurement(ctx, id, body, ip) {
@@ -1478,7 +1494,7 @@ export function setSheetMeasurement(ctx, id, body, ip) {
   const mid = one('SELECT measurement_id FROM field_measurement_sheets WHERE sheet_id = ?', s.id)?.measurement_id;
   const m = mid ? one('SELECT * FROM field_measurements WHERE id = ?', mid) : null;
   if (m && measSheets(m.id).length > 1) throw badRequest(`Esta folha está na medição de ${m.ref_date.split('-').reverse().join('/')} junto com outras folhas. Altere em "Medição do terceiro".`);
-  const fields = { project_id: s.project_id, supplier: m?.supplier || c.supplier, ref_date: b.ref_date || m?.ref_date || s.end_date, amount: b.amount, notes: m?.notes ?? null, sheet_ids: [s.id], files: b.files };
+  const fields = { project_id: s.project_id, supplier: m?.supplier || c.supplier, ref_date: b.ref_date || m?.ref_date || s.end_date, amount: b.amount, notes: m?.notes ?? null, paid_mode: b.paid_mode, sheet_ids: [s.id], files: b.files };
   const r = m ? updateMeasurement(ctx, m.id, fields, ip) : createMeasurement(ctx, fields, ip);
   return { measurement_id: r.id, labor: sheetLabor(ctx, s) };
 }

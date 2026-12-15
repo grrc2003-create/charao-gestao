@@ -2,7 +2,7 @@
 // na barra (presença por dia de cada pessoa, equipe por dia, por pessoa, por serviço/função, empreitadas, medição do
 // terceiro, atividades e pagamentos). Valores só para quem tem a seção Folha de Campo.
 import { html, raw, api, icon, fmtDate, fmtDateTime } from '../core.js';
-import { laborChart, laborEvents, autoGran, GRAN, signed, saldoTxt, laborNums, laborHighlight, laborSaldoBlock, laborContractOnly, laborStatus } from './field.js';
+import { laborChart, laborEvents, autoGran, GRAN, signed, saldoTxt, laborNums, laborHighlight, laborSaldoBlock, laborContractOnly, laborStatus, paidLine } from './field.js';
 import { toast, isPdfFile } from '../ui.js';
 import { printToolbar, bindPrintToolbar, setPageFooter } from './print-common.js';
 
@@ -391,14 +391,14 @@ function laborReport(c, graf, kpi) {
     <p class="small muted" style="margin:0 0 8px">Encontro de contas do contrato até hoje: o que foi pago nas folhas (pelo cliente e pela Charão) × o que o fornecedor mediu.${c.supplier_doc ? ` CPF/CNPJ ${c.supplier_doc}.` : ''}</p>
     <div class="r-kpis frc-kpis avoid">
       ${kpi('Contrato', money(c.value), c.additions ? `${money(c.total)} + aditivos` : 'sem aditivos')}
-      ${kpi('Pago em folha', money(n.paidAll), `${Math.round(n.paidPct)}% do contrato`, '#eb6834')}
+      ${kpi('Pago em folha', money(n.folha), `${Math.round(n.folhaPct)}% do contrato · ${n.sheetsN} folha(s)`, '#eb6834')}
       ${kpi('Medido', money(c.measured_total), `${Math.round(n.medPct)}% do contrato`, '#2a78d6')}
       ${kpi('Saldo do fornecedor', signed(c.balance), saldoTxt(c.balance), c.balance < -0.004 ? '#C0392B' : c.balance > 0.004 ? '#1F6B41' : '#2A3D50')}
       ${(() => { const st = laborStatus(c, n); return kpi('Saldo contratual', st.left < -0.004 ? signed(st.left) : money(st.left), `contrato − pago ${money(st.paid)} (medição + folha)`, st.left < -0.004 ? '#C0392B' : '#2A3D50'); })()}
     </div>
     <div class="avoid"><h4 class="fr-h4">Pagamento de folha × medição do fornecedor</h4>${laborHighlight(c)}</div>
-    ${ch ? html`<div class="frc-chart avoid"><h4 class="fr-h4">Acumulado (${GRAN[g].toLowerCase()}): medido × pago nas folhas</h4>
-      <p class="small muted frc-leg"><i style="background:#2a78d6"></i>Medido (− retrabalhos descontados) <i style="background:#eb6834"></i>Pago nas folhas <i class="frc-dash"></i>Valor final do contrato <i style="background:rgba(31,107,65,.3)"></i>Medido acima <i style="background:rgba(192,57,43,.3)"></i>Folha acima da medição</p>
+    ${ch ? html`<div class="frc-chart avoid"><h4 class="fr-h4">Acumulado (${GRAN[g].toLowerCase()}): medido × ${c.start?.paid || c.bm_known ? 'total pago' : 'pago nas folhas'}</h4>
+      <p class="small muted frc-leg"><i style="background:#2a78d6"></i>Medido (− retrabalhos descontados) <i style="background:#eb6834"></i>${paidLine(c)} <i class="frc-dash"></i>Valor final do contrato <i style="background:rgba(31,107,65,.3)"></i>Medido acima <i style="background:rgba(192,57,43,.3)"></i>Pago acima da medição</p>
       ${raw(ch.svg)}${ch.y0 ? html`<p class="small muted" style="margin:2px 0 0">O eixo vertical começa em ${money(ch.y0)} para mostrar melhor a diferença.</p>` : ''}</div>` : ''}
     ${c.rows.length ? html`<div class="${keepCls(c.rows.length + 2)}"><h4 class="fr-h4">Folhas × medição do fornecedor</h4>
     <table class="r-table"><thead><tr><th>Folha</th><th>Período</th><th class="num">Pago na folha</th><th class="num">Medido</th><th class="num">Diferença</th><th class="num">Saldo acumulado</th></tr></thead><tbody>
@@ -428,7 +428,7 @@ function laborContractReport(c, kpi) {
     <p class="small muted" style="margin:0 0 8px">Valor do contrato, valor pago (medição do fornecedor + folhas pagas pelo cliente e pela Charão) e o saldo contratual.${c.supplier_doc ? ` CPF/CNPJ ${c.supplier_doc}.` : ''}</p>
     <div class="r-kpis avoid">
       ${kpi('Valor do contrato', money(c.value), c.additions ? `${money(c.total)} + aditivos` : 'sem aditivos')}
-      ${kpi('Valor pago (medição + folha)', money(st.paid), `medição ${money(c.measured_total)}${n.lastBM ? ` até ${dm(n.lastBM)}` : ''} · folha ${money(st.folha)}`, '#eb6834')}
+      ${kpi('Valor pago (medição + folha)', money(st.paid), `medição ${money(st.bm)}${n.lastBM ? ` até ${dm(n.lastBM)}` : ''} · folha ${money(st.folha)}`, '#eb6834')}
       ${kpi('Saldo contratual', neg ? signed(st.left) : money(st.left), neg ? 'pago passou do contrato' : `${Math.round(100 - st.pct)}% do contrato`, neg ? '#C0392B' : '#2A3D50')}
     </div>
     <div class="frc-final">${laborContractOnly(c)}</div>

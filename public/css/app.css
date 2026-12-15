@@ -5046,3 +5046,9 @@ body:has(.sticky-actions) .charao { bottom: calc(var(--bottombar-h) + env(safe-a
 .ps-items a:hover { text-decoration: underline; }
 .ps-items svg { width: 14px; height: 14px; color: var(--muted); }
 @media (max-width: 640px) { .ps-table th:nth-child(3), .ps-table td:nth-child(3) { display: none; } }
+
+/* Folha de Campo: como o BM foi pago quando há folha no mesmo período */
+.bm-mode[hidden] { display: none; }
+.bm-mode .label { display: block; margin-bottom: 6px; font-weight: 600; font-size: 13px; }
+.fm-mode { margin: 0; color: var(--navy-700); }
+.lc-say .btn { margin-top: 6px; }

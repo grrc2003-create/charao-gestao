@@ -109,27 +109,54 @@ function fillingOf(ctx, projects) {
   return [...rows.values()];
 }
 
+// Evolução da pessoa em cada medida: média por dia do período × período anterior de mesmo tamanho (sem contar hoje, que ainda
+// não terminou) e a tendência (média dos últimos 5 dias contados). Dia contado = útil para a pessoa ou de folga com lançamento.
+const MEASURES = {
+  precos: c => c.novo + c.atualizado, solicitacoes: c => c.solicitacao, propostas: c => c.proposta, cobrancas: c => c.cobranca,
+};
+const TREND_DAYS = 5;
+function progressOf(byDay, work, { prevFrom, from, end, ref }) {
+  const out = {};
+  for (const [k, fn] of Object.entries(MEASURES)) {
+    const p = { now: 0, now_days: 0, before: 0, before_days: 0, trend: [] }, last = [];
+    for (let d = prevFrom; d <= end; d = addDays(d, 1)) {
+      const n = byDay[d] ? fn(byDay[d]) : 0, counted = n > 0 || work.has(d);
+      if (counted && d < from) { p.before += n; p.before_days++; }
+      if (counted && d >= from && d < ref) { p.now += n; p.now_days++; }
+      if (counted && d < ref) { last.push(n); if (last.length > TREND_DAYS) last.shift(); }
+      if (d >= from) p.trend.push(last.length ? Math.round((last.reduce((a, b) => a + b, 0) / last.length) * 100) / 100 : null);
+    }
+    out[k] = p;
+  }
+  return out;
+}
+
 export function productivity(ctx, projectId, q) {
   const { from, to } = period(q);
   const { project, projects } = scope(ctx, projectId, q.get('todos') === '1');
-  const events = projects.flatMap(p => eventsOf(p, from, to).filter(e => sees(ctx, p, e.user_id)));
+  const prevFrom = addDays(from, -(daysBetween(from, to) + 1));
+  const history = projects.flatMap(p => eventsOf(p, prevFrom, to).filter(e => sees(ctx, p, e.user_id)));
+  const events = history.filter(e => e.day >= from);
   const filling = fillingOf(ctx, projects);
   const calendar = projects.length === 1 ? projects[0].id : null; // vários projetos: calendário da empresa
   const ref = today(), end = to < ref ? to : ref;
   const ids = new Set([...events.map(e => e.user_id), ...filling.map(f => f.user_id).filter(Boolean)]);
   if (!projects.some(p => p.all)) ids.add(ctx.user.id);
+  const tally = list => {
+    const o = {};
+    for (const e of list) ((o[e.user_id] ||= {})[e.day] ||= Object.fromEntries(KINDS.map(k => [k, 0])))[e.kind]++;
+    return o;
+  };
+  const past = tally(history);
   const people = [...ids].map(id => one('SELECT u.id, u.name, u.manager_id, m.name AS manager_name FROM users u LEFT JOIN users m ON m.id = u.manager_id WHERE u.id = ?', id)).filter(Boolean)
     // Dias da média: os úteis da pessoa e também os de folga em que ela lançou preços (senão a média ficaria inflada)
-    .map(u => ({ ...u, work_days: new Set([...workingDaysList(calendar, from, end, u.id), ...events.filter(e => e.user_id === u.id && (e.kind === 'novo' || e.kind === 'atualizado')).map(e => e.day)]).size }))
+    .map(u => ({ ...u, work_days: new Set([...workingDaysList(calendar, from, end, u.id), ...events.filter(e => e.user_id === u.id && (e.kind === 'novo' || e.kind === 'atualizado')).map(e => e.day)]).size,
+      progress: progressOf(past[u.id] || {}, new Set(workingDaysList(calendar, prevFrom, end, u.id)), { prevFrom, from, end, ref }) }))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-  const counts = {};
-  for (const e of events) {
-    const c = ((counts[e.user_id] ||= {})[e.day] ||= Object.fromEntries(KINDS.map(k => [k, 0])));
-    c[e.kind]++;
-  }
+  const counts = tally(events);
   const days = [];
   for (let d = from; d <= to; d = addDays(d, 1)) days.push({ day: d, off: !isWorkingDay(calendar, d) });
-  return { project: { id: project.id, code: project.code, name: project.name }, projects: projects.length, from, to, today: ref, target: TARGET,
+  return { project: { id: project.id, code: project.code, name: project.name }, projects: projects.length, from, to, previous: { from: prevFrom, to: addDays(from, -1) }, today: ref, target: TARGET,
     sees_all: projects.some(p => p.all), people, days, counts, filling: filling.map(({ pending, ...f }) => ({ ...f, pending: pending.length })) };
 }
 

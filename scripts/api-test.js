@@ -3905,6 +3905,13 @@ async function main() {
       const rOk = (await rC('POST', `/quote-requests/${pR}/receive`, { prices: [{ item_id: pI, price: 12 }, { item_id: pJ, price: 20 }] })).status === 200;
       const p3 = await pr();
       ok(rOk && of(p3, rid).atualizado === r0.atualizado + 1 && of(p3, rid).novo === r0.novo && of(p3, me).novo === p2.novo, 'produtividade: valor alterado conta como atualizado só para quem alterou');
+      {
+        const at = n => new Date(Date.parse(p3.today) + n * 864e5).toISOString().slice(0, 10);
+        const ev = (await pr(qA, `?de=${at(-1)}&ate=${at(1)}`));
+        const a = ev.people.find(p => p.id === me).progress.precos, now = (await pr()).people.find(p => p.id === me).progress.precos;
+        ok(ev.previous.from === at(-4) && ev.previous.to === at(-2) && a.trend.length === 2 && now.trend.length === 7, 'produtividade: evolução compara com o período anterior de mesmo tamanho');
+        ok(a.now === 0 && now.now === 0 && now.before === 0 && now.now_days >= 1, 'produtividade: o dia de hoje (ainda aberto) não entra na comparação');
+      }
       const det = (await qA('GET', `/projects/${qP}/quotes/productivity/detail?pessoa=${rid}`)).data.rows.find(x => x.kind === 'atualizado');
       ok(det.before === 10 && det.price === 12 && det.item === 'Item fictício P1', 'produtividade: detalhe mostra o valor anterior e o novo');
       await qA('POST', `/projects/${qP}/quotes/owners`, { item_ids: [pI], user_ids: [rid], mode: 'add' });

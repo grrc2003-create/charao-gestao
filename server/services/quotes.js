@@ -96,7 +96,7 @@ export function saveSupplier(ctx, id, body, ip) {
 }
 
 // ---------- Mapa do projeto ----------
-function loadMap(projectId) {
+export function loadMap(projectId) {
   const items = all('SELECT * FROM quote_items WHERE project_id = ? ORDER BY discipline COLLATE NOCASE, sort_order, id', projectId);
   const requests = all(`SELECT r.*, s.name AS supplier_name, s.cnpj AS supplier_cnpj, s.phone AS supplier_phone, s.email AS supplier_email, s.address AS supplier_address, u.name AS created_by_name
     FROM quote_requests r JOIN suppliers s ON s.id = r.supplier_id LEFT JOIN users u ON u.id = r.created_by WHERE r.project_id = ? ORDER BY r.sent_date, r.id`, projectId);

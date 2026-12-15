@@ -38,6 +38,7 @@ import * as Team from './services/team.js';
 import * as Vacations from './services/vacations.js';
 import * as Absences from './services/absences.js';
 import * as Quotes from './services/quotes.js';
+import * as QuotesProd from './services/quotes-productivity.js';
 import * as MasterList from './services/master-list.js';
 import { myReceipts } from './services/my-receipts.js';
 import { leaveHistory } from './services/leave-history.js';
@@ -475,6 +476,9 @@ api.put('/api/suppliers/:id', (req, res, { ctx, params, body }) => send(res, 200
 api.get('/api/projects/:id/alerts', (req, res, { ctx, params }) => send(res, 200, ProjectAlerts.getAlerts(ctx, intOrNull(params.id))));
 api.put('/api/projects/:id/alerts', (req, res, { ctx, params, body }) => send(res, 200, ProjectAlerts.saveAlerts(ctx, intOrNull(params.id), body, clientIp(req))));
 api.get('/api/projects/:id/quotes', (req, res, { ctx, params }) => send(res, 200, Quotes.projectQuotes(ctx, intOrNull(params.id))));
+api.get('/api/projects/:id/quotes/productivity', (req, res, { ctx, params, query }) => send(res, 200, QuotesProd.productivity(ctx, intOrNull(params.id), query)));
+api.get('/api/projects/:id/quotes/productivity/detail', (req, res, { ctx, params, query }) => send(res, 200, QuotesProd.productivityDetail(ctx, intOrNull(params.id), query)));
+api.get('/api/projects/:id/quotes/productivity/pending', (req, res, { ctx, params, query }) => send(res, 200, QuotesProd.productivityPending(ctx, intOrNull(params.id), query)));
 api.get('/api/projects/:id/quotes/map', (req, res, { ctx, params }) => send(res, 200, Quotes.mapData(ctx, intOrNull(params.id))));
 api.get('/api/projects/:id/quotes/export.xlsx', (req, res, { ctx, params }) => { const x = Quotes.exportXlsx(ctx, intOrNull(params.id)); send(res, 200, x.buffer, {
   'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="mapa-de-cotacoes.xlsx"; filename*=UTF-8''${encodeURIComponent(x.filename)}` }); });

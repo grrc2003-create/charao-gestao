@@ -5091,3 +5091,33 @@ body:has(.sticky-actions) .charao { bottom: calc(var(--bottombar-h) + env(safe-a
 .at-foot { margin-top: 16px; }
 .card-head > .at-cp { margin-left: auto; }
 .card-head > .at-cp ~ * { margin-left: 8px; }
+
+
+/* Cotações → Produtividade */
+.qpr-frow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.qpr-frow label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); min-width: 0; }
+.qpr-frow input, .qpr-frow select { width: 100%; min-width: 0; }
+@media (min-width: 900px) {
+  .qpr-frow { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .kpis.qpr-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.qpr-t .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.qpr-t th:first-child, .qpr-t td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.qpr-t thead th:first-child { background: #FAFAF8; }
+table.data.qpr-days tbody tr { cursor: default; }
+table.data.qpr-days td { padding: 4px 12px; height: 40px; }
+.qpr-days td:first-child { white-space: nowrap; }
+.qpr-days small { color: var(--muted); }
+.qpr-days tr.qpr-off td { background: #FAFAF8; color: var(--muted); }
+.qpr-cell { min-width: 44px; min-height: 32px; border: 0; border-radius: var(--radius-sm); font: inherit; font-weight: 650; color: var(--navy-900); cursor: pointer; background: #DCE4EB; background: color-mix(in srgb, var(--navy) var(--a), #fff); }
+.qpr-cell:hover { outline: 2px solid var(--navy); }
+.qpr-zero { color: var(--steel); padding-right: 16px; }
+.qpr-pct { display: inline-block; vertical-align: middle; width: 64px; height: 6px; margin-right: 8px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.qpr-pct i { display: block; height: 100%; background: var(--navy); }
+.qpr-list { list-style: none; margin: 0; padding: 0; max-height: 480px; overflow: auto; }
+.qpr-list a { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 13.5px; }
+.qpr-list small { margin-left: auto; color: var(--muted); }
+.qpr-cut { padding: 10px 16px; margin: 0; font-size: 13px; color: var(--muted); }
+.qpr-how { font-size: 13.5px; color: var(--ink-2); }
+.qpr-how summary { cursor: pointer; font-weight: 600; color: var(--navy-700); padding: 8px 0; }
+.qpr-how ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; max-width: 80ch; }

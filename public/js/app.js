@@ -18,6 +18,7 @@ import * as Projects from './views/projects.js';
 import * as PlanningImport from './views/planning-import.js';
 import * as Project from './views/project.js';
 import * as Quotes from './views/quotes.js';
+import * as QuotesProductivity from './views/quotes-productivity.js';
 import * as QuotesPrint from './views/quotes-print.js';
 import * as MasterList from './views/master-list.js';
 import * as Suppliers from './views/suppliers.js';
@@ -89,6 +90,7 @@ const routes = [
   ['/projetos/:id/importar', PlanningImport.importPage],
   ['/projetos/:id/vinculos', DepMap.view],
   ['/projetos/:id/cotacoes', Quotes.view],
+  ['/projetos/:id/cotacoes/produtividade', QuotesProductivity.view],
   ['/projetos/:id/lista-mestra', MasterList.view],
   ['/projetos/:id/lista-mestra/tipos', MasterList.typesPage],
   ['/imprimir/lista-mestra/:id', MasterList.printView, { print: true }],

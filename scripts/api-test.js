@@ -3884,6 +3884,47 @@ async function main() {
     ok((await qA('POST', `/quote-requests/${qR3}/reopen`, {})).status === 200 && (await qA('GET', `/projects/${qP}/quotes`)).data.items.find(i => i.id === qI1).received === 2, 'reabrir retira a proposta (volta a 2 propostas)');
     const qFile = (await qA('GET', `/projects/${qP}/quotes`)).data.requests.find(r => r.id === qR1).files.find(f => f.kind === 'envio');
     ok((await fetch(`${BASE}/api/quote-files/${qFile.id}`, { headers: { cookie: await cookieOf('ana@charao.eng.br') } })).status === 200, 'evidência do envio abre para quem vê o projeto');
+    // Produtividade: preços novos/atualizados por pessoa e dia, e o que falta preencher
+    {
+      const pr = async (c = qA, qs = '') => (await c('GET', `/projects/${qP}/quotes/productivity${qs}`)).data;
+      const us = (await qA('GET', '/meta')).data.users;
+      const me = us.find(u => u.name === 'Ana Charão').id, rid = us.find(u => u.name === 'Ricardo Menezes').id;
+      const of = (x, uid) => Object.values(x.counts[uid] || {}).reduce((a, c) => { for (const k in c) a[k] += c[k]; return a; }, { novo: 0, atualizado: 0, proposta: 0, solicitacao: 0, cobranca: 0 });
+      const pI = (await qA('POST', `/projects/${qP}/quotes/items`, { discipline: 'Produtividade', description: 'Item fictício P1' })).data.id;
+      const pJ = (await qA('POST', `/projects/${qP}/quotes/items`, { discipline: 'Produtividade', description: 'Item fictício P2', qty: 1, unit: 'un', abc: 'a' })).data.id;
+      const p0 = of(await pr(), me);
+      const pR = (await qA('POST', `/projects/${qP}/quotes/requests`, { supplier_id: qS1.id, item_ids: [pI, pJ], sent_date: qToday, files: qPng })).data.id;
+      await qA('POST', `/quote-requests/${pR}/receive`, { prices: [{ item_id: pI, price: 10 }, { item_id: pJ, price: 20 }] });
+      const p1 = of(await pr(), me);
+      ok(p1.novo === p0.novo + 2 && p1.atualizado === p0.atualizado && p1.proposta === p0.proposta + 1 && p1.solicitacao === p0.solicitacao + 1, 'produtividade: preços novos, proposta e solicitação contados para quem lançou');
+      await qA('POST', `/quote-requests/${pR}/receive`, { prices: [{ item_id: pI, price: 10 }, { item_id: pJ, price: 20 }] });
+      const p2 = of(await pr(), me);
+      ok(p2.novo === p1.novo && p2.atualizado === p1.atualizado && p2.proposta === p1.proposta, 'produtividade: revisão sem mudar valores não conta');
+      const rC = await login('ricardo@charao.eng.br');
+      const r0 = of(await pr(), rid);
+      const rOk = (await rC('POST', `/quote-requests/${pR}/receive`, { prices: [{ item_id: pI, price: 12 }, { item_id: pJ, price: 20 }] })).status === 200;
+      const p3 = await pr();
+      ok(rOk && of(p3, rid).atualizado === r0.atualizado + 1 && of(p3, rid).novo === r0.novo && of(p3, me).novo === p2.novo, 'produtividade: valor alterado conta como atualizado só para quem alterou');
+      const det = (await qA('GET', `/projects/${qP}/quotes/productivity/detail?pessoa=${rid}`)).data.rows.find(x => x.kind === 'atualizado');
+      ok(det.before === 10 && det.price === 12 && det.item === 'Item fictício P1', 'produtividade: detalhe mostra o valor anterior e o novo');
+      await qA('POST', `/projects/${qP}/quotes/owners`, { item_ids: [pI], user_ids: [rid], mode: 'add' });
+      const fl = (await pr()).filling.find(f => f.user_id === rid);
+      const pn = (await qA('GET', `/projects/${qP}/quotes/productivity/pending?pessoa=${rid}`)).data.rows.map(x => x.what);
+      ok(fl.items === 1 && fl.pending === pn.length && ['Quantidade do item', 'Unidade do item', 'Curva ABC do item', 'Meio do envio', 'Arquivo da proposta', 'Validade da proposta'].every(w => pn.includes(w))
+        && !pn.includes('Evidência do envio') && fl.ok === 1 && fl.total === 7, 'produtividade: aponta o que falta preencher no item e na proposta do responsável');
+      await qA('POST', '/users', { name: 'Cotador Teste', email: 'cotador@teste.com', role: 'colaborador', access_scope: 'projetos', project_ids: [qP], password: 'cotador12345' });
+      const cot = await login('cotador@teste.com', 'cotador12345');
+      const pc = await pr(cot);
+      ok(!pc.sees_all && pc.people.length === 1 && pc.people[0].name === 'Cotador Teste' && !pc.filling.length
+        && !(await cot('GET', `/projects/${qP}/quotes/productivity/detail?pessoa=${me}`)).data.rows.length
+        && !(await cot('GET', `/projects/${qP}/quotes/productivity/pending?pessoa=${rid}`)).data.rows.length, 'produtividade: colaborador vê só a própria');
+      ok((await qA('GET', `/projects/${qP}/quotes/productivity?de=2020-01-01&ate=2026-01-01`)).status === 400 && (await pr(qA, '?todos=1')).projects >= 1, 'produtividade: período limitado e visão de todos os projetos');
+      await qA('DELETE', `/quote-requests/${pR}`);
+      ok(of(await pr(), me).novo === p0.novo, 'produtividade: solicitação excluída deixa de contar');
+      for (const id of [pI, pJ]) await qA('DELETE', `/projects/${qP}/quotes/items/${id}`);
+    }
+    const qNewPrices = async () => Object.values((await qA('GET', `/projects/${qP}/quotes/productivity`)).data.counts).flatMap(o => Object.values(o)).reduce((s, c) => s + c.novo, 0);
+    const qBeforeImport = await qNewPrices();
     // Importar o mapa no modelo atual (planilha fictícia)
     const qX = writeXlsx([{ name: 'HVAC', rows: [
       ['PLANILHA COTAÇÃO - CLIMATIZAÇÃO FICTÍCIA', null, null, null, null, null, null, null, null],
@@ -3899,6 +3940,7 @@ async function main() {
     ok(qPv.sheets.length === 1 && qPv.sheets[0].items === 2 && qPv.sheets[0].discipline === 'CLIMATIZAÇÃO FICTÍCIA' && qPv.sheets[0].prices === 3, 'prévia da importação: aba no modelo, itens e preços');
     ok((await qA('POST', `/projects/${qP}/quotes/import`, { file: { name: 'mapa.xlsx', data: qX }, sheets: [] })).status === 400, 'importação exige escolher as abas');
     const qImp = (await qA('POST', `/projects/${qP}/quotes/import`, { file: { name: 'mapa.xlsx', data: qX }, sheets: ['HVAC'] })).data;
+    ok(await qNewPrices() === qBeforeImport, 'produtividade: preços importados da planilha não contam');
     ok(qImp.items === 2 && qImp.requests === 2 && qImp.prices === 3 && qImp.suppliers === 2, 'importado: itens, uma solicitação por fornecedor, preços e fornecedores novos');
     const qM2 = (await qA('GET', `/projects/${qP}/quotes`)).data;
     ok(qM2.items.find(i => i.description === 'Fancoil fictício').received === 2 && qM2.requests.filter(r => r.imported).every(r => r.status === 'recebida'), 'itens importados com as propostas recebidas');

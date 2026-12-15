@@ -5145,3 +5145,7 @@ table.data.qpr-days td { padding: 4px 12px; height: 40px; }
 .qpr-tip { position: absolute; z-index: 3; pointer-events: none; display: grid; gap: 1px; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--navy-900); color: #fff; font-size: 12.5px; white-space: nowrap; }
 .qpr-tip[hidden] { display: none; }
 .qpr-note { margin: 14px 0 0; font-size: 12.5px; color: var(--muted); }
+
+/* Valores ocultos (Vendas, Contratos e Folha): olho para mostrar */
+.values-hidden input.val-in { -webkit-text-security: disc; }
+.sheet-head .val-eye { margin-left: auto; margin-right: 8px; flex: none; }

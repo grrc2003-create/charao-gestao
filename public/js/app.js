@@ -3,6 +3,7 @@ import { api, html, icon, avatar, setAvatars, ROLE, brandMark } from './core.js'
 import { toast } from './ui.js';
 import './required.js';
 import { autoPdfButtons } from './section-pdf.js';
+import { valuesRoute } from './values.js';
 import { startAlerts, refreshAlerts, screenMood } from './alerts.js';
 import { moodFromDom } from './mood.js';
 import { trackRoute, updateCurrent, setCurrentTitle, clearNav } from './navhist.js';
@@ -394,6 +395,7 @@ export async function render() {
   const printMode = !!route.opts.print;
   const wasPrint = document.body.className === 'print-mode' && !!document.getElementById('view');
   document.body.className = printMode ? 'print-mode' : 'app-mode';
+  valuesRoute(path, printMode); // Vendas, Contratos e Folha: valores ocultos até clicar no olho
   if (printMode) {
     // Documento atualizado (filtro/partes): mantém a tela até o novo conteúdo chegar, sem piscar
     if (!(wasPrint && path === lastPath)) document.getElementById('app').innerHTML = '<main id="view"></main>';

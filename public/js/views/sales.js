@@ -1,5 +1,6 @@
 // Vendas e Prospecção: funil em Kanban (colunas personalizadas), ficha da oportunidade e passagem para Contratos.
 // Cada coluna tem um tipo de etapa e exigências editáveis (para entrar e para sair e seguir); o que faltar é pedido numa janela antes de mover.
+import { realText } from '../values.js';
 import { html, api, icon, fmtDate, fmtDateTime, avatar } from '../core.js';
 import { toast, sheet, confirmSheet, readAttachments } from '../ui.js';
 import { pageHead } from './shared.js';
@@ -622,7 +623,7 @@ export async function view({ params, state, navigate, render }) {
           if (li.querySelector('.sv-note-edit')) return;
           const body = li.querySelector('.sv-note-body');
           body.hidden = true;
-          body.insertAdjacentHTML('afterend', html`<div class="sv-note-edit"><textarea rows="3" maxlength="4000" aria-label="Editar observação">${body.textContent}</textarea>
+          body.insertAdjacentHTML('afterend', html`<div class="sv-note-edit"><textarea rows="3" maxlength="4000" aria-label="Editar observação">${realText(body)}</textarea>
             <div class="sv-note-edit-act"><button type="button" class="btn btn-ghost btn-sm" data-note-cancel>Cancelar</button><button type="button" class="btn btn-primary btn-sm" data-note-save="${li.dataset.note}">Salvar observação</button></div></div>`.toString());
           li.querySelector('.sv-note-edit textarea').focus();
           return;

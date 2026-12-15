@@ -48,6 +48,7 @@ import * as DeadlineTasks from './views/deadline-tasks.js';
 import * as MaisControle from './views/mais-controle.js';
 import * as ReportMeasurement from './views/report-measurement.js';
 import * as Processes from './views/processes.js';
+import * as AiTools from './views/ai-tools.js';
 import * as ProcessesPrint from './views/processes-print.js';
 import * as ProcessMap from './views/process-map.js';
 import * as Payroll from './views/payroll.js';
@@ -108,6 +109,8 @@ const routes = [
   ['/imprimir/medicao/:id', ReportMeasurement.view, { print: true }],
   ['/imprimir/ata/:id', ReportAta.view, { print: true }],
   ['/imprimir/organograma', TeamVacations.printOrg, { print: true }],
+  ['/ferramentas', AiTools.list],
+  ['/ferramentas/:id', AiTools.view],
   ['/processos', Processes.list],
   ['/processos/novo', Processes.form],
   ['/processos/mapa', ProcessMap.view],
@@ -203,6 +206,7 @@ function sectionOfPath(path) {
   if (path.startsWith('/financeiro')) return 'financeiro';
   if (path.startsWith('/vendas')) return 'vendas';
   if (path.startsWith('/fornecedores')) return 'fornecedores';
+  if (path.startsWith('/ferramentas')) return 'ferramentas';
   if (path.startsWith('/folha') || path.startsWith('/imprimir/folha')) return 'folha';
   if (path.startsWith('/equipe/cadastro')) return 'equipe|cadastro_usuarios';
   if (path.startsWith('/equipe') || path.startsWith('/imprimir/organograma')) return 'equipe';
@@ -211,7 +215,7 @@ function sectionOfPath(path) {
   if (path === '/configuracoes') return 'configuracoes';
   return null;
 }
-const SECTION_NAME = { 'equipe|cadastro_usuarios': 'Cadastro da Equipe', equipe: 'Organograma e Férias', 'usuarios|cadastro_usuarios': 'Desempenho das pessoas', cadastro_usuarios: 'Cadastro da Equipe', dashboard: 'Visão da empresa', projetos: 'Projetos', tarefas: 'Tarefas', usuarios: 'Desempenho das pessoas', relatorios: 'Relatórios', contratos: 'Contratos', financeiro: 'Financeiro', folha: 'Folha (Administrativa)', processos: 'Processos da Empresa (edição)', auditoria: 'Auditoria', configuracoes: 'Configurações', vendas: 'Vendas e Prospecção', fornecedores: 'Fornecedores' };
+const SECTION_NAME = { 'equipe|cadastro_usuarios': 'Cadastro da Equipe', equipe: 'Organograma e Férias', 'usuarios|cadastro_usuarios': 'Desempenho das pessoas', cadastro_usuarios: 'Cadastro da Equipe', dashboard: 'Visão da empresa', projetos: 'Projetos', tarefas: 'Tarefas', usuarios: 'Desempenho das pessoas', relatorios: 'Relatórios', contratos: 'Contratos', financeiro: 'Financeiro', folha: 'Folha (Administrativa)', processos: 'Processos da Empresa (edição)', auditoria: 'Auditoria', configuracoes: 'Configurações', vendas: 'Vendas e Prospecção', fornecedores: 'Fornecedores', ferramentas: 'Ferramentas de Gestão' };
 
 export function navigate(path, { replace = false } = {}) {
   const h = '#' + path;
@@ -244,7 +248,7 @@ export async function reloadMeta() {
 }
 
 // Celular: barra inferior com até 5 botões de rótulo curto; o restante fica em "Mais"
-const SHORT = { 'Meu painel': 'Painel', 'Visão da empresa': 'Empresa', 'Folha (Administrativa)': 'Folha', 'Folha de Campo': 'Campo', 'Processos da Empresa': 'Processos', 'Configurações': 'Ajustes', 'Vendas e Prospecção': 'Vendas' };
+const SHORT = { 'Meu painel': 'Painel', 'Visão da empresa': 'Empresa', 'Folha (Administrativa)': 'Folha', 'Folha de Campo': 'Campo', 'Processos da Empresa': 'Processos', 'Configurações': 'Ajustes', 'Vendas e Prospecção': 'Vendas', 'Ferramentas de Gestão': 'Ferramentas' };
 function mobileNav() {
   const c = state.meta?.can || {};
   const all = [...navItems(),
@@ -256,6 +260,7 @@ function mobileNav() {
     ...(c.finance ? [['/financeiro', 'Financeiro', 'wallet']] : []),
     ...(sec('folha') ? [['/folha', 'Folha (Administrativa)', 'users']] : []),
     ['/processos', 'Processos da Empresa', 'checklist'],
+    ...(sec('ferramentas') ? [['/ferramentas', 'Ferramentas de Gestão', 'spark']] : []),
     ...(sec('equipe') ? [['/equipe/organograma', 'Organograma', 'team'], ['/equipe/ferias', 'Férias', 'calendar']] : []),
     ...(rosterOk() ? [['/equipe/cadastro', 'Cadastro da Equipe', 'user']] : []),
     ...(c.view_audit ? [['/auditoria', 'Auditoria', 'shield']] : []),
@@ -295,6 +300,7 @@ function shell() {
         ${state.meta?.can.finance ? html`<a href="#/financeiro" data-nav="/financeiro">${icon('wallet')}<span>Financeiro</span></a>` : ''}
         ${sec('folha') ? html`<a href="#/folha" data-nav="/folha">${icon('users')}<span>Folha (Administrativa)</span></a>` : ''}
         <a href="#/processos" data-nav="/processos">${icon('checklist')}<span>Processos da Empresa</span></a>
+        ${sec('ferramentas') ? html`<a href="#/ferramentas" data-nav="/ferramentas">${icon('spark')}<span>Ferramentas de Gestão</span></a>` : ''}
         ${rosterOk() ? html`<div class="sidebar-tag sidebar-group">Gestão da Equipe</div>
           ${sec('equipe') ? html`<a href="#/equipe/organograma" data-nav="/equipe/organograma">${icon('team')}<span>Organograma</span></a>
           <a href="#/equipe/ferias" data-nav="/equipe/ferias">${icon('calendar')}<span>Férias</span></a>` : ''}

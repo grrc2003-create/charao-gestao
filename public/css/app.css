@@ -5066,3 +5066,28 @@ body:has(.sticky-actions) .charao { bottom: calc(var(--bottombar-h) + env(safe-a
 .co-box .nt-search { margin-bottom: 6px; }
 .co-name { margin-top: 2px; }
 .task-hero .rec-tag { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+
+
+/* Ferramentas de Gestão (IAs, skills e orientações) */
+.at-area { font-size: 12px; font-weight: 700; color: var(--orange-700); }
+.at-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--muted); }
+.at-meta b { color: var(--ink); }
+.at-rich { font-size: 14.5px; padding-top: 0; overflow-wrap: anywhere; max-width: 80ch; }
+.at-copy { margin: 0; padding: 12px 14px; max-height: 420px; overflow: auto; background: var(--navy-50); border: 1px solid var(--line); border-radius: var(--radius-sm); font-family: var(--mono); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.at-mono { font-family: var(--mono); font-size: 13px; }
+.at-files { list-style: none; margin: 0 0 12px; padding: 0; }
+.at-files li { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.at-files a { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 8px; color: var(--navy); }
+.at-files a svg { flex: none; }
+.at-files a span { overflow-wrap: anywhere; }
+.at-files small { margin-left: auto; flex: none; color: var(--muted); }
+.at-thumbs { margin-bottom: 12px; }
+.at-hint { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); }
+.at-arch > summary { cursor: pointer; font-weight: 600; color: var(--navy-700); padding: 8px 0; }
+.at-type { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.at-type input { flex: 1; min-width: 0; }
+.at-type small { flex: none; min-width: 44px; text-align: center; color: var(--muted); }
+.at-rich a { color: var(--orange-700); text-decoration: underline; }
+.at-foot { margin-top: 16px; }
+.card-head > .at-cp { margin-left: auto; }
+.card-head > .at-cp ~ * { margin-left: 8px; }

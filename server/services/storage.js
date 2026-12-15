@@ -16,6 +16,7 @@ const AREA = [
   [/^payroll_/, 'Folha (Administrativa)'],
   [/^(finance_|reimbursement)/, 'Financeiro e reembolsos'],
   [/^process/, 'Processos da Empresa'],
+  [/^ai_tool/, 'Ferramentas de Gestão'],
   [/^quote_|^suppliers/, 'Cotações'],
   [/^(record_|project_records)/, 'Registros do projeto'],
   [/^(contract|measurement)/, 'Contratos e medições'],

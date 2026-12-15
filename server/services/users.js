@@ -391,12 +391,12 @@ const REF_LABEL = {
   dependency_events: 'Histórico de dependências', calendar_days: 'Dias do calendário', contracts: 'Contratos', measurements: 'Medições de contratos',
   finance_obligations: 'Tarefas financeiras', finance_items: 'Pagamentos registrados', project_records: 'Registros do projeto', record_items: 'Itens de ata',
   record_files: 'Anexos de registros', record_task_links: 'Vínculos de registros', vacations: 'Férias de outras pessoas (decididas/solicitadas)',
-  processes: 'Processos da Empresa', process_versions: 'Versões de processos', process_files: 'Documentos de processos', payroll_people: 'Folha (Administrativa)',
+  processes: 'Processos da Empresa', process_versions: 'Versões de processos', process_files: 'Documentos de processos', ai_tools: 'Ferramentas de Gestão', ai_tool_files: 'Arquivos das Ferramentas de Gestão', payroll_people: 'Folha (Administrativa)',
   payroll_months: 'Folhas criadas/fechadas', reimbursements: 'Reembolsos', reimbursement_files: 'Comprovantes de reembolso',
   quote_item_owners: 'Responsabilidades em itens de cotação', quote_task_links: 'Tarefas vinculadas a mapas de cotação', quote_item_tasks: 'Subtarefas de itens de cotação',
 };
 // Referências que a exclusão resolve sozinha
-const AUTO = new Set(['sessions.user_id', 'project_members.user_id', 'user_project_access.user_id', 'vacations.user_id', 'users.manager_id', 'projects.lead_id', 'processes.owner_id', 'audit_log.actor_id']);
+const AUTO = new Set(['ai_tools.created_by', 'ai_tools.updated_by', 'ai_tool_files.uploaded_by', 'sessions.user_id', 'project_members.user_id', 'user_project_access.user_id', 'vacations.user_id', 'users.manager_id', 'projects.lead_id', 'processes.owner_id', 'audit_log.actor_id']);
 function userRefs() {
   const out = [];
   for (const t of all(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)) {

@@ -7,7 +7,7 @@ import { UPLOAD_DIR } from '../db.js';
 import { badRequest } from '../lib/http.js';
 
 const MAX_BYTES = 8 * 1024 * 1024;
-const EXT_RE = /^[0-9a-f-]{36}\.(jpg|png|webp|svg|pdf)$/;
+const EXT_RE = /^[0-9a-f-]{36}\.(jpg|png|webp|svg|pdf|zip|skill|md|txt|docx|xlsx|pptx)$/;
 
 function sniff(buf) {
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { mime: 'image/jpeg', ext: 'jpg' };
@@ -37,6 +37,29 @@ export function saveImageFromDataUrl(dataUrl) {
   const stored = `${crypto.randomUUID()}.${kind.ext}`;
   fs.writeFileSync(path.join(UPLOAD_DIR, stored), buf);
   return { stored_name: stored, mime: kind.mime, size: buf.length };
+}
+
+// Ferramentas de Gestão: além de imagens e PDF, aceita skills (.skill/.zip), textos (.md/.txt) e Office (.docx/.xlsx/.pptx).
+// São sempre entregues como download (nunca abertos no navegador).
+const OOXML = 'application/vnd.openxmlformats-officedocument.';
+const DOC_TYPES = {
+  zip: 'application/zip', skill: 'application/zip',
+  docx: `${OOXML}wordprocessingml.document`, xlsx: `${OOXML}spreadsheetml.sheet`, pptx: `${OOXML}presentationml.presentation`,
+  md: 'text/markdown; charset=utf-8', txt: 'text/plain; charset=utf-8',
+};
+export function saveDocFromDataUrl(dataUrl, name) {
+  const ext = /\.([a-z]+)$/i.exec(String(name || '').trim())?.[1]?.toLowerCase();
+  if (!Object.hasOwn(DOC_TYPES, ext || '')) return saveImageFromDataUrl(dataUrl);
+  const m = typeof dataUrl === 'string' && /^data:[^,]{0,200};base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+  if (!m) throw badRequest('Arquivo vazio ou inválido.');
+  const buf = Buffer.from(m[1], 'base64');
+  if (buf.length > MAX_BYTES) throw badRequest('Arquivo maior que 8 MB.');
+  const isText = ext === 'md' || ext === 'txt';
+  const valid = isText ? !buf.includes(0) : buf.slice(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  if (!valid) throw badRequest(`O conteúdo de "${cleanFileName(name)}" não corresponde ao tipo do arquivo.`);
+  const stored = `${crypto.randomUUID()}.${ext}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, stored), buf);
+  return { stored_name: stored, mime: DOC_TYPES[ext], size: buf.length };
 }
 
 // Usado apenas pelo seed de demonstração (imagens SVG geradas internamente)

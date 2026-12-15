@@ -4354,6 +4354,53 @@ async function main() {
     ok((await (await login('gestor.parceira@teste.com', 'parceira12345'))('GET', '/users/1')).status === 404, 'padrão: quem é de fora volta a ver só a própria');
   }
 
+  // ---------- Ferramentas de Gestão: IAs, skills e orientações (dados fictícios) ----------
+  console.log('Ferramentas de Gestão');
+  {
+    let tA = await login('ana@charao.eng.br');
+    const uA = (await tA('GET', '/users/1')).data.user;
+    await tA('PUT', '/users/1', { ...uA, sections: uA.section_list.filter(x => x !== 'ferramentas') });
+    tA = await login('ana@charao.eng.br');
+    ok((await tA('GET', '/ai-tools')).status === 403, 'sem a seção liberada não abre as ferramentas');
+    await tA('PUT', '/users/1', { ...uA, sections: [...new Set([...uA.section_list, 'ferramentas'])] });
+    tA = await login('ana@charao.eng.br'); // mudar as próprias seções encerra a sessão
+    ok((await tA('POST', '/users', { name: 'Leitor Ferramentas Teste', email: 'leitor.ferramentas@teste.com', role: 'colaborador', password: 'leitor12345' })).status === 201, 'colaborador novo, sem lista de seções');
+    const tF = await login('leitor.ferramentas@teste.com', 'leitor12345');
+    const skill = { type_id: 2, title: 'Skill Teste', area: 'Orçamentos', ai: 'Claude', summary: 'Confere planilha', url: 'https://exemplo.com', content: '- passo 1', copy_text: 'Confira a planilha' };
+    ok((await tF('POST', '/ai-tools', skill)).status === 403, 'colaborador não cadastra');
+    ok((await tA('POST', '/ai-tools', { ...skill, title: '' })).status === 400 && (await tA('POST', '/ai-tools', { ...skill, type_id: 999 })).status === 400, 'nome e tipo são obrigatórios');
+    ok((await tA('POST', '/ai-tools', { ...skill, url: 'javascript:alert(1)' })).status === 400, 'link precisa ser http(s)');
+    const c = await tA('POST', '/ai-tools', skill), id = c.data.id;
+    ok(c.status === 201 && (await tF('GET', `/ai-tools/${id}`)).data.copy_text === 'Confira a planilha' && (await tF('GET', '/ai-tools')).data.can_edit === false, 'colaborador com a seção consulta a skill');
+    const b64 = b => 'data:application/octet-stream;base64,' + Buffer.from(b).toString('base64');
+    const zip = b64([0x50, 0x4b, 3, 4, 1, 2, 3]);
+    const up = await tA('POST', `/ai-tools/${id}/files`, { files: [{ name: 'minha.skill', data: zip }, { name: 'SKILL.md', data: b64('# Olá') }, { name: 'tela.png', data: tinyPng() }] });
+    ok(up.status === 200 && up.data.files.length === 3, 'anexa skill, texto e imagem');
+    ok((await tA('POST', `/ai-tools/${id}/files`, { files: [{ name: 'ok.md', data: b64('x') }, { name: 'falso.zip', data: b64('nao sou zip') }] })).status === 400
+      && (await tA('POST', `/ai-tools/${id}/files`, { files: [{ name: 'pagina.html', data: b64('<script>1</script>') }] })).status === 400
+      && (await tA('GET', `/ai-tools/${id}`)).data.files.length === 3, 'arquivo falso ou de tipo não aceito é recusado (e nada fica pela metade)');
+    const dl = await tF('GET', `/ai-tool-files/${up.data.files[0].id}`);
+    ok(dl.status === 200 && /^attachment/.test(dl.headers.get('content-disposition')) && dl.headers.get('content-disposition').includes('minha.skill'), 'skill é baixada com o nome original');
+    ok((await tF('POST', `/ai-tools/${id}/files`, { files: [{ name: 'a.md', data: b64('x') }] })).status === 403 && (await tF('DELETE', `/ai-tools/${id}/files/${up.data.files[0].id}`)).status === 403, 'colaborador não mexe nos arquivos');
+    ok((await tA('PUT', `/ai-tools/${id}`, { ...skill, title: 'Skill Teste 2' })).data.title === 'Skill Teste 2' && (await tF('PUT', `/ai-tools/${id}`, skill)).status === 403, 'edição só de quem cadastra');
+    // Tipos cadastráveis
+    const nt = await tA('POST', '/ai-tools', { ...skill, type_id: undefined, title: 'Com tipo novo', new_type: 'Prompts prontos' });
+    const types = async () => (await tA('GET', '/ai-tools')).data.types;
+    ok(nt.status === 201 && nt.data.type_name === 'Prompts prontos' && (await types()).length === 4, 'tipo novo criado junto com o item');
+    ok((await tA('PUT', `/ai-tools/${id}`, { ...skill, new_type: 'prompts PRONTOS' })).data.type_id === nt.data.type_id && (await types()).length === 4, 'nome igual usa o tipo que já existe');
+    await tA('POST', '/ai-tools', { ...skill, title: '', new_type: 'Nao deve ficar' });
+    ok((await types()).length === 4, 'item recusado não deixa o tipo novo para trás');
+    ok((await tF('PUT', '/ai-tool-types', { add: ['X'] })).status === 403, 'colaborador não mexe nos tipos');
+    ok((await tA('PUT', '/ai-tool-types', { remove: [nt.data.type_id] })).status === 400 && (await tA('PUT', '/ai-tool-types', { add: ['skills'] })).status === 400 && (await types()).length === 4, 'tipo em uso não é excluído e nome repetido é recusado');
+    const ty = await tA('PUT', '/ai-tool-types', { items: [{ id: nt.data.type_id, name: 'Prompts' }], add: ['Vídeos'], remove: [1] });
+    ok(ty.status === 200 && ty.data.types.map(y => y.name).join() === 'Skills,Orientações,Prompts,Vídeos' && (await tF('GET', `/ai-tools/${id}`)).data.type_name === 'Prompts', 'renomeia, inclui e exclui tipos');
+    await tA('POST', `/ai-tools/${nt.data.id}/archive`, { archived: true }); await tA('DELETE', `/ai-tools/${nt.data.id}`);
+    ok((await tA('DELETE', `/ai-tools/${id}`)).status === 400, 'só exclui depois de arquivar');
+    await tA('POST', `/ai-tools/${id}/archive`, { archived: true });
+    ok((await tF('GET', `/ai-tools/${id}`)).status === 404 && (await tF('GET', `/ai-tool-files/${up.data.files[0].id}`)).status === 404 && !(await tF('GET', '/ai-tools')).data.items.length && (await tA('GET', '/ai-tools')).data.items.length === 1, 'arquivado (e seus arquivos) some para a equipe');
+    ok((await tA('DELETE', `/ai-tools/${id}`)).status === 200 && (await tA('GET', `/ai-tools/${id}`)).status === 404 && (await tA('GET', `/ai-tool-files/${up.data.files[0].id}`)).status === 404, 'excluído com os arquivos');
+  }
+
   // ---------- Assinatura eletrônica dos documentos (dados fictícios) ----------
   console.log('Assinatura eletrônica');
   {

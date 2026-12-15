@@ -43,6 +43,7 @@ import { myReceipts } from './services/my-receipts.js';
 import { leaveHistory } from './services/leave-history.js';
 import * as ProjectAlerts from './services/project-alerts.js';
 import * as Processes from './services/processes.js';
+import * as AiTools from './services/ai-tools.js';
 import * as Payroll from './services/payroll.js';
 import * as Field from './services/field.js';
 import * as Reimb from './services/reimbursements.js';
@@ -348,6 +349,18 @@ api.delete('/api/processes/:id', (req, res, { ctx, params }) => send(res, 200, P
 api.post('/api/processes/:id/files', (req, res, { ctx, params, body }) => send(res, 200, Processes.addProcessFiles(ctx, intOrNull(params.id), body)));
 api.delete('/api/processes/:id/files/:fid', (req, res, { ctx, params }) => send(res, 200, Processes.removeProcessFile(ctx, intOrNull(params.id), intOrNull(params.fid))));
 api.post('/api/processes/:id/:action', (req, res, { ctx, params, body }) => send(res, 200, Processes.processAction(ctx, intOrNull(params.id), params.action, body, clientIp(req))));
+// ---------- Ferramentas de Gestão: ferramentas de IA, skills e orientações (leitura: seção ferramentas) ----------
+api.get('/api/ai-tools', (req, res, { ctx }) => send(res, 200, AiTools.listTools(ctx)));
+api.post('/api/ai-tools', (req, res, { ctx, body }) => send(res, 201, AiTools.createTool(ctx, body, clientIp(req))));
+api.put('/api/ai-tool-types', (req, res, { ctx, body }) => send(res, 200, AiTools.saveTypes(ctx, body, clientIp(req))));
+api.get('/api/ai-tools/:id', (req, res, { ctx, params }) => send(res, 200, AiTools.getTool(ctx, intOrNull(params.id))));
+api.put('/api/ai-tools/:id', (req, res, { ctx, params, body }) => send(res, 200, AiTools.updateTool(ctx, intOrNull(params.id), body, clientIp(req))));
+api.post('/api/ai-tools/:id/archive', (req, res, { ctx, params, body }) => send(res, 200, AiTools.archiveTool(ctx, intOrNull(params.id), body, clientIp(req))));
+api.delete('/api/ai-tools/:id', (req, res, { ctx, params }) => send(res, 200, AiTools.removeTool(ctx, intOrNull(params.id), clientIp(req))));
+api.post('/api/ai-tools/:id/files', (req, res, { ctx, params, body }) => send(res, 200, AiTools.addToolFiles(ctx, intOrNull(params.id), body, clientIp(req))));
+api.delete('/api/ai-tools/:id/files/:fid', (req, res, { ctx, params }) => send(res, 200, AiTools.removeToolFile(ctx, intOrNull(params.id), intOrNull(params.fid), clientIp(req))));
+api.get('/api/ai-tool-files/:id', (req, res, { ctx, params }) => sendFile(req, res, AiTools.toolFileForUser(ctx, intOrNull(params.id))));
+
 api.get('/api/process-files/:id', (req, res, { ctx, params }) => sendFile(req, res, Processes.processFileForUser(ctx, intOrNull(params.id))));
 // ---------- Folha de Campo: diárias e empreitadas por obra ----------
 api.get('/api/field/workers', (req, res, { ctx }) => send(res, 200, Field.listWorkers(ctx)));
@@ -780,9 +793,11 @@ function sendFile(req, res, f) {
 
 function fileHeaders(f) {
   const h = { 'Content-Type': f.mime, 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff' };
-  if (f.mime === 'application/pdf') {
-    const name = f.original_name || 'documento.pdf';
-    h['Content-Disposition'] = `inline; filename="${name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+  const image = f.mime.startsWith('image/');
+  if (!image) { // PDF abre no navegador; os demais (skills, textos, Office) são sempre baixados
+    const pdf = f.mime === 'application/pdf';
+    const name = f.original_name || (pdf ? 'documento.pdf' : 'arquivo');
+    h['Content-Disposition'] = `${pdf ? 'inline' : 'attachment'}; filename="${name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}`;
   } else h['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'";
   return h;
 }

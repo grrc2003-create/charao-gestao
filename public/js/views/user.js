@@ -18,7 +18,7 @@ export async function view({ params, query, setQuery, render, state, panel = fal
   const s = d.stats;
   const org = readOrg(query);
   const tab = query.get('tab') || 'tarefas';
-  const st = query.get('status') || '';
+  const st = STATUS[query.get('status')] ? query.get('status') : ''; // situação desconhecida no endereço: mostra todas
   const isMe = u.id === state.user.id;
   const filtered = st ? d.tasks.filter(t => t.eff_status === st) : d.tasks;
   const fmtDays = v => String(v).replace('.', ',');
@@ -146,7 +146,7 @@ export async function view({ params, query, setQuery, render, state, panel = fal
       bindWeekPlan(root, { d, user: u, meta: state.meta, week, render,
         setWeek: w => setQuery({ tab, status: st, org, semana: w }) });
       root.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { setQuery({ tab: b.dataset.tab, semana: week }); render(); }));
-      root.querySelectorAll('[data-st]').forEach(b => b.addEventListener('click', () => { setQuery({ tab: 'tarefas', status: b.dataset.st, org, semana: week }); render(); }));
+      root.querySelectorAll('button[data-st]').forEach(b => b.addEventListener('click', () => { setQuery({ tab: 'tarefas', status: b.dataset.st, org, semana: week }); render(); }));
       root.querySelectorAll('[data-org]').forEach(b => b.addEventListener('click', () => { saveOrg(b.dataset.org); setQuery({ tab, status: st, org: b.dataset.org, semana: week }); render(); }));
       root.querySelectorAll(`a[href^="#${base}?status="]`).forEach(a => a.addEventListener('click', e => {
         e.preventDefault();

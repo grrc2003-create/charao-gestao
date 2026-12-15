@@ -33,7 +33,7 @@ export async function view({ params, query, setQuery, render, navigate }) {
   const pplLate = p.people.filter(u => u.summary.late).length;
   const qPct = qOk && quotes.items ? Math.round((quotes.buckets.tres / quotes.items) * 100) : null;
   const qWorst = ['cot_tres_pct', 'cot_sem', 'cot_vencidas'].map(k => alertsBy[k]).filter(Boolean).sort((a, b) => (a.level === b.level ? 0 : a.level === 'crit' ? -1 : 1))[0];
-  const active = query.get('status') || '';
+  const active = STATUS[query.get('status')] ? query.get('status') : ''; // situação desconhecida no endereço: mostra todas
   const org = readOrg(query);
   const stage = Number(query.get('stage')) || 0;
   const stageObj = p.stages.find(s => s.id === stage);
@@ -164,7 +164,7 @@ export async function view({ params, query, setQuery, render, navigate }) {
       bindChecklistCards(root);
       bindFolds(root, `p${p.id}`);
       root.querySelectorAll('[data-pa-edit]').forEach(b => b.addEventListener('click', () => alertsSheet(p, quotes, alertConf, () => render())));
-      root.querySelectorAll('[data-st]').forEach(b => b.addEventListener('click', () => { setQuery({ status: b.dataset.st, stage: stage || '', org }); render(); }));
+      root.querySelectorAll('button[data-st]').forEach(b => b.addEventListener('click', () => { setQuery({ status: b.dataset.st, stage: stage || '', org }); render(); }));
       root.querySelectorAll('[data-org]').forEach(b => b.addEventListener('click', () => {
         saveOrg(b.dataset.org);
         setQuery({ status: active, stage: stage || '', org: b.dataset.org });

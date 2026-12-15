@@ -3,6 +3,7 @@ import { all, one, run, tx } from '../db.js';
 import { badRequest, forbidden, notFound, str, oneOf, date, intOrNull } from '../lib/http.js';
 import {
   canSeeTask, canManageTask, canReviewTask, canExecuteTask, canCreateTaskIn, canReassignTask, userHasProjectAccess, isAdmin, isManagerRole, isLeaderOfNoLogin, isProjectLead } from '../lib/permissions.js';
+import { attachCo, coOf, isResponsible, inTeam, respNames, responsiblesOf, behalfNames } from '../lib/responsibles.js';
 import { countsInIndicators, decorate, today, daysBetween, localDate, summarize, addDays } from './metrics.js';
 import { taskHistory, audit } from './audit.js';
 import { saveImageFromDataUrl, deleteStored, copyStored, cleanFileName, isPdf } from './files.js';
@@ -55,7 +56,7 @@ const BASE_SQL = `SELECT t.*, p.restricted AS project_restricted, p.company_id A
 
 const nowIso = () => new Date().toISOString();
 // Execução registrada pelo líder em nome de um terceirizado (fica explícito no histórico)
-const onBehalf = (ctx, t) => (t.assignee_external && !t.assignee_login && t.assignee_id !== ctx.user.id ? `Registrado por ${ctx.user.name} (líder) em nome de ${t.assignee_name} (terceirizado)` : null);
+const onBehalf = (ctx, t) => { const who = behalfNames(t, ctx.user.id); return who ? `Registrado por ${ctx.user.name} (líder) em nome de ${who} (terceirizado)` : null; };
 const withBehalf = (ctx, t, details) => [details, onBehalf(ctx, t)].filter(Boolean).join(' · ') || null;
 
 // Reagendamentos agrupados por tarefa (para os indicadores de prazo e repactuação)
@@ -86,7 +87,7 @@ function listTasks(ctx, base, where, params) {
   const ref = today();
   const chronicMin = getSetting('chronic_reschedule_threshold');
   const extra = where ? ` AND (${where.replace(/^\s*WHERE\s+/i, '')})` : '';
-  const rows = all(`${BASE_SQL} WHERE ${base}${extra} ORDER BY t.due_date IS NULL, t.due_date, t.id`, ...params).filter(t => canSeeTask(ctx, t));
+  const rows = attachCo(all(`${BASE_SQL} WHERE ${base}${extra} ORDER BY t.due_date IS NULL, t.due_date, t.id`, ...params)).filter(t => canSeeTask(ctx, t));
   const rs = reschedulesByTask(rows.filter(t => t.reschedule_count).map(t => t.id));
   return rows.map(t => decorate(t, ref, rs.get(t.id) || [], chronicMin)).sort(byWorkOrder);
 }
@@ -103,7 +104,7 @@ function byWorkOrder(a, b) {
 function rawTask(id) {
   const t = one(`${BASE_SQL} WHERE t.id = ?`, id);
   if (!t) throw notFound('Tarefa não encontrada.');
-  return t;
+  return attachCo([t])[0];
 }
 
 export function loadVisible(ctx, id) {
@@ -255,7 +256,7 @@ export function permissionsFor(ctx, t) {
     reopen: manage && t.status === 'concluida',
     conclude_directly: manage && !auto && t.status !== 'concluida' && t.status !== 'aguardando_conferencia' && (isAdmin(ctx.user) || isManagerRole(ctx.user)),
     // Subtarefas: um nível. Quem gerencia a tarefa ou é o responsável por ela pode dividi-la.
-    add_subtask: t.task_type !== 'checklist' && !t.parent_id && t.status !== 'concluida' && (manage || t.assignee_id === ctx.user.id),
+    add_subtask: t.task_type !== 'checklist' && !t.parent_id && t.status !== 'concluida' && (manage || isResponsible(t, ctx.user.id)),
     cancel: manage && t.status !== 'concluida',
     // Duplicar (com as subtarefas): quem pode criar tarefas no projeto; subtarefa duplica dentro da mesma tarefa principal
     duplicate: !t.parent_id ? canCreateTaskIn(ctx, t.project_id) : manage,
@@ -337,7 +338,7 @@ export function getTask(ctx, id) {
     FROM task_history h LEFT JOIN users u ON u.id = h.user_id WHERE h.task_id = ? ORDER BY h.created_at DESC, h.id DESC`, id);
   const ref = today();
   const chronicMin = getSetting('chronic_reschedule_threshold');
-  const subRows = all(`${BASE_SQL} WHERE t.parent_id = ? ORDER BY t.seq`, id).filter(s => canSeeTask(ctx, s));
+  const subRows = attachCo(all(`${BASE_SQL} WHERE t.parent_id = ? ORDER BY t.seq`, id)).filter(s => canSeeTask(ctx, s));
   const subRs = reschedulesByTask(subRows.filter(s => s.reschedule_count).map(s => s.id));
   const subtasks = subRows.map(s => decorate(s, ref, subRs.get(s.id) || [], chronicMin));
   const parent = t.parent_id ? one(`${BASE_SQL} WHERE t.id = ?`, t.parent_id) : null;
@@ -360,7 +361,7 @@ export function getTask(ctx, id) {
     impact: impactOfTask(id),
     // Prazo: dias úteis (calendário da obra) e corridos entre o início e o término
     work_days: t.start_date && t.due_date ? workingDaysBetween(t.project_id, t.start_date, t.due_date, t.assignee_id) : null,
-    assignee_vacations: vacationsOverlapping(t.assignee_id, t.start_date || t.due_date, t.due_date),
+    assignee_vacations: responsiblesOf(t).flatMap(u => vacationsOverlapping(u.id, t.start_date || t.due_date, t.due_date).map(v => ({ ...v, name: u.name }))),
     // Prazo em dia em que o responsável não trabalha (jornada, férias ou feriado): aviso na tela
     due_off: t.due_date && t.status !== 'concluida' ? dayOffReason(t.project_id, t.due_date, t.assignee_id) : null,
     calendar_days: t.start_date && t.due_date && t.due_date >= t.start_date ? daysBetween(t.start_date, t.due_date) + 1 : null,
@@ -408,6 +409,37 @@ export function validateAssignee(assigneeId, projectId) {
   return assigneeId;
 }
 
+// Demais responsáveis informados. Quem já estava na tarefa continua valendo; quem entra precisa ter acesso ao projeto.
+const MAX_CO = 20;
+export function readCoAssignees(v, projectId, current = []) {
+  const ids = [...new Set((Array.isArray(v) ? v : v === null || v === undefined || v === '' ? [] : String(v).split(',')).map(intOrNull).filter(Boolean))];
+  if (ids.length > MAX_CO) throw badRequest(`Escolha no máximo ${MAX_CO} outros responsáveis.`);
+  for (const id of ids) if (!current.includes(id)) validateAssignee(id, projectId);
+  return ids;
+}
+// O principal nunca se repete entre os demais; sem principal, o primeiro dos demais assume
+export function arrangeResponsibles(principal, co) {
+  const list = co.filter(id => id !== principal);
+  return principal || !list.length ? { assignee_id: principal || null, co_ids: list } : { assignee_id: list[0], co_ids: list.slice(1) };
+}
+const userName = uid => one('SELECT name FROM users WHERE id = ?', uid)?.name;
+const namesOfIds = ids => ids.filter(Boolean).map(userName).filter(Boolean).join(', ') || 'sem responsável';
+function saveCoAssignees(taskId, ids, userId) {
+  const have = new Set(all('SELECT user_id FROM task_assignees WHERE task_id = ?', taskId).map(r => r.user_id));
+  for (const id of have) if (!ids.includes(id)) run('DELETE FROM task_assignees WHERE task_id = ? AND user_id = ?', taskId, id);
+  for (const id of ids) if (!have.has(id)) run('INSERT INTO task_assignees (task_id, user_id, created_by, created_at) VALUES (?,?,?,?)', taskId, id, userId, nowIso());
+}
+// Responsáveis pedidos na edição ou na troca; null quando nada muda
+function responsiblesChange(t, body) {
+  const cur = coOf(t).map(c => c.id);
+  const aid = 'assignee_id' in body ? intOrNull(body.assignee_id) : t.assignee_id;
+  if (aid !== t.assignee_id && !cur.includes(aid)) validateAssignee(aid, t.project_id);
+  const next = arrangeResponsibles(aid, 'co_assignee_ids' in body ? readCoAssignees(body.co_assignee_ids, t.project_id, [t.assignee_id, ...cur]) : cur);
+  const coChanged = next.co_ids.length !== cur.length || next.co_ids.some(id => !cur.includes(id));
+  if (next.assignee_id === t.assignee_id && !coChanged) return null;
+  return { ...next, from: namesOfIds([t.assignee_id, ...cur]), to: namesOfIds([next.assignee_id, ...next.co_ids]) };
+}
+
 export function createTask(ctx, body) {
   const parentId = intOrNull(body.parent_id);
   let parent = null;
@@ -440,6 +472,7 @@ export function createTask(ctx, body) {
     // Sem responsável indicado: fica com quem criou a tarefa/subtarefa
     assignee_id: validateAssignee(intOrNull(body.assignee_id) || ctx.user.id, projectId),
   };
+  data.co_ids = arrangeResponsibles(data.assignee_id, readCoAssignees(body.co_assignee_ids, projectId)).co_ids;
   if (isChecklist) {
     data.items = readItems(body.items, projectId, { required: true, requirePhoto: data.photo_rule === 'obrigatoria' });
     // Prazo do check-list = maior prazo dos itens (quando algum item tem prazo)
@@ -478,11 +511,13 @@ export function insertTask({ project, parent = null, data, stageInput, creatorId
       data.assignee_id ? creatorId : null, creatorId, data.start_date, data.due_date, data.priority, data.proof_type,
       recurrence?.id ?? null, recurrence?.seq ?? null, isChecklist ? 'checklist' : 'tarefa', isChecklist ? data.photo_rule : null, now, now);
     const id = Number(r.lastInsertRowid);
-    const assignee = data.assignee_id ? one('SELECT name FROM users WHERE id = ?', data.assignee_id).name : 'sem responsável';
+    const coIds = data.assignee_id ? data.co_ids || [] : [];
+    saveCoAssignees(id, coIds, creatorId);
+    const assignee = namesOfIds([data.assignee_id, ...coIds]);
     const stageName = one('SELECT name FROM project_stages WHERE id = ?', stageId).name;
     const created = recurrence ? `Tarefa criada automaticamente pela recorrência (${recurrence.seq}ª ocorrência)` : parent ? `Subtarefa criada em ${parent.code}` : isChecklist ? 'Check-list criado' : 'Tarefa criada';
     taskHistory(id, creatorId, created,
-      `${recurrence ? `${recurrence.label} · ` : ''}Classificação: ${stageName} · Responsável${isChecklist ? ' global' : ''}: ${assignee} · Prazo: ${fmtDate(data.due_date)} · Prioridade: ${PRIORITY_LABEL[data.priority]} · ${isChecklist ? `${data.items.length} item(ns) · ${PHOTO_RULE_LABEL[data.photo_rule]}` : `Comprovação: ${PROOF_LABEL[data.proof_type]}`}`);
+      `${recurrence ? `${recurrence.label} · ` : ''}Classificação: ${stageName} · ${coIds.length ? 'Responsáveis' : 'Responsável'}${isChecklist ? (coIds.length ? ' globais' : ' global') : ''}: ${assignee} · Prazo: ${fmtDate(data.due_date)} · Prioridade: ${PRIORITY_LABEL[data.priority]} · ${isChecklist ? `${data.items.length} item(ns) · ${PHOTO_RULE_LABEL[data.photo_rule]}` : `Comprovação: ${PROOF_LABEL[data.proof_type]}`}`);
     if (isChecklist) insertItems(id, data.items, creatorId);
     if (parent) taskHistory(parent.id, creatorId, 'Subtarefa adicionada', `${code} · ${data.title} · Responsável: ${assignee}`);
     if (parent && (data.due_date || data.start_date)) syncParentDue(parent.id, creatorId, code, { extendOnly: true });
@@ -568,20 +603,20 @@ export function updateTask(ctx, id, body, { trusted = false } = {}) {
   }
   if ('priority' in body) set('priority', oneOf(body.priority, PRIORITIES, 'Prioridade'), 'Prioridade alterada', v => PRIORITY_LABEL[v]);
   if ('proof_type' in body) set('proof_type', oneOf(body.proof_type, PROOF_TYPES, 'Tipo de comprovação'), 'Comprovação exigida alterada', v => PROOF_LABEL[v]);
-  if ('assignee_id' in body) {
-    const aid = validateAssignee(intOrNull(body.assignee_id), t.project_id);
-    if (aid !== t.assignee_id) {
-      next.assignee_id = aid;
-      next.assigned_by_id = aid ? ctx.user.id : null;
-      const name = uid => (uid ? one('SELECT name FROM users WHERE id = ?', uid)?.name : 'sem responsável');
-      changes.push(['Responsável alterado', name(t.assignee_id), name(aid)]);
+  const resp = 'assignee_id' in body || 'co_assignee_ids' in body ? responsiblesChange(t, body) : null;
+  if (resp) {
+    if (resp.assignee_id !== t.assignee_id) {
+      next.assignee_id = resp.assignee_id;
+      next.assigned_by_id = resp.assignee_id ? ctx.user.id : null;
     }
+    changes.push(['Responsável alterado', resp.from, resp.to]);
   }
   if (!changes.length && !reschedule) return;
   const endBefore = next.due_date !== undefined ? projectEndOf(t.project_id) : null;
   tx(() => {
     const fields = Object.keys(next);
-    run(`UPDATE tasks SET ${fields.map(f => `${f} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, ...fields.map(f => next[f]), nowIso(), id);
+    run(`UPDATE tasks SET ${[...fields, 'updated_at'].map(f => `${f} = ?`).join(', ')} WHERE id = ?`, ...fields.map(f => next[f]), nowIso(), id);
+    if (resp) saveCoAssignees(id, resp.co_ids, ctx.user.id);
     if (reschedule) {
       const n = one('SELECT COUNT(*) AS n FROM task_reschedules WHERE task_id = ?', id).n + 1;
       run(`INSERT INTO task_reschedules (task_id, old_due, new_due, reason_id, reason_name, note, user_id, created_at) VALUES (?,?,?,?,?,?,?,?)`,
@@ -617,7 +652,7 @@ export function updateTask(ctx, id, body, { trusted = false } = {}) {
 // Correção de datas pelo Administrador (erros de implantação): não conta como reagendamento, não pede justificativa e não
 // mexe nas sucessoras; fica no histórico. Tarefa da qual o administrador é o responsável só outro administrador corrige.
 function canCorrectDates(ctx, t) {
-  return isAdmin(ctx.user) && t.assignee_id !== ctx.user.id;
+  return isAdmin(ctx.user) && !isResponsible(t, ctx.user.id);
 }
 
 function correctDatesPermission(ctx, t) {
@@ -693,7 +728,8 @@ export function duplicateTask(ctx, id, body) {
       task_type: isCl ? 'checklist' : 'tarefa', photo_rule: isCl ? s.photo_rule || 'livre' : null,
       title: overrideTitle || s.title, description: s.description || '', field_summary: s.field_summary || null, notes: s.notes || null,
       due_date: keepDates ? (maxDue || s.due_date || null) : null, start_date: keepDates ? s.start_date || null : null,
-      priority: s.priority, proof_type: isCl ? 'nenhuma' : s.proof_type, assignee_id: who(s.assignee_id),
+      priority: s.priority, proof_type: isCl ? 'nenhuma' : s.proof_type,
+      ...arrangeResponsibles(who(s.assignee_id), coOf(s).map(c => who(c.id)).filter(Boolean)),
       ...(isCl ? { items } : {}),
     };
   };
@@ -740,16 +776,17 @@ export function reassignTask(ctx, id, body) {
       ? badRequest('Só é possível trocar o responsável de tarefas abertas ou em andamento.')
       : forbidden('Você não pode alterar o responsável desta tarefa.');
   }
-  const aid = validateAssignee(intOrNull(body.assignee_id), t.project_id);
-  if (!aid) throw badRequest('Selecione o novo responsável.');
-  if (aid === t.assignee_id) throw badRequest('Esta pessoa já é a responsável pela tarefa.');
+  if (!intOrNull(body.assignee_id)) throw badRequest('Selecione o novo responsável.');
+  const resp = responsiblesChange(t, body);
+  if (!resp) throw badRequest('co_assignee_ids' in body ? 'Os responsáveis escolhidos já são os atuais.' : 'Esta pessoa já é a responsável pela tarefa.');
   const note = str(body.note, { max: 500, label: 'Motivo' });
-  const name = uid => (uid ? one('SELECT name FROM users WHERE id = ?', uid)?.name : 'sem responsável');
   tx(() => {
-    run('UPDATE tasks SET assignee_id = ?, assigned_by_id = ?, updated_at = ? WHERE id = ?', aid, ctx.user.id, nowIso(), id);
-    taskHistory(id, ctx.user.id, 'Responsável alterado', `${name(t.assignee_id)} → ${name(aid)}${note ? ` · Motivo: ${note}` : ''}`);
+    if (resp.assignee_id !== t.assignee_id) run('UPDATE tasks SET assignee_id = ?, assigned_by_id = ? WHERE id = ?', resp.assignee_id, ctx.user.id, id);
+    run('UPDATE tasks SET updated_at = ? WHERE id = ?', nowIso(), id);
+    saveCoAssignees(id, resp.co_ids, ctx.user.id);
+    taskHistory(id, ctx.user.id, 'Responsável alterado', `${resp.from} → ${resp.to}${note ? ` · Motivo: ${note}` : ''}`);
   });
-  return name(aid);
+  return resp.to;
 }
 
 // Ação dedicada "Reagendar" (mesma regra da edição, exigindo uma nova data)
@@ -1094,7 +1131,7 @@ export function deleteTask(ctx, id, body, ip) {
     if (t.parent_id) taskHistory(t.parent_id, ctx.user.id, 'Subtarefa excluída', `${t.code} · ${t.title} · Motivo: ${reason}`);
     if (t.parent_id) syncParentStatus(t.parent_id, ctx.user.id);
     audit(ctx.user.id, 'task', id, 'Tarefa excluída definitivamente', {
-      codigo: t.code, titulo: t.title, projeto: `${t.project_code} · ${t.project_name}`, responsavel: t.assignee_name || '—',
+      codigo: t.code, titulo: t.title, projeto: `${t.project_code} · ${t.project_name}`, responsavel: respNames(t) || '—',
       prazo: t.due_date || '—', motivo: reason, imagens: files.length, reagendamentos: resch,
     }, ip);
   });
@@ -1128,7 +1165,7 @@ export function reviewQueue(ctx) {
   const out = [];
   for (const t of listVisible(ctx, "t.status = 'aguardando_conferencia'")) {
     if (!canReviewTask(ctx, t)) continue;
-    const team = (!!t.assignee_id && ctx.team.has(t.assignee_id)) || isLeaderOfNoLogin(ctx, t);
+    const team = inTeam(t, ctx.team) || isLeaderOfNoLogin(ctx, t);
     const lead = isProjectLead(ctx, t);
     if (!team && !lead) continue;
     const files = all(`SELECT id, mime, caption FROM task_files WHERE task_id = ? AND kind = 'execucao' ORDER BY id`, t.id);
@@ -1139,7 +1176,7 @@ export function reviewQueue(ctx) {
       subsOpen ? `${subsOpen} subtarefa(s) em aberto` : '',
     ].filter(Boolean);
     out.push({ id: t.id, code: t.code, title: t.title, task_type: t.task_type, project_code: t.project_code, project_name: t.project_name,
-      assignee_name: t.assignee_name, delivered_at: t.delivered_at, delivered_date: t.delivered_date, due_date: t.due_date, on_time: t.on_time, days_late: t.days_late,
+      assignee_name: respNames(t), delivered_at: t.delivered_at, delivered_date: t.delivered_date, due_date: t.due_date, on_time: t.on_time, days_late: t.days_late,
       exec_description: t.exec_description, exec_notes: t.exec_notes, cl_total: t.cl_total, cl_done: t.cl_done,
       photos: files.filter(f => f.mime !== 'application/pdf').map(f => ({ id: f.id, caption: f.caption })), pdfs: files.filter(f => f.mime === 'application/pdf').length,
       group: team ? (lead ? 'ambos' : 'equipe') : 'projeto', blockers });
@@ -1171,13 +1208,13 @@ export function filterTasks(ctx, f, { cancelled = 'incluir' } = {}) {
   const onlyCancelled = wantCancelled && f.status.length === 1;
   let tasks = [...(onlyCancelled ? [] : listVisible(ctx)), ...(wantCancelled ? listCancelled(ctx) : [])];
   const ref = today();
-  if (f.q) tasks = tasks.filter(t => [t.code, t.title, t.description, t.project_name, t.assignee_name].some(v => v && v.toLowerCase().includes(f.q)));
+  if (f.q) tasks = tasks.filter(t => [t.code, t.title, t.description, t.project_name, respNames(t)].some(v => v && v.toLowerCase().includes(f.q)));
   if (f.status.length) tasks = tasks.filter(t => f.status.includes(t.eff_status));
   if (f.project) tasks = tasks.filter(t => t.project_id === f.project);
   if (f.empresa) tasks = tasks.filter(t => t.project_company_id === f.empresa);
   if (f.assignee === 'none') tasks = tasks.filter(t => !t.assignee_id);
-  else if (f.assignee === 'me') tasks = tasks.filter(t => t.assignee_id === ctx.user.id || ctx.checklist?.has(t.id));
-  else if (f.assignee) tasks = tasks.filter(t => t.assignee_id === intOrNull(f.assignee));
+  else if (f.assignee === 'me') tasks = tasks.filter(t => isResponsible(t, ctx.user.id) || ctx.checklist?.has(t.id));
+  else if (f.assignee) tasks = tasks.filter(t => isResponsible(t, intOrNull(f.assignee)));
   if (f.priority.length) tasks = tasks.filter(t => f.priority.includes(t.priority));
   if (f.kind === 'obra' || f.kind === 'interno') tasks = tasks.filter(t => t.project_kind === f.kind);
   if (f.stage.length) tasks = tasks.filter(t => f.stage.includes(t.stage_id));

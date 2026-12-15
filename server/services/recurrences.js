@@ -6,7 +6,7 @@ import { isAdmin, canAccessProject, canCreateTaskIn, userHasProjectAccess, isMan
 import { today, addDays } from './metrics.js';
 import { FREQS, END_TYPES, occurrenceDates, describeRule, hasPeriod } from './recurrence-rules.js';
 import { addWorkingDays, nextWorkingDay } from './calendar.js';
-import { insertTask, validateAssignee, listVisible, listCancelled, PRIORITIES, PROOF_TYPES } from './tasks.js';
+import { insertTask, validateAssignee, readCoAssignees, arrangeResponsibles, listVisible, listCancelled, PRIORITIES, PROOF_TYPES } from './tasks.js';
 import { resolveStage } from './stages.js';
 import { saveImageFromDataUrl, cleanFileName, isPdf } from './files.js';
 import { taskHistory, audit } from './audit.js';
@@ -81,7 +81,14 @@ function readOptions(body) {
   return { lead_days: lead, duration_days: duration };
 }
 
-function readTemplate(body, projectId) {
+// Demais responsáveis do molde (o principal fica em recurrences.assignee_id)
+const coOfRec = r => all(`SELECT u.id, u.name FROM recurrence_assignees ra JOIN users u ON u.id = ra.user_id WHERE ra.recurrence_id = ? ORDER BY u.name`, r.id).filter(u => u.id !== r.assignee_id);
+function saveCo(recId, ids) {
+  run('DELETE FROM recurrence_assignees WHERE recurrence_id = ?', recId);
+  for (const id of ids) run('INSERT INTO recurrence_assignees (recurrence_id, user_id) VALUES (?,?)', recId, id);
+}
+
+function readTemplate(body, projectId, currentCo = []) {
   return {
     title: str(body.title, { max: 160, required: true, label: 'Título' }),
     description: str(body.description, { max: 5000, required: true, label: 'Descrição' }),
@@ -89,7 +96,7 @@ function readTemplate(body, projectId) {
     notes: str(body.notes, { max: 2000, label: 'Observações' }),
     priority: oneOf(body.priority, PRIORITIES, 'Prioridade', 'media'),
     proof_type: oneOf(body.proof_type, PROOF_TYPES, 'Tipo de comprovação', 'nenhuma'),
-    assignee_id: validateAssignee(intOrNull(body.assignee_id), projectId),
+    ...arrangeResponsibles(validateAssignee(intOrNull(body.assignee_id), projectId), readCoAssignees(body.co_assignee_ids, projectId, currentCo)),
     stage_id: resolveStage(projectId, body.stage_id),
   };
 }
@@ -107,7 +114,7 @@ export function previewRule(body) {
 function canSee(ctx, r) {
   const { user } = ctx;
   if (isAdmin(user)) return true;
-  if (r.created_by === user.id || r.assignee_id === user.id) return true;
+  if (r.created_by === user.id || r.assignee_id === user.id || coOfRec(r).some(u => u.id === user.id)) return true;
   return canAccessProject(user, r.project_id, ctx.projects) && user.access_scope !== 'proprias';
 }
 function canManage(ctx, r) {
@@ -143,17 +150,18 @@ export function generateFor(recId, ref = today()) {
       seq++;
       // Responsável que perdeu acesso ao projeto: ocorrência criada sem responsável (fica registrado)
       const assigneeOk = !r.assignee_id || userHasProjectAccess(r.assignee_id, r.project_id);
+      const resp = arrangeResponsibles(assigneeOk ? r.assignee_id : null, coOfRec(r).map(u => u.id).filter(uid => userHasProjectAccess(uid, r.project_id)));
       const data = {
         title: r.title, description: r.description, field_summary: r.field_summary, notes: r.notes,
-        priority: r.priority, proof_type: r.proof_type, assignee_id: assigneeOk ? r.assignee_id : null,
-        ...(() => { const per = periodOf(rule, due, r.project_id, assigneeOk ? r.assignee_id : null);
+        priority: r.priority, proof_type: r.proof_type, ...resp,
+        ...(() => { const per = periodOf(rule, due, r.project_id, resp.assignee_id);
           return per ? { due_date: per.due, start_date: per.start } : { due_date: due, start_date: r.duration_days > 1 ? addDays(due, -(r.duration_days - 1)) : null }; })(),
       };
       // Classificação removida do projeto: ocorrência vai para "Geral"
       const stageOk = r.stage_id && one('SELECT id FROM project_stages WHERE id = ? AND project_id = ?', r.stage_id, r.project_id);
       const id = insertTask({ project, data, stageInput: stageOk ? r.stage_id : null, creatorId: r.created_by, copyFiles: files,
         recurrence: { id: r.id, seq, label: describeRule(rule) } });
-      if (!assigneeOk) taskHistory(id, r.created_by, 'Sem responsável', 'O responsável definido na recorrência não tem mais acesso ao projeto.');
+      if (!assigneeOk) taskHistory(id, r.created_by, resp.assignee_id ? 'Responsável ajustado' : 'Sem responsável', 'O responsável definido na recorrência não tem mais acesso ao projeto.');
       created.push(id);
     }
     const last = dates.at(-1) || r.last_generated_date;
@@ -197,6 +205,7 @@ export function createRecurrence(ctx, body, ip) {
       opt.duration_days, rule.freq, rule.interval, rule.weekdays.join(',') || null, rule.month_day, rule.year_month, rule.period_days, rule.period_day_type, rule.workdays_only ? 1 : 0,
       rule.start_date, rule.end_type, rule.end_date, rule.end_count, opt.lead_days, ctx.user.id, nowIso(), nowIso());
     const rid = Number(r.lastInsertRowid);
+    saveCo(rid, t.co_ids);
     for (const img of images) {
       const f = saveImageFromDataUrl(img.data);
       run('INSERT INTO recurrence_files (recurrence_id, stored_name, mime, size, caption, original_name, uploaded_by) VALUES (?,?,?,?,?,?,?)',
@@ -219,7 +228,8 @@ export function listRecurrences(ctx, { project } = {}) {
 function decorate(ctx, r) {
   const rule = ruleOf(r);
   const next = r.active ? [...occurrenceDates(rule, { limit: r.generated_count + 3 })].slice(r.generated_count) : [];
-  return { ...r, rule, rule_text: describeRule(rule), next_dates: next, has_period: hasPeriod(rule), can_manage: canManage(ctx, r) };
+  const co = coOfRec(r);
+  return { ...r, co_assignees: co, assignee_names: [r.assignee_name, ...co.map(u => u.name)].filter(Boolean).join(', ') || null, rule, rule_text: describeRule(rule), next_dates: next, has_period: hasPeriod(rule), can_manage: canManage(ctx, r) };
 }
 
 export function getRecurrence(ctx, id) {
@@ -239,7 +249,8 @@ export function updateRecurrence(ctx, id, body, ip) {
   const r = load(ctx, id);
   if (!canManage(ctx, r)) throw forbidden('Você não pode editar esta recorrência.');
   if (!r.active) throw badRequest('Recorrência encerrada não pode ser editada.');
-  const t = readTemplate({ ...r, ...body }, r.project_id);
+  const curCo = coOfRec(r).map(u => u.id);
+  const t = readTemplate({ ...r, co_assignee_ids: curCo, ...body }, r.project_id, curCo);
   // Frequência e 1ª ocorrência são fixas; término, antecedência e duração podem mudar
   // Com período: dá para mudar a quantidade e o tipo de dias, mas não tirar o período (a data da regra é o início)
   const hadPeriod = hasPeriod(ruleOf(r));
@@ -251,6 +262,7 @@ export function updateRecurrence(ctx, id, body, ip) {
         duration_days=?, lead_days=?, end_type=?, end_date=?, end_count=?, period_days=?, period_day_type=?, updated_at=? WHERE id=?`,
       t.title, t.description, t.field_summary, t.notes, t.assignee_id, t.stage_id, t.priority, t.proof_type,
       opt.duration_days, opt.lead_days, rule.end_type, rule.end_date, rule.end_count, rule.period_days, rule.period_day_type, nowIso(), id);
+    saveCo(id, t.co_ids);
     audit(ctx.user.id, 'recurrence', id, 'Recorrência alterada (vale para as próximas ocorrências)', { titulo: t.title, regra: describeRule(rule), antecedencia: opt.lead_days }, ip);
   });
   generateFor(id);

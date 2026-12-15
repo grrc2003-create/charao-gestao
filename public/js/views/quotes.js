@@ -271,7 +271,7 @@ function tasksBox(d) {
       ${d.can_edit ? html`<span class="qt-it-acts"><button type="button" class="btn btn-ghost btn-sm" data-q-tlink>Vincular existente</button><button type="button" class="btn btn-primary btn-sm" data-q-tnew>${icon('plus')}Criar tarefa</button></span>` : ''}</div>
     <div class="card-body">${d.tasks.length ? d.tasks.map(t => {
       const withSub = d.items.filter(i => (i.tasks || []).some(x => x.parent_id === t.id)).length, noSub = d.items.length - withSub;
-      const missing = withSub ? [] : owners.filter(o => o.id !== t.assignee_id && !t.subtasks.some(s => s.assignee_id === o.id));
+      const missing = withSub ? [] : owners.filter(o => !t.responsible_ids.includes(o.id) && !t.subtasks.some(s => s.responsible_ids.includes(o.id)));
       return html`<ul class="qk-tlist">${row(t)}${t.subtasks.map(s => row(s, true))}</ul>
         <div class="qk-tfoot">${withSub ? html`<small class="${noSub ? 'qt-late' : 'muted'}">${withSub} de ${d.items.length} item(ns) com subtarefa nesta tarefa · o responsável da subtarefa acompanha o responsável do item</small>`
           : missing.length ? html`<small class="qt-late">${missing.length} responsável(is) de itens sem subtarefa: ${missing.map(o => o.name).join(', ')}</small>` : t.subtasks.length ? html`<small class="muted">Uma subtarefa por responsável.</small>` : ''}
@@ -309,7 +309,7 @@ async function mapTaskSheet(d, done) {
   if (r) { toast('Tarefa criada e vinculada ao mapa.'); done(); }
 }
 async function subtasksSheet(d, t, done) {
-  const have = new Set([t.assignee_id, ...t.subtasks.map(s => s.assignee_id)]);
+  const have = new Set([...t.responsible_ids, ...t.subtasks.flatMap(s => s.responsible_ids)]);
   const free = { ...d, people: d.people.filter(x => !have.has(x.id)) };
   const r = await sheet({
     title: `Incluir subtarefas · ${t.code}`,

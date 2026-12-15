@@ -51,6 +51,7 @@ import { readStored } from './services/files.js';
 import { audit, listAudit } from './services/audit.js';
 import { countsInIndicators, rescheduleContributors, summarize, userStats, today, daysBetween, monthlyTrend, deadlineDetail, isDeadlineView } from './services/metrics.js';
 import { all, run } from './db.js';
+import { isResponsible, responsiblesOf, responsibleIds, inTeam } from './lib/responsibles.js';
 
 migrate();
 bootstrap();
@@ -190,7 +191,7 @@ api.get('/api/deadlines/tasks', (req, res, { ctx, query }) => {
   } else if (scope === 'usuario') {
     if (id !== ctx.user.id && !hasSection(ctx.user, 'cadastro_usuarios')) requireSection(ctx.user, 'usuarios');
     if (!id || !canSeeUser(ctx, id)) throw new HttpError(404, 'Usuário não encontrado.');
-    units = Tasks.listVisible(ctx).filter(t => t.assignee_id === id);
+    units = Tasks.listVisible(ctx).filter(t => isResponsible(t, id));
   } else if (scope === 'empresa') {
     requireSection(ctx.user, 'dashboard');
     const tasks = Tasks.listVisible(ctx);
@@ -212,7 +213,7 @@ api.get('/api/evolution', (req, res, { ctx, query }) => {
     const tasks = Tasks.listVisible(ctx, 'WHERE t.project_id = ?', id);
     const people = new Map();
     for (const t of tasks) {
-      people.set(t.assignee_id || 0, { id: t.assignee_id || null, name: t.assignee_name || 'Sem responsável', job_title: null });
+      for (const u of responsiblesOf(t)) people.set(u.id || 0, { ...u, job_title: null });
       if (t.review_leader_id && !people.has(t.review_leader_id)) people.set(t.review_leader_id, { id: t.review_leader_id, name: t.assignee_leader_name, job_title: null });
     }
     return send(res, 200, { scope, ...evolution({ tasks, people: [...people.values()], overallLabel: 'Projeto' }) });
@@ -223,18 +224,18 @@ api.get('/api/evolution', (req, res, { ctx, query }) => {
     const u = one('SELECT id, name, job_title FROM users WHERE id = ?', id);
     if (!u) throw new HttpError(404, 'Usuário não encontrado.');
     const all_ = Tasks.listVisible(ctx);
-    return send(res, 200, { scope, ...evolution({ tasks: all_.filter(t => t.assignee_id === id), overallTasks: all_, people: [person(u)], overallLabel: companyLabel }) });
+    return send(res, 200, { scope, ...evolution({ tasks: all_.filter(t => isResponsible(t, id)), overallTasks: all_, people: [person(u)], overallLabel: companyLabel }) });
   }
   if (scope !== 'empresa') throw badRequest('Recorte inválido.');
   requireSection(ctx.user, 'dashboard');
   const visible = Tasks.listVisible(ctx);
   let units = [...visible, ...Checklist.checklistItemsAsSubtasks(visible)];
+  const ext = new Set(query.get('internos') === '1' ? all('SELECT id FROM users WHERE is_external = 1').map(u => u.id) : []);
   // "Sem terceirizados": quem não é da empresa de fato sai da corrida e do total
   if (query.get('internos') === '1') {
-    const ext = new Set(all('SELECT id FROM users WHERE is_external = 1').map(u => u.id));
-    units = units.filter(t => !ext.has(t.assignee_id));
+    units = units.filter(t => responsiblesOf(t).some(u => !ext.has(u.id)));
   }
-  const counted = new Set(units.filter(countsInIndicators).map(t => t.assignee_id));
+  const counted = new Set(units.filter(countsInIndicators).flatMap(responsibleIds).filter(id => !ext.has(id)));
   const people = all('SELECT id, name, job_title FROM users WHERE active = 1 ORDER BY name').filter(u => counted.has(u.id) && canSeeUser(ctx, u.id)).map(person);
   send(res, 200, { scope, ...evolution({ tasks: units, people, overallLabel: companyLabel }) });
 });
@@ -277,7 +278,7 @@ api.get('/api/dashboard', (req, res, { ctx, query }) => {
     late,
     activity,
     me: userStats(ctx.user, units, map),
-    team_summary: team.length ? summarize(units.filter(t => ctx.team.has(t.assignee_id))) : null,
+    team_summary: team.length ? summarize(units.filter(t => inTeam(t, ctx.team))) : null,
     team_size: team.length,
     my_checklist: Checklist.myPendingItems(ctx),
     checklists: Checklist.checklistDashboard(tasks, { ctx }),
@@ -293,7 +294,7 @@ api.get('/api/meta', (req, res, { ctx }) => {
   const users = all(`SELECT id, name, role, job_title, active, manager_id, is_external, company, company_id, login_enabled FROM users ORDER BY name`).filter(u => canSeeUser(ctx, u.id));
   // Para filtros de tarefas também listamos responsáveis visíveis nas tarefas (sem dados pessoais)
   const assignees = new Map();
-  for (const t of Tasks.listVisible(ctx)) if (t.assignee_id) assignees.set(t.assignee_id, { id: t.assignee_id, name: t.assignee_name });
+  for (const t of Tasks.listVisible(ctx)) for (const u of responsiblesOf(t)) if (u.id) assignees.set(u.id, u);
   send(res, 200, {
     projects, users,
     // Empresas (Configurações → Empresas): seleção no cadastro de pessoas e projetos e filtros

@@ -12,6 +12,7 @@ import { saveImageFromDataUrl, deleteStored, isPdf } from './files.js';
 import { hasSection } from '../lib/permissions.js';
 import { applyUserCompany } from './companies.js';
 import { checklistDashboard } from './checklist.js';
+import { isResponsible, inTeam } from '../lib/responsibles.js';
 
 export const ROLES = ['admin', 'gestor', 'coordenador', 'colaborador'];
 export const SCOPES = ['total', 'projetos', 'proprias'];
@@ -40,7 +41,7 @@ function usersMap() {
 }
 
 const withExec = (st, tasks, userId) => {
-  const { n, sum } = execWorkDays(tasks.filter(t => t.assignee_id === userId));
+  const { n, sum } = execWorkDays(tasks.filter(t => isResponsible(t, userId)));
   return { ...st, exec_work_days_avg: n ? Math.round((sum / n) * 10) / 10 : null, exec_work_days_n: n, exec_work_days_sum: sum };
 };
 
@@ -61,22 +62,22 @@ export function getUser(ctx, id) {
   const u = map.get(id);
   if (!u) throw notFound('Usuário não encontrado.');
   const tasks = listVisible(ctx);
-  const own = tasks.filter(t => t.assignee_id === id);
+  const own = tasks.filter(t => isResponsible(t, id));
   const team = teamIds(id);
   const teamMembers = [...team].map(tid => map.get(tid)).filter(Boolean).filter(m => canSeeUser(ctx, m.id))
     .map(m => ({ id: m.id, name: m.name, job_title: m.job_title, role: m.role, stats: withExec(userStats(m, tasks, map), tasks, m.id) }));
-  const teamTasks = tasks.filter(t => team.has(t.assignee_id));
+  const teamTasks = tasks.filter(t => inTeam(t, team));
   const projects = all('SELECT project_id FROM user_project_access WHERE user_id = ?', id).map(r => r.project_id);
   return {
     user: { ...publicUser(ctx, u), manager_name: map.get(u.manager_id)?.name || null, project_ids: projects },
     stats: withExec(userStats(u, tasks, map), tasks, id),
-    trend: monthlyTrend(own),
-    dist_by: rescheduleContributors(own),
+    trend: monthlyTrend(own, undefined, undefined, u),
+    dist_by: rescheduleContributors(own, u),
     chronic_min: getSetting('chronic_reschedule_threshold'),
     checklists: checklistDashboard(tasks, { userId: id, ctx }),
     impact: impactOfAssignee(id),
     tasks: own,
-    created_tasks: tasks.filter(t => t.creator_id === id && t.assignee_id !== id),
+    created_tasks: tasks.filter(t => t.creator_id === id && !isResponsible(t, id)),
     team: teamMembers,
     team_summary: team.size ? summarize(teamTasks) : null,
     team_tasks: teamTasks,
@@ -384,7 +385,7 @@ export const avatarMap = () => all('SELECT id, name, avatar_file FROM users WHER
 // Removidos junto: sessões, liberações de projeto, férias da própria pessoa e a foto. Subordinados passam ao gestor dela.
 // Na auditoria, as ações antigas da pessoa ficam com o nome registrado.
 const REF_LABEL = {
-  tasks: 'Tarefas', task_history: 'Histórico de tarefas', task_reschedules: 'Reagendamentos de tarefas', task_files: 'Arquivos de tarefas',
+  tasks: 'Tarefas', task_assignees: 'Tarefas', recurrence_assignees: 'Tarefas recorrentes', task_history: 'Histórico de tarefas', task_reschedules: 'Reagendamentos de tarefas', task_files: 'Arquivos de tarefas',
   recurrences: 'Tarefas recorrentes', recurrence_files: 'Arquivos de recorrências', checklist_items: 'Itens de check-list', checklist_answers: 'Respostas de check-list',
   checklist_files: 'Fotos de check-list', projects: 'Projetos cadastrados', project_templates: 'Modelos de projeto', dependencies: 'Dependências entre tarefas',
   dependency_events: 'Histórico de dependências', calendar_days: 'Dias do calendário', contracts: 'Contratos', measurements: 'Medições de contratos',
@@ -418,7 +419,7 @@ export function deletionInfo(ctx, id) {
     const label = REF_LABEL[r.table] || r.table;
     counts.set(label, (counts.get(label) || 0) + n);
   }
-  const tasks = one('SELECT COUNT(*) AS n FROM tasks WHERE assignee_id = ? OR creator_id = ? OR assigned_by_id = ? OR reviewed_by = ? OR cancelled_by = ?', id, id, id, id, id).n;
+  const tasks = one('SELECT COUNT(*) AS n FROM tasks WHERE assignee_id = ? OR creator_id = ? OR assigned_by_id = ? OR reviewed_by = ? OR cancelled_by = ? OR EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = tasks.id AND ta.user_id = ?)', id, id, id, id, id, id).n;
   const blockers = [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => (b.label === 'Tarefas') - (a.label === 'Tarefas') || b.count - a.count);
   const reasons = [];
   if (u.id === ctx.user.id) reasons.push('Você não pode excluir o próprio usuário.');

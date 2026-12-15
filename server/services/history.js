@@ -6,6 +6,7 @@ import { canAccessProject } from '../lib/permissions.js';
 import { listVisible } from './tasks.js';
 import { summarize, today, localDate, daysBetween } from './metrics.js';
 import { listRecords } from './records.js';
+import { respNames } from '../lib/responsibles.js';
 
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const monthLabel = ym => `${MONTHS[Number(ym.slice(5, 7)) - 1]} de ${ym.slice(0, 4)}`;
@@ -141,11 +142,11 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
     // Detalhe do mês: quais tarefas foram abertas, concluídas e reagendadas
     const taskOf = id => tasks.find(t => t.id === id);
     const detail = {
-      opened: created.sort((a, b) => a.created_at.localeCompare(b.created_at)).map(t => ({ code: t.code, title: t.title, assignee_name: t.assignee_name, stage_name: t.stage_name,
+      opened: created.sort((a, b) => a.created_at.localeCompare(b.created_at)).map(t => ({ code: t.code, title: t.title, assignee_name: respNames(t), stage_name: t.stage_name,
         opened: localDate(t.created_at), due_date: t.due_date, status: t.eff_status, sub: !!t.parent_id, origin: !!t.origin_record_id })),
-      done: done.sort((a, b) => a.delivered_date.localeCompare(b.delivered_date)).map(t => ({ code: t.code, title: t.title, assignee_name: t.assignee_name, stage_name: t.stage_name,
+      done: done.sort((a, b) => a.delivered_date.localeCompare(b.delivered_date)).map(t => ({ code: t.code, title: t.title, assignee_name: respNames(t), stage_name: t.stage_name,
         date: t.delivered_date, due_date: t.due_date, on_time: t.on_time, days_late: t.days_late, early: t.due_date && t.delivered_date < t.due_date ? daysBetween(t.delivered_date, t.due_date) : 0, sub: !!t.parent_id })),
-      reschedules: rs.map(r => ({ code: taskOf(r.task_id).code, title: taskOf(r.task_id).title, assignee_name: taskOf(r.task_id).assignee_name, date: localDate(r.created_at), old_due: r.old_due, new_due: r.new_due,
+      reschedules: rs.map(r => ({ code: taskOf(r.task_id).code, title: taskOf(r.task_id).title, assignee_name: respNames(taskOf(r.task_id)), date: localDate(r.created_at), old_due: r.old_due, new_due: r.new_due,
         days: r.old_due && r.new_due ? daysBetween(r.old_due, r.new_due) : null, reason: r.reason_name })),
       records: recs.map(r => ({ id: r.id, date: r.record_date, code: r.code, title: r.title, type_name: r.type_name, color: r.color, icon: r.type_icon, status: r.eff_status })),
     };
@@ -192,8 +193,8 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
     pendencias: [
       ...pend.map(r => ({ code: r.code, title: r.title, type_name: r.type_name, assignee_name: r.assignee_name, due_date: r.due_date, status: r.eff_status, task_code: r.task_code })),
     ],
-    late: late.slice(0, 10).map(t => ({ code: t.code, title: t.title, assignee_name: t.assignee_name, due_date: t.due_date, days_late: t.days_late })),
-    upcoming: upcoming.slice(0, 10).map(t => ({ code: t.code, title: t.title, assignee_name: t.assignee_name, due_date: t.due_date })),
+    late: late.slice(0, 10).map(t => ({ code: t.code, title: t.title, assignee_name: respNames(t), due_date: t.due_date, days_late: t.days_late })),
+    upcoming: upcoming.slice(0, 10).map(t => ({ code: t.code, title: t.title, assignee_name: respNames(t), due_date: t.due_date })),
     counts: Object.entries(records.reduce((a, r) => ({ ...a, [r.type_name]: (a[r.type_name] || 0) + 1 }), {})).map(([name, n]) => ({ name, n, color: records.find(r => r.type_name === name).color, icon: records.find(r => r.type_name === name).type_icon })),
     timeline: events.map(({ record, ...e }) => e),
   };

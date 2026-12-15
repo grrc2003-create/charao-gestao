@@ -10,7 +10,7 @@ const MAX_POINTS = 30;
 // Tarefa como ponto do Charão (abre a tarefa)
 export function taskPoint(t) {
   const late = t.eff_status === 'atrasada' && t.days_late ? `${n(t.days_late, 'dia', 'dias')} de atraso` : '';
-  return { label: `${t.code} · ${t.title}`, sub: [late, t.assignee_name, t.project_code].filter(Boolean).join(' · '), href: `#/tarefas/${t.id}` };
+  return { label: `${t.code} · ${t.title}`, sub: [late, (t.assignee_names || t.assignee_name), t.project_code].filter(Boolean).join(' · '), href: `#/tarefas/${t.id}` };
 }
 export const taskPoints = list => [...list].sort((a, b) => (b.days_late || 0) - (a.days_late || 0)).slice(0, MAX_POINTS).map(taskPoint);
 

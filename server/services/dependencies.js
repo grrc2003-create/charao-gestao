@@ -9,6 +9,7 @@ import { taskHistory } from './audit.js';
 import { loadVisible, checklistMaxDue, syncParentDue, moveSubtasks, hasDatedSubtasks, subtasksMinStart, subtasksMaxDue } from './tasks.js';
 import { addDays, daysBetween, today, localDate } from './metrics.js';
 import { addWorkingDays, workingDaysBetween, prevWorkingDay } from './calendar.js';
+import { attachCo, respNames } from '../lib/responsibles.js';
 
 const fmt = d => (d ? d.split('-').reverse().join('/') : 'sem prazo');
 const parseKey = k => {
@@ -94,6 +95,9 @@ export function projectDepMap(ctx, projectId) {
   const ref = today();
   const tasks = all(`SELECT t.*, u.name AS who, u.job_title AS who_title FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
     WHERE t.project_id = ? AND t.cancelled_at IS NULL ORDER BY t.seq, t.id`, projectId).filter(t => canSeeTask(ctx, t));
+  attachCo(tasks);
+  const respOf = t => [...(t.assignee_id ? [{ id: t.assignee_id, name: t.who }] : []), ...t.co_assignees.map(c => ({ id: c.id, name: c.name }))];
+  const label = list => list.map(u => u.name).join(', ') || null;
   const byId = new Map(tasks.map(t => [t.id, t]));
   const items = all(`SELECT ci.*, u.name AS who, u.job_title AS who_title FROM checklist_items ci JOIN tasks t ON t.id = ci.task_id LEFT JOIN users u ON u.id = ci.assignee_id
     WHERE t.project_id = ? AND t.cancelled_at IS NULL ORDER BY t.seq, ci.seq`, projectId).filter(i => byId.has(i.task_id));
@@ -110,7 +114,7 @@ export function projectDepMap(ctx, projectId) {
       const done = t.status === 'concluida';
       return { key: `t:${t.id}`, type: t.parent_id ? 'subtarefa' : t.task_type === 'checklist' ? 'checklist' : 'tarefa', code: t.code, title: t.title, group: null,
         start_date: t.start_date, due_date: t.due_date, done, late: !done && !!t.due_date && t.due_date < ref, link: `#/tarefas/${t.id}`,
-        responsible_id: t.assignee_id, responsible_name: t.who || null, functions: clean([t.who_title]), can_manage: canManageTask(ctx, t) };
+        responsible_id: t.assignee_id, responsibles: respOf(t), responsible_name: label(respOf(t)), functions: clean([t.who_title]), can_manage: canManageTask(ctx, t) };
     }),
     ...items.map(i => {
       const t = byId.get(i.task_id);
@@ -118,7 +122,7 @@ export function projectDepMap(ctx, projectId) {
       const due = i.due_date || t.due_date;
       return { key: `i:${i.id}`, type: 'item', code: `${t.code}·${i.seq}`, title: i.text, group: i.group_name, start_date: i.start_date, due_date: due, done,
         late: !done && !!due && due < ref, link: `#/tarefas/${t.id}`,
-        responsible_id: i.assignee_id || t.assignee_id, responsible_name: i.who || t.who || null,
+        responsible_id: i.assignee_id || t.assignee_id, responsibles: i.assignee_id ? [{ id: i.assignee_id, name: i.who }] : respOf(t), responsible_name: i.who || label(respOf(t)),
         functions: clean([i.assignee_id ? i.who_title : t.who_title, ...(roles.get(i.id) || [])]), can_manage: canManageTask(ctx, t) };
     }),
   ];
@@ -472,7 +476,7 @@ export function impactRanking(ctx, { projectId = null, limit = 10 } = {}) {
   for (const r of rows) {
     const t = one(`SELECT t.*, u.name AS assignee_name, p.code AS project_code FROM tasks t JOIN projects p ON p.id = t.project_id LEFT JOIN users u ON u.id = t.assignee_id WHERE t.id = ?`, r.id);
     if (!t || !canSeeTask(ctx, t)) continue;
-    out.push({ id: t.id, code: t.code, title: t.title, project_code: t.project_code, assignee_name: t.assignee_name, tasks: r.tasks, days: r.days, events: r.events,
+    out.push({ id: t.id, code: t.code, title: t.title, project_code: t.project_code, assignee_name: respNames(attachCo([t])[0]), tasks: r.tasks, days: r.days, events: r.events,
       project_end_days: endDaysOf(all('SELECT project_end_old, project_end_new FROM dependency_events WHERE cause_task_id = ?', r.id)) });
     if (out.length >= limit) break;
   }
@@ -533,7 +537,7 @@ export function criticalPath(tasks) {
 export function impactOfAssignee(userId) {
   const rows = all(`SELECT e.cause_task_id AS id, SUM(s.days) AS days, COUNT(DISTINCT COALESCE('t' || s.target_task_id, 'i' || s.target_item_id)) AS tasks
     FROM dependency_events e JOIN dependency_shifts s ON s.event_id = e.id JOIN tasks t ON t.id = e.cause_task_id
-    WHERE t.assignee_id = ? GROUP BY e.cause_task_id ORDER BY days DESC`, userId);
+    WHERE t.assignee_id = ? OR EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?) GROUP BY e.cause_task_id ORDER BY days DESC`, userId, userId);
   if (!rows.length) return null;
   const list = rows.map(r => ({ ...r, ...one('SELECT code, title FROM tasks WHERE id = ?', r.id) }));
   return { causes: rows.length, tasks: rows.reduce((n, r) => n + r.tasks, 0), days: rows.reduce((n, r) => n + r.days, 0), list: list.slice(0, 10) };

@@ -9,6 +9,7 @@ import { audit, taskHistory } from './audit.js';
 import { saveImageFromDataUrl, deleteStored, isPdf } from './files.js';
 import { loadVisible, validateAssignee, autoStart, checklistMaxDue, readProgress } from './tasks.js';
 import { applyShift, applyPull, projectEndOf } from './dependencies.js';
+import { isResponsible, respNames, coOf, behalfNames } from '../lib/responsibles.js';
 
 export const PHOTO_RULES = ['obrigatoria', 'livre'];
 export const PHOTO_RULE_LABEL = { obrigatoria: 'Foto obrigatória em todos os itens', livre: 'Foto opcional (livre escolha)' };
@@ -222,7 +223,7 @@ const isItemOwner = (ctx, item) => !!item.assignee_id
 export const canAnswerItem = (ctx, t, item) => isOpen(t) && (canExecuteTask(ctx, t) || canManageTask(ctx, t) || isItemOwner(ctx, item));
 // Itens (incluir, editar, atribuir, excluir): quem gerencia a tarefa e o responsável global, com o check-list aberto
 export const canManageItems = (ctx, t) => isOpen(t) && (canManageTask(ctx, t) || canExecuteTask(ctx, t));
-const isMine = (ctx, t, item) => isItemOwner(ctx, item) || (!item.assignee_id && t.assignee_id === ctx.user.id);
+const isMine = (ctx, t, item) => isItemOwner(ctx, item) || (!item.assignee_id && isResponsible(t, ctx.user.id));
 
 // Resolvido = Conforme ou N/A. Não conforme continua pendente até ser corrigido.
 export const isResolved = r => r === 'conforme' || r === 'na';
@@ -307,7 +308,7 @@ export function checklistView(ctx, t) {
       ...(money ? { cost, cost_missing: team.some(e => !e.rate) } : {}),
       id: i.id, seq: i.seq, group: i.group_name, specialty: i.specialty || null, text: i.text,
       assignee_id: i.assignee_id, assignee_name: i.assignee_name, assignee_external: !!i.a_external,
-      responsible_name: i.assignee_name || t.assignee_name || 'Sem responsável',
+      responsible_name: i.assignee_name || respNames(t) || 'Sem responsável',
       result: i.result, resolved: isResolved(i.result), note: i.note, answered_by_name: i.answered_by_name, answered_at: i.answered_at,
       description: i.description, start_date: i.start_date, duration_days: i.duration_days, due_date: i.due_date,
       progress_pct: isResolved(i.result) ? 100 : i.progress_pct ?? null,
@@ -368,9 +369,8 @@ function behalfText(ctx, t, item) {
   if (item.assignee_id && item.assignee_id !== ctx.user.id && item.a_external && !item.a_login) {
     return `registrado por ${ctx.user.name} (líder) em nome de ${item.assignee_name} (terceirizado)`;
   }
-  if (!item.assignee_id && t.assignee_id !== ctx.user.id && t.assignee_external && !t.assignee_login) {
-    return `registrado por ${ctx.user.name} (líder) em nome de ${t.assignee_name} (terceirizado)`;
-  }
+  const who = item.assignee_id ? null : behalfNames(t, ctx.user.id);
+  if (who) return `registrado por ${ctx.user.name} (líder) em nome de ${who} (terceirizado)`;
   return null;
 }
 
@@ -599,7 +599,7 @@ export function updateItem(ctx, taskId, itemId, body) {
     const v = validateAssignee(intOrNull(body.assignee_id), t.project_id);
     if (v !== item.assignee_id) {
       next.assignee_id = v;
-      const name = id => (id ? one('SELECT name FROM users WHERE id = ?', id)?.name : `${t.assignee_name || 'sem responsável'} (global)`);
+      const name = id => (id ? one('SELECT name FROM users WHERE id = ?', id)?.name : `${respNames(t) || 'sem responsável'} (global)`);
       changes.push(`responsável: ${name(item.assignee_id)} → ${name(v)}`);
     }
   }
@@ -664,7 +664,7 @@ export function assignItems(ctx, taskId, body) {
   const aid = validateAssignee(intOrNull(body.assignee_id), t.project_id);
   const valid = all(`SELECT id FROM checklist_items WHERE task_id = ? AND id IN (${ids.map(() => '?').join(',')})`, t.id, ...ids).map(r => r.id);
   if (valid.length !== ids.length) throw badRequest('Item inválido.');
-  const name = aid ? one('SELECT name FROM users WHERE id = ?', aid).name : `${t.assignee_name || 'sem responsável'} (global)`;
+  const name = aid ? one('SELECT name FROM users WHERE id = ?', aid).name : `${respNames(t) || 'sem responsável'} (global)`;
   tx(() => {
     run(`UPDATE checklist_items SET assignee_id = ? WHERE id IN (${ids.map(() => '?').join(',')})`, aid, ...ids);
     taskHistory(t.id, ctx.user.id, 'Responsável de itens do check-list alterado', `${ids.length} item(ns) → ${name}`);
@@ -769,6 +769,8 @@ export function checklistItemsAsSubtasks(tasks) {
       code: `${t.code}·${i.seq}`, title: i.text, stage_name: i.group_name,
       project_id: t.project_id, project_code: t.project_code, project_name: t.project_name, project_kind: t.project_kind, project_restricted: t.project_restricted,
       assignee_id: i.assignee_id || t.assignee_id, assignee_name: i.assignee_name || t.assignee_name,
+      // Sem responsável próprio, o item vale para todos os responsáveis do check-list
+      co_assignees: i.assignee_id ? [] : coOf(t), assignee_names: i.assignee_name || respNames(t),
       creator_id: null, assigned_by_id: t.creator_id,
       status, due_date: i.due_date || t.due_date, original_due: null, reschedule_count: 0,
       delivered_at: resolved ? i.answered_at : null, completed_at: resolved ? i.answered_at : null,
@@ -786,10 +788,11 @@ export function checklistDashboard(tasks, { userId = null, ctx = null } = {}) {
     const ids0 = lists.map(t => t.id);
     for (const r of all(`SELECT ci.task_id, COUNT(*) AS total, SUM(ci.result IS NULL OR ci.result = 'nao_conforme') AS open
         FROM checklist_items ci JOIN tasks t ON t.id = ci.task_id
-        WHERE ci.task_id IN (${ids0.map(() => '?').join(',')}) AND (ci.assignee_id = ? OR (ci.assignee_id IS NULL AND t.assignee_id = ?))
-        GROUP BY ci.task_id`, ...ids0, userId, userId)) mine.set(r.task_id, r);
+        WHERE ci.task_id IN (${ids0.map(() => '?').join(',')}) AND (ci.assignee_id = ? OR (ci.assignee_id IS NULL AND (t.assignee_id = ?
+          OR EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?))))
+        GROUP BY ci.task_id`, ...ids0, userId, userId, userId)) mine.set(r.task_id, r);
     // Check-lists em que a pessoa é a responsável global ou tem itens
-    lists = lists.filter(t => t.assignee_id === userId || mine.has(t.id));
+    lists = lists.filter(t => isResponsible(t, userId) || mine.has(t.id));
   }
   if (!lists.length) return [];
   const ids = lists.map(t => t.id);
@@ -820,12 +823,12 @@ export function checklistDashboard(tasks, { userId = null, ctx = null } = {}) {
     const s = stats.get(t.id) || { total: 0, resolved: 0, nc_open: 0, nc_resolved: 0, pending: 0, overdue: 0 };
     return {
       id: t.id, code: t.code, title: t.title, project_code: t.project_code, project_name: t.project_name,
-      assignee_name: t.assignee_name, due_date: t.due_date, eff_status: t.eff_status, status: t.status, days_late: t.days_late, days_to_due: t.days_to_due, photo_rule: t.photo_rule,
+      assignee_name: respNames(t), due_date: t.due_date, eff_status: t.eff_status, status: t.status, days_late: t.days_late, days_to_due: t.days_to_due, photo_rule: t.photo_rule,
       total: s.total, resolved: s.resolved || 0, nc_open: s.nc_open || 0, nc_resolved: s.nc_resolved || 0, pending: s.pending || 0, overdue: s.overdue || 0,
       pct: s.total ? Math.round(((s.resolved || 0) / s.total) * 100) : 0,
       people: g ? g.workers.size + [...g.roles.values()].reduce((n, q) => n + q, 0) : 0,
       ...(money ? { cost: r2(g?.cost), cost_missing: !!g?.missing } : {}),
-      ...(userId ? { user_items: mine.get(t.id)?.total || 0, user_open: mine.get(t.id)?.open || 0, user_global: t.assignee_id === userId } : {}),
+      ...(userId ? { user_items: mine.get(t.id)?.total || 0, user_open: mine.get(t.id)?.open || 0, user_global: isResponsible(t, userId) } : {}),
     };
   }).sort((a, b) => RANK[a.eff_status] - RANK[b.eff_status] || b.nc_open + b.overdue - (a.nc_open + a.overdue) || (a.due_date || '9999').localeCompare(b.due_date || '9999'));
 }

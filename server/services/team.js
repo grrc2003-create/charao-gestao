@@ -22,7 +22,9 @@ function taskLoad() {
       SUM(CASE WHEN status IN ('aberta','em_andamento') THEN 1 ELSE 0 END) AS open,
       SUM(CASE WHEN status IN ('aberta','em_andamento') AND due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END) AS late,
       SUM(CASE WHEN status = 'aguardando_conferencia' THEN 1 ELSE 0 END) AS review
-    FROM tasks WHERE cancelled_at IS NULL AND assignee_id IS NOT NULL GROUP BY assignee_id`, ref);
+    FROM (SELECT assignee_id, status, due_date, cancelled_at FROM tasks
+      UNION ALL SELECT ta.user_id, t.status, t.due_date, t.cancelled_at FROM task_assignees ta JOIN tasks t ON t.id = ta.task_id WHERE ta.user_id IS NOT t.assignee_id)
+    WHERE cancelled_at IS NULL AND assignee_id IS NOT NULL GROUP BY assignee_id`, ref);
   return new Map(rows.map(r => [r.assignee_id, r]));
 }
 

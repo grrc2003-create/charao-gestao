@@ -5,6 +5,7 @@ import { recurrenceFieldset, bindRecurrence } from './recurrence-fields.js';
 import { renderDraft, itemForm, bindItemForm, PHOTO_RULE, projectSpecialties, teamTotal, brl } from './checklist-ui.js';
 import { renderImpactPreview } from './deps-ui.js';
 import { dayOffWarn } from '../dayoff.js';
+import { coPicker } from './responsibles-ui.js';
 import { watchField, bindWatchField, readWatchField } from './notify-ui.js';
 
 const PROOF_HELP = {
@@ -71,6 +72,7 @@ export async function view({ params, query, state, navigate }) {
               <span class="hint cl-only" ${isChecklist ? '' : 'hidden'}><b>Responsável global</b>: acompanha todos os itens, responde os que não têm responsável próprio e envia o check-list para conferência.</span>
               <span class="hint" id="assignee-hint">Aparecem os usuários e terceirizados da equipe do projeto. Não encontrou alguém? Inclua a pessoa na equipe (Projetos → Editar) ou libere o projeto em Usuários.</span></div>
           </div>
+          <div id="co-box"></div>
           <div class="form-row form-row-3 dates-row">
             <div class="field" id="start-row"><label for="start_date">Início previsto</label><input id="start_date" name="start_date" type="date" value="${v.start_date || ''}" ${editing && t.can?.start_from_subtasks ? 'readonly' : ''}>
               <span class="hint">Opcional. Usado no cronograma (Gantt).</span></div>
@@ -253,6 +255,10 @@ export async function view({ params, query, state, navigate }) {
         toast('Datas da tarefa principal copiadas.');
       });
       const assigneeSel = f.querySelector('#assignee_id');
+      // Outros responsáveis: some da lista quem for escolhido como principal
+      const co = coPicker(root.querySelector('#co-box'), { selected: (editing && t.co_assignees) || [] });
+      const syncCo = () => co.setPrincipal(assigneeSel.value || (editing ? 0 : state.user.id));
+      assigneeSel.addEventListener('change', syncCo);
       // ---------- Check-list: tipo, itens e cadastro rápido ----------
       let team = [];
       const items = [];
@@ -314,7 +320,8 @@ export async function view({ params, query, state, navigate }) {
         drawItems();
       }
 
-      const loadAssignees = async pid => {
+      const loadAssignees = async (pid, reset = false) => {
+        root.querySelector('#co-box').hidden = !pid;
         if (!pid) { assigneeSel.innerHTML = '<option value="">Selecione o projeto primeiro</option>'; return; }
         try {
           const users = await api(`/projects/${pid}/assignees`);
@@ -323,6 +330,8 @@ export async function view({ params, query, state, navigate }) {
           syncTeam();
           const cur = assigneeSel.value || v.assignee_id || (editing ? '' : state.user.id);
           assigneeSel.innerHTML = html`<option value="">${editing ? 'Sem responsável (definir depois)' : `Quem cria a tarefa (${state.user.name})`}</option>${users.map(u => opt(u.id, `${u.name}${u.is_external ? ` · Terceirizado${u.company ? ` (${u.company})` : ''}` : u.job_title ? ` · ${u.job_title}` : ''}`, cur))}`.toString();
+          co.setPeople(users, { reset });
+          syncCo();
         } catch (e) { toast(e.message, 'err'); }
       };
       loadAssignees(projectId);
@@ -338,7 +347,7 @@ export async function view({ params, query, state, navigate }) {
         if (cur && others.some(s => String(s.id) === String(cur))) stageSel.value = String(cur);
       };
       loadStages(projectId, v.stage_id);
-      f.project_id.addEventListener('change', () => { loadAssignees(f.project_id.value); loadStages(f.project_id.value, null); });
+      f.project_id.addEventListener('change', () => { loadAssignees(f.project_id.value, true); loadStages(f.project_id.value, null); });
 
       const thumbsEl = root.querySelector('#ref-thumbs');
       const drawThumbs = () => {
@@ -366,6 +375,7 @@ export async function view({ params, query, state, navigate }) {
       f.addEventListener('submit', async e => {
         e.preventDefault();
         const data = Object.fromEntries(new FormData(f));
+        data.co_assignee_ids = co.ids();
         err.hidden = true;
         let watch = null;
         try { watch = readWatchField(f, data); } catch (ex) { err.textContent = ex.message; err.hidden = false; return; }

@@ -8,6 +8,7 @@ import { audit, taskHistory } from './audit.js';
 import { today, effectiveStatus, localDate } from './metrics.js';
 import { insertTask, listVisible, loadVisible } from './tasks.js';
 import { saveImageFromDataUrl, cleanFileName, isPdf, deleteStored } from './files.js';
+import { respNames } from '../lib/responsibles.js';
 
 export const BEHAVIORS = ['nota', 'decisao', 'reuniao', 'pendencia'];
 export const BEHAVIOR_LABEL = { nota: 'Nota', decisao: 'Decisão', reuniao: 'Reunião', pendencia: 'Pendência' };
@@ -579,7 +580,7 @@ function setLinks(ctx, r, ids) {
   const visible = new Set(listVisible(ctx, 'WHERE t.project_id = ?', r.project_id).map(t => t.id));
   for (const l of all('SELECT task_id FROM record_task_links WHERE record_id = ?', r.id)) if (!want.has(l.task_id) && visible.has(l.task_id)) removeLink(ctx, r, l.task_id);
 }
-const taskBrief = t => ({ id: t.id, code: t.code, title: t.title, eff_status: t.eff_status, assignee_name: t.assignee_name, due_date: t.due_date, parent_code: t.parent_code });
+const taskBrief = t => ({ id: t.id, code: t.code, title: t.title, eff_status: t.eff_status, assignee_name: respNames(t), due_date: t.due_date, parent_code: t.parent_code });
 function linkedTasksOf(ctx, recordId) {
   const ids = all('SELECT task_id FROM record_task_links WHERE record_id = ?', recordId).map(x => x.task_id);
   if (!ids.length) return [];

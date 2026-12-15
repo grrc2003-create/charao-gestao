@@ -6,6 +6,7 @@
 // Acesso total sem os internos (total_internal = 0): vê todas as obras; dos projetos internos, só os que lidera ou em que foi marcado.
 import { all, one } from '../db.js';
 import { forbidden } from './http.js';
+import { isResponsible, inTeam, ledWithoutLogin } from './responsibles.js';
 
 export const isAdmin = u => u.role === 'admin';
 // Gestor e Coordenador têm as mesmas permissões de gestão
@@ -104,10 +105,10 @@ export function canSeeTask(ctx, t) {
   if ((ctx.hidden || hiddenProjectIds(user)).has(t.project_id)) return false;
   if (isAdmin(user)) return true;
   if (isProjectLead(ctx, t)) return true;
-  if (t.assignee_id === user.id || t.creator_id === user.id) return true;
+  if (t.creator_id === user.id || isResponsible(t, user.id)) return true;
   // Empresas escolhidas no cadastro: tarefas de projetos das demais empresas ficam escondidas
   if (!canAccessProject(user, t.project_id, ctx.projects) && hiddenByCompany(ctx, t.project_id)) return false;
-  if (t.assignee_id && ctx.team.has(t.assignee_id)) return true; // gestor acompanha a equipe
+  if (inTeam(t, ctx.team)) return true; // gestor acompanha a equipe
   if (ctx.checklist?.has(t.id)) return true; // responsável por itens do check-list
   if (!canAccessProject(user, t.project_id, ctx.projects)) return false;
   return user.access_scope !== 'proprias';
@@ -119,7 +120,7 @@ export function canManageTask(ctx, t) {
   if (isAdmin(user)) return true;
   if (t.creator_id === user.id) return true;
   if (isManagerRole(user)) {
-    if (t.assignee_id && ctx.team.has(t.assignee_id)) return true;
+    if (inTeam(t, ctx.team)) return true;
     return canAccessProject(user, t.project_id, ctx.projects) && user.access_scope !== 'proprias';
   }
   return false;
@@ -127,22 +128,23 @@ export function canManageTask(ctx, t) {
 
 // Conferir (aprovar/devolver), salvo admin o responsável não confere a própria entrega.
 // Terceirizado sem acesso ao sistema: a tarefa é conduzida pelo líder (registra e confere a execução)
-export const isLeaderOfNoLogin = (ctx, t) => !!t.assignee_external && !t.assignee_login && t.assignee_leader_id === ctx.user.id;
+export const isLeaderOfNoLogin = (ctx, t) => ledWithoutLogin(t, ctx.user.id).length > 0;
 
-// O responsável não confere a própria entrega. O líder de um terceirizado sem acesso confere a entrega dele.
+// Nenhum dos responsáveis confere a própria entrega. O líder de um terceirizado sem acesso confere a entrega dele.
 // Coordenador confere as tarefas da equipe e também as próprias.
 export function canReviewTask(ctx, t) {
-  if (isLeaderOfNoLogin(ctx, t)) return true;
+  const own = isResponsible(t, ctx.user.id);
+  if (isLeaderOfNoLogin(ctx, t) && !own) return true;
   // Responsável do projeto confere as entregas dos colaboradores no projeto (não a própria)
-  if (isProjectLead(ctx, t) && t.assignee_id !== ctx.user.id) return true;
+  if (isProjectLead(ctx, t) && !own) return true;
   if (!canManageTask(ctx, t)) return false;
-  return isAdmin(ctx.user) || ctx.user.role === 'coordenador' || t.assignee_id !== ctx.user.id;
+  return isAdmin(ctx.user) || ctx.user.role === 'coordenador' || !own;
 }
 
-// Somente o responsável registra a execução (gestores/admin podem concluir diretamente)
+// Somente os responsáveis (qualquer um deles) registram a execução (gestores/admin podem concluir diretamente)
 // Terceirizado sem acesso ao sistema: o líder registra a execução em seu nome
 export function canExecuteTask(ctx, t) {
-  return t.assignee_id === ctx.user.id || isLeaderOfNoLogin(ctx, t);
+  return isResponsible(t, ctx.user.id) || isLeaderOfNoLogin(ctx, t);
 }
 
 // Alocar (trocar o responsável): qualquer pessoa liberada no projeto que veja a tarefa, enquanto ela não foi entregue

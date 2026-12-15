@@ -3,6 +3,7 @@ import { html, api, icon, fmtDate, fmtDateTime, PRIORITY, PROOF } from '../core.
 import { toast, sheet } from '../ui.js';
 import { pageHead, taskList, bindCommon } from './shared.js';
 import { endFields, bindEndFields, periodFields } from './recurrence-fields.js';
+import { coPicker } from './responsibles-ui.js';
 
 const statusPill = r => (r.active
   ? html`<span class="pill" style="color:#1F6B41;background:var(--st-concluida-bg);border-color:#B7DCC6">Ativa</span>`
@@ -12,7 +13,7 @@ const row = r => html`<li><a class="row-link" href="#/recorrencias/${r.id}">
   <div class="grow">
     <div class="row-title"><span class="rec-tag">${r.project_code}</span>${r.title} ${statusPill(r)}</div>
     <div class="row-meta"><span>${r.rule_text}</span></div>
-    <div class="row-meta"><span>${icon('user')} ${r.assignee_name || 'Sem responsável'}</span>
+    <div class="row-meta"><span>${icon('user')} ${r.assignee_names || 'Sem responsável'}</span>
       <span>${r.task_count} ocorrência(s) criada(s) · ${r.done_count} concluída(s)</span>
       ${r.active && r.next_dates.length ? html`<span>Próxima: <b>${fmtDate(r.next_dates[0])}</b></span>` : ''}</div>
   </div><span class="chev">${icon('chevron')}</span></a></li>`;
@@ -71,7 +72,7 @@ export async function view({ params, navigate }) {
           <div class="sub-label">Molde da tarefa (vale para as próximas ocorrências)</div>
           <div class="text-content" style="font-size:14px">${r.description}</div>
           <dl class="kv" style="margin-top:10px">
-            <dt>Responsável</dt><dd>${r.assignee_name || 'Sem responsável'}</dd>
+            <dt>${r.co_assignees?.length ? 'Responsáveis' : 'Responsável'}</dt><dd>${r.assignee_names || 'Sem responsável'}</dd>
             <dt>Classificação</dt><dd>${r.stage_name || 'Geral'}</dd>
             <dt>Prioridade</dt><dd>${PRIORITY[r.priority]}</dd>
             <dt>Comprovação</dt><dd>${PROOF[r.proof_type].label}</dd>
@@ -126,6 +127,7 @@ export async function edit({ params, state, navigate }) {
             <div class="field"><label for="assignee_id">Responsável</label><select id="assignee_id" name="assignee_id"><option value="">Sem responsável</option>${assignees.map(u => opt(u.id, u.name, r.assignee_id))}</select></div>
             <div class="field"><label for="stage_id">Classificação</label><select id="stage_id" name="stage_id">${(proj?.stages || []).map(s => opt(s.id, s.is_default ? 'Geral' : s.name, r.stage_id))}</select></div>
           </div>
+          <div id="co-box"></div>
           <div class="form-row">
             <div class="field"><label for="priority">Prioridade</label><select id="priority" name="priority">${Object.entries(PRIORITY).map(([k, l]) => opt(k, l, r.priority))}</select></div>
             <div class="field"><label for="proof_type">Comprovação exigida</label><select id="proof_type" name="proof_type">${Object.entries(PROOF).map(([k, p]) => opt(k, p.label, r.proof_type))}</select></div>
@@ -139,6 +141,10 @@ export async function edit({ params, state, navigate }) {
     mount(root) {
       const f = root.querySelector('#rec-form');
       bindEndFields(f);
+      const co = coPicker(root.querySelector('#co-box'), { selected: r.co_assignees || [] });
+      co.setPeople(assignees);
+      co.setPrincipal(f.assignee_id.value);
+      f.assignee_id.addEventListener('change', () => co.setPrincipal(f.assignee_id.value));
       // Com período, a duração em dias não se aplica (o término vem da contagem do período)
       if (r.has_period) f.querySelectorAll('.rec-dur').forEach(e => (e.style.display = 'none'));
       f.addEventListener('submit', async e => {
@@ -147,7 +153,7 @@ export async function edit({ params, state, navigate }) {
         err.hidden = true;
         const d = Object.fromEntries(new FormData(f));
         try {
-          await api(`/recurrences/${r.id}`, { method: 'PUT', body: { ...d, end_count: Number(d.end_count), lead_days: Number(d.lead_days), duration_days: Number(d.duration_days),
+          await api(`/recurrences/${r.id}`, { method: 'PUT', body: { ...d, co_assignee_ids: co.ids(), end_count: Number(d.end_count), lead_days: Number(d.lead_days), duration_days: Number(d.duration_days),
             ...(r.has_period ? { period_days: Number(d.period_days), period_day_type: d.period_day_type } : {}) } });
           toast('Recorrência atualizada.');
           navigate(`/recorrencias/${r.id}`);

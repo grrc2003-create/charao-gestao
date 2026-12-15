@@ -92,7 +92,7 @@ function reschedSection(r) {
       <tbody>${rs.reasons.map(x => html`<tr><td>${x.name}</td><td class="num">${x.count}</td><td class="num">${Math.round((x.count / s.reschedules) * 100)}%</td></tr>`)}</tbody></table>` : ''}
     ${r.level !== 'resumo' && rs.tasks.length ? html`<h4 class="r-sub">Tarefas repactuadas</h4>
       <table class="r-table"><thead><tr><th>Tarefa</th><th>Prazo original → atual</th><th class="num">Vezes</th><th>Reagendamentos (tipo · justificativa · por · em)</th></tr></thead>
-      <tbody>${rs.tasks.map(t => html`<tr><td><span class="mono">${t.code}</span><div><b>${t.title}</b></div><div class="muted small">${t.assignee_name || '—'}</div></td>
+      <tbody>${rs.tasks.map(t => html`<tr><td><span class="mono">${t.code}</span><div><b>${t.title}</b></div><div class="muted small">${(t.assignee_names || t.assignee_name) || '—'}</div></td>
         <td class="nowrap small">${fmtDate(t.original_due)} → <b>${fmtDate(t.due_date)}</b><div>${stBadge(t.eff_status)}</div>
           ${t.late_episodes ? html`<div class="r-resched">atrasou ${t.late_episodes}x</div>` : ''}</td>
         <td class="num"><b>${t.reschedule_count}</b>${t.chronic ? html`<div class="r-resched">crônica</div>` : ''}</td>
@@ -129,7 +129,7 @@ function taskTable(tasks, showProject, labelOf, hideStage = false) {
     <tbody>${tasks.map(t => html`${groupRow(t)}<tr><td class="mono nowrap">${t.code}</td>
       <td>${t.parent_code ? html`<div class="muted small">↳ Subtarefa de ${t.parent_code}</div>` : ''}<b>${t.title}</b>${!hideStage && t.stage_name && !t.stage_default ? html` <span class="r-stage r-stage-sm">${t.stage_name}</span>` : ''}${t.field_summary ? html`<div class="muted small">${t.field_summary}</div>` : ''}</td>
       ${showProject ? html`<td class="small">${t.project_code}</td>` : ''}
-      <td class="small">${t.assignee_name || '—'}</td>
+      <td class="small">${(t.assignee_names || t.assignee_name) || '—'}</td>
       <td class="nowrap small ${t.eff_status === 'atrasada' ? 'late' : ''}">${fmtDate(t.due_date)}${t.days_late ? html`<div class="small">${t.days_late}d atraso</div>` : ''}${t.reschedule_count ? html`<div class="r-resched">↻ ${t.reschedule_count}x · orig. ${fmtDate(t.original_due)}</div>` : ''}</td>
       <td class="small">${PRIORITY[t.priority]}</td><td>${stBadge(t.eff_status)}</td></tr>`)}</tbody></table>`;
 }
@@ -144,7 +144,7 @@ function evidence(t) {
     <header><span class="mono">${t.code}</span><b>${t.title}${t.parent_code ? html` <span class="muted small">(subtarefa de ${t.parent_code})</span>` : ''}</b>${stBadge(t.eff_status)}</header>
     <div class="r-ev-grid">
       <div><div class="r-lbl">Solicitação</div><p>${t.description}</p>
-        <div class="small muted">Responsável: ${t.assignee_name || '—'} · Prazo: ${fmtDate(t.due_date)} · Comprovação: ${PROOF[t.proof_type].label}</div></div>
+        <div class="small muted">Responsável: ${(t.assignee_names || t.assignee_name) || '—'} · Prazo: ${fmtDate(t.due_date)} · Comprovação: ${PROOF[t.proof_type].label}</div></div>
       <div><div class="r-lbl">Execução</div>
         ${t.task_type === 'checklist' ? html`<p><b>Check-list:</b> ${t.cl_done} de ${t.cl_total} itens respondidos${t.cl_nc ? ` · ${t.cl_nc} não conforme(s)` : ''}. Detalhes no relatório do check-list.</p>` : ''}
         ${t.exec_description ? html`<p>${t.exec_description}</p>` : t.task_type === 'checklist' ? '' : html`<p class="muted">Sem descrição de execução registrada.</p>`}
@@ -252,7 +252,7 @@ export async function view({ query, state }) {
 
       ${r.critical.length ? html`<section class="r-section avoid"><h3 class="r-h">Pontos de atenção — tarefas atrasadas</h3>
         <table class="r-table"><thead><tr><th>Código</th><th>Tarefa</th><th>Responsável</th><th>Prazo</th><th class="num">Atraso</th></tr></thead>
-        <tbody>${r.critical.map(t => html`<tr><td class="mono nowrap">${t.code}</td><td>${t.title}</td><td class="small">${t.assignee_name || '—'}</td><td class="nowrap small">${fmtDate(t.due_date)}</td><td class="num late">${t.days_late} d</td></tr>`)}</tbody></table></section>` : ''}
+        <tbody>${r.critical.map(t => html`<tr><td class="mono nowrap">${t.code}</td><td>${t.title}</td><td class="small">${(t.assignee_names || t.assignee_name) || '—'}</td><td class="nowrap small">${fmtDate(t.due_date)}</td><td class="num late">${t.days_late} d</td></tr>`)}</tbody></table></section>` : ''}
 
       ${r.gantt && r.gantt_tasks.length ? html`<section class="r-section r-gantt">
         <h3 class="r-h">Cronograma das tarefas (Gantt) <span class="muted small">(${gRows.length}${gSubs ? '' : ' · sem subtarefas'})</span></h3>

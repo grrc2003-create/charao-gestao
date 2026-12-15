@@ -2,6 +2,7 @@
 // O último ponto usa as mesmas regras da tela, então é sempre igual ao número da tabela.
 import { today, localDate, countsInIndicators } from './metrics.js';
 import { actualOf } from './tasks.js';
+import { responsiblesOf } from '../lib/responsibles.js';
 
 const MAX_MONTHS = 12;
 const KEYS = ['on_time', 'real', 'resched', 'done', 'late', 'assigned', 'exec', 'early', 'filling'];
@@ -27,7 +28,7 @@ function factsOf(t) {
   const born = [created, t.start_date, delivered].filter(Boolean).sort()[0] || today();
   const act = delivered ? actualOf(t) : null;
   return {
-    who: t.assignee_id || 0, born, delivered, doneOn,
+    who: responsiblesOf(t).map(u => u.id || 0), born, delivered, doneOn,
     on_time: !!t.on_time,
     real: !!t.on_time_original,
     with_due: !!(t.due_date || t.original_due),
@@ -113,8 +114,8 @@ export function evolution({ tasks, people, overallTasks = tasks, overallLabel })
     const cells = new Map(runners.map(r => [r.id || 0, blank()]));
     const total = blank();
     const active = new Set();
-    for (const f of all) if (add(total, f, day) && f.who) active.add(f.who);
-    for (const f of own) if (cells.has(f.who)) add(cells.get(f.who), f, day);
+    for (const f of all) if (add(total, f, day)) for (const w of f.who) if (w) active.add(w);
+    for (const f of own) for (const w of f.who) if (cells.has(w)) add(cells.get(w), f, day);
     for (const f of all) { addReview(total, f, day); addReview(cells.get(f.leader), f, day); }
     for (const r of runners) {
       const v = valuesOf(cells.get(r.id || 0));

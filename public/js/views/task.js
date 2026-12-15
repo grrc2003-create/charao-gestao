@@ -10,6 +10,7 @@ import { checklistSection, bindChecklist, PHOTO_RULE, checklistReportLink, proje
 import { recordPickItem, pickSheet, chooseType, recStatus } from './records.js';
 import { recBadge } from './record-icons.js';
 import { monthChecksSection, bindChecks } from './finance-checks.js';
+import { coPicker, respNames } from './responsibles-ui.js';
 
 const relDue = t => t.eff_status === 'atrasada' ? `${t.days_late} dia(s) de atraso`
   : t.days_to_due === 0 ? 'Vence hoje' : t.days_to_due === 1 ? 'Vence amanhã' : `Faltam ${t.days_to_due} dias`;
@@ -72,8 +73,11 @@ function build(t, ctx) {
   const reviewBox = () => {
     if (t.status === 'aguardando_conferencia') {
       // Quem pode conferir: o líder da pessoa e o responsável do projeto
-      const who = [t.assignee_leader_name && t.assignee_leader_id !== t.assignee_id ? `${t.assignee_leader_name} (líder${t.assignee_name ? ` de ${t.assignee_name.split(' ')[0]}` : ''})` : '',
-        t.project_lead_name && t.project_lead_id !== t.assignee_id && t.project_lead_id !== t.assignee_leader_id ? `${t.project_lead_name} (responsável do projeto)` : ''].filter(Boolean);
+      const mates = t.co_assignees || [];
+      const isResp = id => id === t.assignee_id || mates.some(c => c.id === id);
+      const who = [...new Set([t.assignee_leader_name && !isResp(t.assignee_leader_id) ? `${t.assignee_leader_name} (líder${t.assignee_name ? ` de ${t.assignee_name.split(' ')[0]}` : ''})` : '',
+        ...mates.filter(c => c.leader_name && c.leader_id !== t.assignee_leader_id && !isResp(c.leader_id)).map(c => `${c.leader_name} (líder de ${c.name.split(' ')[0]})`),
+        t.project_lead_name && !isResp(t.project_lead_id) && t.project_lead_id !== t.assignee_leader_id ? `${t.project_lead_name} (responsável do projeto)` : ''])].filter(Boolean);
       return html`<div class="review-box review-pendente"><b>${icon('clock')} Aguardando conferência</b>
       Enviada em ${fmtDateTime(t.delivered_at)}${t.on_time === false ? ` · entregue com ${t.days_late} dia(s) de atraso` : t.on_time ? ' · dentro do prazo' : ''}.${who.length ? html`<div class="muted" style="margin-top:4px">Pode conferir: ${who.join(' ou ')}${t.project_lead_name && t.project_lead_id === t.assignee_leader_id ? ' (líder e responsável do projeto)' : ''}.</div>` : ''}</div>`;
     }
@@ -129,7 +133,7 @@ function build(t, ctx) {
     return html`<li ${s.eff_status === 'concluida' && subHide ? 'data-done' : ''}><a class="row-link subtask-row st-${s.eff_status}" href="#/tarefas/${s.id}">
       <div class="grow"><div class="row-title"><span class="mono muted" style="font-size:12px">${s.code}</span>${priorityTag(s.priority)}<span style="margin-left:auto">${statusBadge(s.eff_status, { short: true })}</span></div>
         <div style="font-weight:600">${s.title}</div>
-        <div class="row-meta"><span>${icon('user')} ${s.assignee_name || 'Sem responsável'}</span><span class="${d.cls}">${icon('calendar')} ${d.text}</span>
+        <div class="row-meta"><span>${icon('user')} ${respNames(s) || 'Sem responsável'}</span><span class="${d.cls}">${icon('calendar')} ${d.text}</span>
           <span>${PROOF[s.proof_type].icon} ${PROOF[s.proof_type].short}</span></div></div>
       <span class="chev">${icon('chevron')}</span></a></li>`;
   };
@@ -176,14 +180,15 @@ function build(t, ctx) {
         <div class="code"><span>${t.code}</span>${t.parent_id ? html`<span class="pill pill-sand">Subtarefa</span>` : ''}${priorityTag(t.priority)}${t.stage_name ? html`<a class="stage-tag" href="#/tarefas?project=${t.project_id}&stage=${t.stage_id}" title="Classificação (Grupo/Local/Etapa)">${t.stage_name}</a>` : ''}
           ${t.recurrence_id ? html`<a class="rec-tag" href="#/recorrencias/${t.recurrence_id}" title="Tarefa recorrente: ${t.recurrence_title}">Recorrente · ${t.recurrence_seq}ª</a>` : ''}
           ${t.due_off && t.assignee_id ? html`<span class="rec-tag rec-off" title="Pelo Cadastro da Equipe, férias e feriados">Prazo em dia sem trabalho: ${t.assignee_name || 'responsável'} ${t.due_off.text}</span>` : ''}
-          ${t.assignee_vacations?.length ? html`<span class="rec-tag rec-vac" title="Os dias de férias do responsável não contam como dias úteis desta tarefa">Responsável de férias ${t.assignee_vacations.map(v => `${fmtDate(v.start_date).slice(0, 5)}–${fmtDate(v.end_date).slice(0, 5)}`).join(', ')}</span>` : ''}
+          ${t.assignee_vacations?.length ? html`<span class="rec-tag rec-vac" title="Os dias de férias do responsável não contam como dias úteis desta tarefa">Responsável de férias ${t.assignee_vacations.map(v => `${t.co_assignees?.length ? `${v.name.split(' ')[0]} ` : ''}${fmtDate(v.start_date).slice(0, 5)}–${fmtDate(v.end_date).slice(0, 5)}`).join(', ')}</span>` : ''}
           ${t.origin_record ? html`<a class="rec-tag rec-origin" href="#/projetos/${t.origin_record.project_id}/registros/${t.origin_record.id}" title="Gerada a partir do registro: ${t.origin_record.title}">Origem: ${t.origin_record.code || t.origin_record.type_name}</a>` : ''}</div>
         ${t.parent_id ? html`<div class="parent-link">↳ Subtarefa de ${t.parent_visible ? html`<a href="#/tarefas/${t.parent_id}"><b>${t.parent_code}</b> · ${t.parent_title}</a>` : html`<b>${t.parent_code}</b>`}</div>` : ''}
         <h1>${t.title}</h1>
         <div class="facts">
           <div class="fact"><div class="k">Status</div><div class="v">${statusBadge(t.eff_status)}${can.auto_from_subtasks && !t.cancelled_at ? html`<small>pelas subtarefas</small>` : ''}</div></div>
-          <div class="fact"><div class="k">${icon('user')}Responsável</div><div class="v">${t.assignee_id ? html`<a href="#/usuarios/${t.assignee_id}">${t.assignee_name}</a>` : 'Sem responsável'}
-            ${t.assignee_external ? html`<small>Terceirizado${t.assignee_company ? ` · ${t.assignee_company}` : ''} · líder: ${t.assignee_leader_name || '—'}</small>` : ''}</div></div>
+          <div class="fact"><div class="k">${icon('user')}${t.co_assignees?.length ? 'Responsáveis' : 'Responsável'}</div><div class="v">${t.assignee_id ? html`<a href="#/usuarios/${t.assignee_id}">${t.assignee_name}</a>` : 'Sem responsável'}
+            ${t.assignee_external ? html`<small>Terceirizado${t.assignee_company ? ` · ${t.assignee_company}` : ''} · líder: ${t.assignee_leader_name || '—'}</small>` : ''}
+            ${(t.co_assignees || []).map(c => html`<div class="co-name"><a href="#/usuarios/${c.id}">${c.name}</a>${c.is_external ? html`<small>Terceirizado${c.company ? ` · ${c.company}` : ''} · líder: ${c.leader_name || '—'}</small>` : ''}</div>`)}</div></div>
           <div class="fact"><div class="k">${icon('calendar')}Prazo</div><div class="v ${due.cls}">${fmtDate(t.due_date)}
             ${t.parent_id && can.edit ? html`<button type="button" class="btn btn-ghost btn-sm due-parent" data-act="parentdates" aria-disabled="${t.start_date || t.due_date ? 'true' : 'false'}"
               title="${t.start_date || t.due_date ? 'Disponível só quando a subtarefa está sem início e sem término' : 'Copia o início e o término da tarefa principal'}">${icon('calendar')}Usar datas da tarefa principal</button>` : ''}
@@ -234,7 +239,7 @@ function build(t, ctx) {
           <div class="act-list" role="menu">
           ${t.checklist ? html`<a class="act-item" data-cl-report href="${checklistReportLink(t)}">${icon('print')}Relatório PDF</a>` : ''}
           ${can.edit ? html`<a class="act-item" href="#/tarefas/${t.id}/editar">${icon('edit')}Editar solicitação</a>` : ''}
-          ${can.reassign ? html`<button type="button" class="act-item" data-act="reassign">${icon('user')}Alterar responsável</button>` : ''}
+          ${can.reassign ? html`<button type="button" class="act-item" data-act="reassign">${icon('user')}Alterar responsáveis</button>` : ''}
           ${can.reschedule ? html`<button type="button" class="act-item" data-act="reschedule">${icon('reschedule')}Reagendar prazo</button>` : ''}
           ${!can.reschedule && can.edit && t.due_date && (can.due_from_items || can.due_from_subtasks) ? html`<button type="button" class="act-item" aria-disabled="true" data-why="${can.due_from_items ? 'O prazo do check-list acompanha o maior prazo dos itens. Para mudar, altere o prazo dos itens.' : 'O término da tarefa principal acompanha a subtarefa que termina mais tarde. Para mudar, reagende as subtarefas.'}">${icon('reschedule')}Reagendar prazo</button>` : ''}
           ${can.correct_dates || can.correct_dates_blocked ? html`<button type="button" class="act-item" data-act="correctdates" aria-disabled="${can.correct_dates ? 'false' : 'true'}" data-why="${can.correct_dates_blocked || ''}">${icon('calendar')}Corrigir datas (sem reagendar)</button>` : ''}
@@ -276,8 +281,8 @@ function build(t, ctx) {
             ${t.exec_notes ? html`<div><div class="sub-label">Observações do responsável</div><div class="note-box">${t.exec_notes}</div></div>` : ''}`
           : html`<div class="empty-exec">
               <div class="big">Ainda não há retorno do responsável</div>
-              <div class="muted" style="font-size:13.5px">${can.execute ? (t.assignee_external && !t.assignee_login && t.assignee_id !== ctx.state.user.id ? `Você é o líder de ${t.assignee_name} (terceirizado sem login): registre a execução em nome dele; depois você mesmo confere a entrega.` : 'Registre a execução abaixo e envie para conferência.')
-                : t.assignee_external && !t.assignee_login ? `Aguardando o registro do líder ${t.assignee_leader_name || ''} em nome de ${t.assignee_name} (terceirizado).` : `Aguardando ${t.assignee_name || 'definição do responsável'}.`}</div>
+              <div class="muted" style="font-size:13.5px">${can.execute ? (t.assignee_external && !t.assignee_login && t.assignee_id !== ctx.state.user.id && !(t.co_assignees || []).some(c => c.id === ctx.state.user.id) ? `Você é o líder de ${t.assignee_name} (terceirizado sem login): registre a execução em nome dele; depois você mesmo confere a entrega.` : 'Registre a execução abaixo e envie para conferência.')
+                : t.assignee_external && !t.assignee_login && !t.co_assignees?.length ? `Aguardando o registro do líder ${t.assignee_leader_name || ''} em nome de ${t.assignee_name} (terceirizado).` : `Aguardando ${respNames(t) || 'definição do responsável'}.`}</div>
             </div>`}
           ${execActions}
           ${reviewActions}
@@ -456,23 +461,31 @@ function mount(root, t, ctx) {
     reassign: async () => {
       let people;
       try { people = await api(`/projects/${t.project_id}/assignees`); } catch (e) { return toast(e.message, 'err'); }
-      const others = people.filter(u => u.id !== t.assignee_id);
-      if (!others.length) return toast('Não há outras pessoas com acesso a este projeto. Inclua-as na equipe do projeto.', 'warn');
-      const r = await sheet({
-        title: 'Alterar responsável',
-        submitLabel: 'Alocar tarefa',
-        body: html`<p class="muted" style="margin:0 0 10px">Responsável atual: <b>${t.assignee_name || 'sem responsável'}</b></p>
-          <div class="field"><label class="req" for="na">Novo responsável</label>
-            <select id="na" name="assignee_id" required><option value="">Selecione</option>${others.map(u => html`<option value="${u.id}">${u.name}${u.is_external ? ` · Terceirizado${u.company ? ` (${u.company})` : ''}` : u.job_title ? ` · ${u.job_title}` : ''}</option>`)}</select>
+      if (!people.some(u => u.id !== t.assignee_id)) return toast('Não há outras pessoas com acesso a este projeto. Inclua-as na equipe do projeto.', 'warn');
+      let co = null;
+      const gone = t.assignee_id && !people.some(u => u.id === t.assignee_id);
+      const p = sheet({
+        title: 'Alterar responsáveis',
+        submitLabel: 'Salvar responsáveis',
+        body: html`<p class="muted" style="margin:0 0 10px">${t.co_assignees?.length ? 'Responsáveis atuais' : 'Responsável atual'}: <b>${respNames(t) || 'sem responsável'}</b></p>
+          <div class="field"><label class="req" for="na">Responsável principal</label>
+            <select id="na" name="assignee_id" required><option value="">Selecione</option>${gone ? html`<option value="${t.assignee_id}" selected>${t.assignee_name} · sem acesso ao projeto hoje</option>` : ''}${people.map(u => html`<option value="${u.id}" ${u.id === t.assignee_id ? 'selected' : ''}>${u.name}${u.is_external ? ` · Terceirizado${u.company ? ` (${u.company})` : ''}` : u.job_title ? ` · ${u.job_title}` : ''}</option>`)}</select>
             <span class="hint">Somente pessoas da equipe do projeto ${t.project_code}.</span></div>
+          <div id="na-co"></div>
           <div class="field"><label for="nn">Motivo (opcional)</label><input id="nn" name="note" type="text" maxlength="500" placeholder="Ex.: assume a frente de serviço do bloco B"></div>`,
         onSubmit: d => {
-          if (!d.assignee_id) throw new Error('Selecione o novo responsável.');
-          return api(`/tasks/${t.id}/assignee`, { method: 'POST', body: d });
+          if (!d.assignee_id) throw new Error('Selecione o responsável principal.');
+          return api(`/tasks/${t.id}/assignee`, { method: 'POST', body: { ...d, co_assignee_ids: co.ids() } });
         },
       });
+      const na = document.querySelector('#na');
+      co = coPicker(document.querySelector('#na-co'), { selected: t.co_assignees || [] });
+      co.setPeople(people);
+      co.setPrincipal(na.value);
+      na.addEventListener('change', () => co.setPrincipal(na.value));
+      const r = await p;
       if (!r || !r.id) return;
-      toast(`Tarefa alocada para ${r.assignee_name}.`);
+      toast(`Tarefa alocada para ${respNames(r)}.`);
       if (r.hidden) ctx.navigate('/tarefas'); else refresh(r);
     },
     goresched: () => root.querySelector('#resched')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
@@ -549,7 +562,7 @@ function mount(root, t, ctx) {
         body: html`${t.done_date_status === 'pendente' && t.claimed_done_date ? (() => {
             const reg = t.delivered_date;
             return html`<fieldset class="fieldset form date-decision"><legend>Data de conclusão informada</legend>
-              <p class="muted" style="margin:0">${t.assignee_name || 'O responsável'} informou que terminou em <b>${fmtDate(t.claimed_done_date)}</b>, mas registrou em <b>${fmtDate(reg)}</b>.
+              <p class="muted" style="margin:0">${respNames(t) || 'O responsável'} informou que terminou em <b>${fmtDate(t.claimed_done_date)}</b>, mas registrou em <b>${fmtDate(reg)}</b>.
                 ${t.due_date ? html`Prazo: <b>${fmtDate(t.due_date)}</b>.` : ''}</p>
               <label class="switch"><input type="radio" name="date_decision" value="autorizar" required><span>Autorizar ${fmtDate(t.claimed_done_date)}${t.due_date ? (t.claimed_done_date <= t.due_date ? ' — fica no prazo' : ' — continua atrasada') : ''} · registra o atraso de preenchimento</span></label>
               <label class="switch"><input type="radio" name="date_decision" value="registro"><span>Negar — usar a data do registro (${fmtDate(reg)})</span></label>

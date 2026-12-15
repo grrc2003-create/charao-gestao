@@ -8,6 +8,7 @@ import { listVisible, taskFilters, filterTasks, DUE_FILTERS, actualOf } from './
 import { getSetting } from './settings.js';
 import { ganttLinks, criticalPath, impactRankingIn } from './dependencies.js';
 import { checklistProgress } from './checklist.js';
+import { isResponsible, inTeam, responsiblesOf, respNames } from '../lib/responsibles.js';
 
 export const REPORT_TYPES = ['projeto', 'usuario', 'equipe', 'geral', 'tarefas'];
 export const LEVELS = ['resumo', 'detalhado', 'completo'];
@@ -40,7 +41,7 @@ function withProgress(tasks, rows) {
 }
 
 const ganttRow = t => ({
-  id: t.id, code: t.code, title: t.title, parent_code: t.parent_code, assignee_name: t.assignee_name,
+  id: t.id, code: t.code, title: t.title, parent_code: t.parent_code, assignee_name: respNames(t),
   project_code: t.project_code, stage_id: t.stage_id, stage_name: t.stage_name,
   start_date: t.start_date, started_at: t.started_at, created_at: t.created_at, due_date: t.due_date,
   original_due: t.original_due, reschedule_count: t.reschedule_count,
@@ -66,6 +67,17 @@ function groupBy(tasks, keyFn, labelFn) {
   }
   return [...m.values()].map(g => ({ key: g.key, label: g.label, summary: summarize(g.tasks) }))
     .sort((a, b) => b.summary.total - a.summary.total);
+}
+
+// Por responsável: a tarefa com mais de um responsável entra no grupo de cada um
+function groupByPerson(tasks) {
+  const m = new Map();
+  for (const t of tasks) for (const u of responsiblesOf(t)) {
+    const k = u.id || 0;
+    if (!m.has(k)) m.set(k, { key: k, label: u.name, tasks: [] });
+    m.get(k).tasks.push(t);
+  }
+  return [...m.values()].map(g => ({ key: g.key, label: g.label, summary: summarize(g.tasks) })).sort((a, b) => b.summary.total - a.summary.total);
 }
 
 function attachEvidence(tasks) {
@@ -106,7 +118,7 @@ export function buildReport(ctx, q) {
     if (!id) throw badRequest('Selecione o usuário.');
     if (!canSeeUser(ctx, id) || !map.get(id)) throw notFound('Usuário não encontrado.');
     const u = map.get(id);
-    tasks = all_.filter(t => t.assignee_id === id);
+    tasks = all_.filter(t => isResponsible(t, id));
     scope = { label: u.name, subtitle: u.job_title || '', user: u };
     extra.user_stats = userStats(u, all_, map);
   } else if (type === 'equipe') {
@@ -114,7 +126,7 @@ export function buildReport(ctx, q) {
     if (!canSeeUser(ctx, id) || !map.get(id)) throw notFound('Gestor não encontrado.');
     const u = map.get(id);
     const team = teamIds(id);
-    tasks = all_.filter(t => team.has(t.assignee_id) || t.assignee_id === id);
+    tasks = all_.filter(t => inTeam(t, team) || isResponsible(t, id));
     scope = { label: `Equipe de ${u.name}`, subtitle: `${team.size} integrante(s) sob gestão`, user: u };
     extra.manager_stats = userStats(u, all_, map);
   } else if (type === 'tarefas') {
@@ -142,7 +154,7 @@ export function buildReport(ctx, q) {
 
   const summary = summarize(tasks);
   const byProject = groupBy(tasks, t => t.project_id, t => `${t.project_code} · ${t.project_name}`);
-  const byPerson = groupBy(tasks, t => t.assignee_id || 0, t => t.assignee_name || 'Sem responsável').map(g => {
+  const byPerson = groupByPerson(tasks).map(g => {
     const u = map.get(g.key);
     return { ...g, job_title: u?.job_title || null };
   });
@@ -159,7 +171,7 @@ export function buildReport(ctx, q) {
   const rescheduleSummary = {
     reasons: [...reasonCount].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
     tasks: resched.sort((a, b) => b.reschedule_count - a.reschedule_count).map(t => ({
-      id: t.id, code: t.code, title: t.title, assignee_name: t.assignee_name, original_due: t.original_due, due_date: t.due_date,
+      id: t.id, code: t.code, title: t.title, assignee_name: respNames(t), original_due: t.original_due, due_date: t.due_date,
       eff_status: t.eff_status, reschedule_count: t.reschedule_count, late_episodes: t.late_episodes, chronic: t.chronic,
       entries: rescheduleRows.filter(r => r.task_id === t.id)
         .map(e => ({ ...e, kind: e.old_due && localDate(e.created_at) > e.old_due ? 'corretiva' : 'preventiva' })),
@@ -240,7 +252,7 @@ export function fieldList(ctx, q) {
   } else if (userId) {
     const u = one('SELECT id, name, job_title FROM users WHERE id = ?', userId);
     if (!u || !canSeeUser(ctx, userId)) throw notFound('Usuário não encontrado.');
-    tasks = tasks.filter(t => t.assignee_id === userId);
+    tasks = tasks.filter(t => isResponsible(t, userId));
     context = { kind: 'usuario', title: u.name, subtitle: u.job_title || 'Responsável', show_project: true, show_assignee: false };
   } else {
     throw badRequest('Informe o projeto ou o usuário.');
@@ -270,7 +282,7 @@ export function fieldList(ctx, q) {
       stage_id: t.stage_id, stage_name: t.stage_name, stage_order: t.stage_order, stage_default: t.stage_default,
       short: t.field_summary || shorten(t.description),
       project_code: t.project_code, project_name: t.project_name,
-      assignee_name: t.assignee_name, due_date: t.due_date, eff_status: t.eff_status, priority: t.priority,
+      assignee_name: respNames(t), due_date: t.due_date, eff_status: t.eff_status, priority: t.priority,
       notes: t.notes ? shorten(t.notes, 110) : null, late_episodes: t.late_episodes, chronic: t.chronic, proof_type: t.proof_type, days_late: t.days_late,
     })),
   };
@@ -290,7 +302,7 @@ export function ganttFor(ctx, q) {
   const userId = intOrNull(q.user);
   let tasks = listVisible(ctx);
   if (projectId) tasks = tasks.filter(t => t.project_id === projectId);
-  if (userId) tasks = tasks.filter(t => t.assignee_id === userId);
+  if (userId) tasks = tasks.filter(t => isResponsible(t, userId));
   const links = ganttLinks(tasks.map(t => t.id));
   const crit = projectId ? criticalPath(tasks) : new Set();
   return {

@@ -6,6 +6,7 @@ import { badRequest, forbidden, notFound, str, oneOf, intOrNull } from '../lib/h
 import { canSeeUser, canSeeTask, canManageTask } from '../lib/permissions.js';
 import { taskHistory, onTaskHistory } from './audit.js';
 import { today, daysBetween } from './metrics.js';
+import { responsibleIds } from '../lib/responsibles.js';
 
 export const ALERT_KINDS = ['concluida', 'ressalvas'];
 const KIND_LABEL = { concluida: 'Concluí a tarefa', ressalvas: 'Concluí com ressalvas' };
@@ -31,7 +32,7 @@ function leaders(userId) {
 // Só pessoas ativas e com acesso ao sistema (precisam entrar para ver o aviso).
 export function notifyOptions(ctx, t, { includeSelf = false } = {}) {
   const lead = t.project_id ? one('SELECT lead_id FROM projects WHERE id = ?', t.project_id)?.lead_id : null;
-  const involved = new Set([t.creator_id, t.assigned_by_id, t.assignee_id, lead, ...leaders(ctx.user.id), ...leaders(t.assignee_id)].filter(Boolean));
+  const involved = new Set([t.creator_id, t.assigned_by_id, ...responsibleIds(t), lead, ...leaders(ctx.user.id), ...responsibleIds(t).flatMap(id => leaders(id))].filter(Boolean));
   return all('SELECT id, name, job_title FROM users WHERE active = 1 AND login_enabled = 1 ORDER BY name')
     .filter(u => (u.id === ctx.user.id ? includeSelf : involved.has(u.id) || canSeeUser(ctx, u.id)))
     .map(u => ({ id: u.id, name: u.name, job_title: u.job_title || null, involved: involved.has(u.id), self: u.id === ctx.user.id }));

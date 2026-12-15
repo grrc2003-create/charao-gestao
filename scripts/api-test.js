@@ -264,6 +264,50 @@ async function main() {
   ok(flu.context.show_project && flu.tasks.length > 0, 'lista de campo do usuário');
 
   console.log('Subtarefas');
+  // ---------- Mais de um responsável ----------
+  {
+    const felipe = client();
+    await felipe('POST', '/auth/login', { email: 'felipe@charao.eng.br', password: PW });
+    const totalOf = async () => (await ana('GET', '/dashboard')).data;
+    const assignedOf = (d, id) => d.users.find(u => u.id === id)?.stats.assigned || 0;
+    const b = await totalOf();
+    const base = { project_id: 1, title: 'Tarefa de dois', description: 'Teste de vários responsáveis', assignee_id: 4, due_date: '2099-06-01', start_date: '2026-01-05', proof_type: 'nenhuma' };
+    const cr = await ricardo('POST', '/tasks', { ...base, co_assignee_ids: [5, 4, 5] });
+    const id = cr.data.id;
+    const g = (await ricardo('GET', `/tasks/${id}`)).data;
+    ok(cr.status === 201 && g.assignee_id === 4 && g.co_assignees.length === 1 && g.co_assignees[0].id === 5 && g.assignee_names === 'Marcos Silva, Felipe Andrade', 'tarefa criada com dois responsáveis (repetidos são ignorados)');
+    ok((await ricardo('POST', '/tasks', { ...base, co_assignee_ids: [6] })).status === 400, 'outro responsável sem acesso ao projeto é recusado');
+    const a = await totalOf();
+    ok(a.summary.total === b.summary.total + 1 && assignedOf(a, 4) === assignedOf(b, 4) + 1 && assignedOf(a, 5) === assignedOf(b, 5) + 1, 'indicadores: conta para cada responsável e uma vez no total da empresa');
+    const ev = (await ana('GET', '/evolution?scope=projeto&id=1')).data;
+    ok(ev.people.find(p => p.id === 5)?.series.assigned.at(-1) === (await ana('GET', '/projects/1')).data.people.find(p => p.id === 5).summary.total, 'corrida do projeto igual à tabela por responsável');
+    ok((await ana('GET', '/tasks?assignee=5')).data.some(t => t.id === id), 'filtro por responsável encontra pelo segundo responsável');
+    const fv = (await felipe('GET', `/tasks/${id}`)).data;
+    ok(fv.can?.execute && fv.can.submit && fv.can.progress && !fv.can.review, 'o outro responsável executa e envia, mas não confere');
+    ok((await felipe('POST', `/tasks/${id}/progress`, { progress: 40 })).status === 200, 'o outro responsável informa o avanço');
+    ok((await felipe('POST', `/tasks/${id}/actions/submit`, {})).data.status === 'aguardando_conferencia', 'a entrega de um vale para todos');
+    ok((await marcos('POST', `/tasks/${id}/actions/approve`, {})).status === 403 && (await felipe('POST', `/tasks/${id}/actions/approve`, {})).status === 403, 'nenhum dos responsáveis confere a própria entrega');
+    ok((await ricardo('POST', `/tasks/${id}/actions/return`, { comment: 'Ajustar' })).status === 200, 'o líder confere e devolve');
+    const own = (await ricardo('POST', '/tasks', { ...base, title: 'Gestor junto', co_assignee_ids: [2] })).data.id;
+    await marcos('POST', `/tasks/${own}/actions/submit`, {});
+    ok((await ricardo('POST', `/tasks/${own}/actions/approve`, {})).status === 403 && (await ana('POST', `/tasks/${own}/actions/approve`, {})).status === 200, 'gestor que também é responsável não aprova; o administrador aprova');
+    await ricardo('PATCH', `/tasks/${id}`, { title: 'Tarefa de dois (editada)' });
+    ok((await ricardo('GET', `/tasks/${id}`)).data.co_assignees.length === 1, 'editar outro campo mantém os responsáveis');
+    ok((await ricardo('PATCH', `/tasks/${id}`, { co_assignee_ids: [] })).data.co_assignees.length === 0, 'edição só dos outros responsáveis é gravada');
+    const noAcc = (await felipe('POST', `/tasks/${id}/progress`, { progress: 50 })).status;
+    ok(noAcc === 403 || noAcc === 404, 'quem saiu da tarefa não registra mais a execução');
+    const re = await ricardo('POST', `/tasks/${id}/assignee`, { assignee_id: 5, co_assignee_ids: [4] });
+    ok(re.status === 200 && re.data.assignee_id === 5 && re.data.co_assignees[0]?.id === 4 && re.data.history.some(h => h.action === 'Responsável alterado' && h.details.includes('Marcos Silva → Felipe Andrade, Marcos Silva')), 'troca de responsáveis com histórico');
+    ok((await ricardo('POST', `/tasks/${id}/assignee`, { assignee_id: 5, co_assignee_ids: [4] })).status === 400, 'mesmos responsáveis: nada a alterar');
+    ok((await ricardo('POST', `/tasks/${id}/assignee`, { assignee_id: 4 })).data.co_assignees.length === 0, 'outro responsável que vira principal não fica repetido');
+    await ricardo('PATCH', `/tasks/${id}`, { co_assignee_ids: [5] });
+    const dup = (await ricardo('POST', `/tasks/${id}/duplicate`, { keep_assignees: true })).data.id;
+    ok((await ricardo('GET', `/tasks/${dup}`)).data.assignee_names === 'Marcos Silva, Felipe Andrade', 'duplicar mantendo os responsáveis copia todos');
+    const rr = await ricardo('POST', '/recurrences', { ...base, title: 'Recorrente de dois', co_assignee_ids: [5], freq: 'semanal', interval: 1, weekdays: [1], start_date: new Date().toISOString().slice(0, 10), end_type: 'ocorrencias', end_count: 3, lead_days: 14 });
+    const rg = rr.status < 300 ? (await ricardo('GET', `/recurrences/${rr.data.id}`)).data : {};
+    ok(rg.co_assignees?.[0]?.id === 5 && rg.tasks?.length > 0 && rg.tasks.every(t => t.assignee_names === 'Marcos Silva, Felipe Andrade'), 'recorrência passa todos os responsáveis para as ocorrências');
+  }
+
   const mother = (await ricardo('POST', '/tasks', { project_id: 1, title: 'Tarefa com etapas', description: 'Principal', assignee_id: 4, due_date: '2099-05-01', proof_type: 'nenhuma' })).data.id;
   const motherT = (await ricardo('GET', `/tasks/${mother}`)).data;
   ok(motherT.can.add_subtask, 'gestor pode criar subtarefas');

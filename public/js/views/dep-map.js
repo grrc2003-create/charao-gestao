@@ -79,7 +79,7 @@ export async function view({ params, query }) {
   const f = { resp: query.get('resp') || '', func: query.get('func') || '', type: '', q: '', chain: true, done: false };
   let selected = null, source = null;
   const options = () => ({
-    resps: [...new Map(map.nodes.filter(n => n.responsible_id).map(n => [String(n.responsible_id), n.responsible_name])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR')),
+    resps: [...new Map(map.nodes.flatMap(n => n.responsibles).map(u => [String(u.id), u.name])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR')),
     funcs: [...new Set(map.nodes.flatMap(n => n.functions))].sort((a, b) => a.localeCompare(b, 'pt-BR')),
   });
   const { resps, funcs } = options();
@@ -134,7 +134,7 @@ export async function view({ params, query }) {
         return { next, prev };
       };
       const matches = n => {
-        if (f.resp && String(n.responsible_id) !== f.resp) return false;
+        if (f.resp && !n.responsibles.some(u => String(u.id) === f.resp)) return false;
         if (f.func && !n.functions.includes(f.func)) return false;
         if (f.type === 'item' && n.type !== 'item') return false;
         if (f.type === 'tarefa' && n.type === 'item') return false;
@@ -195,7 +195,7 @@ export async function view({ params, query }) {
         const summary = (keys, head) => {
           const list = [...keys].map(nodeOf);
           const ends = list.map(n => n.due_date).filter(Boolean).sort();
-          const people = new Set(list.map(n => n.responsible_name).filter(Boolean));
+          const people = new Set(list.flatMap(n => n.responsibles.map(u => u.name)));
           return html`${icon('info')}<span>${head}: <b>${plural(list.length, 'atividade', 'atividades')}</b> · <b>${plural(people.size, 'responsável', 'responsáveis')}</b>${ends.length ? html` · vai até <b>${fmtDate(ends.at(-1))}</b>` : ''}${list.some(n => n.late) ? html` · <b>${list.filter(n => n.late).length} atrasada(s)</b>` : ''}</span>`;
         };
         const sel = selected && nodeOf(selected);

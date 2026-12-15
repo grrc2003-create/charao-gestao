@@ -9,6 +9,7 @@ import { today } from './metrics.js';
 import { saveImageFromDataUrl, cleanFileName, deleteStored, readStored } from './files.js';
 import { readXlsxSheets } from '../lib/xlsx.js';
 import { writeXlsx, zip } from '../lib/xlsx-write.js';
+import { responsibleIds, respNames } from '../lib/responsibles.js';
 
 export const TARGET = 3;
 export const CHANNELS = ['E-mail', 'WhatsApp', 'Portal', 'Telefone', 'Pessoalmente'];
@@ -406,7 +407,7 @@ export function setOwners(ctx, projectId, body, ip) {
 }
 
 // ---------- Tarefa do mapa de cotações (uma subtarefa por responsável) ----------
-const taskBrief = t => ({ id: t.id, code: t.code, title: t.title, eff_status: t.eff_status, assignee_id: t.assignee_id, assignee_name: t.assignee_name, due_date: t.due_date, parent_id: t.parent_id });
+const taskBrief = t => ({ id: t.id, code: t.code, title: t.title, eff_status: t.eff_status, assignee_id: t.assignee_id, responsible_ids: responsibleIds(t), assignee_name: respNames(t), due_date: t.due_date, parent_id: t.parent_id });
 function mapTasks(ctx, projectId) {
   const ids = all('SELECT task_id FROM quote_task_links WHERE project_id = ? ORDER BY created_at, task_id', projectId).map(x => x.task_id);
   if (!ids.length) return [];
@@ -430,7 +431,7 @@ function itemsText(p, userId) {
   return { text: txt, count: its.length };
 }
 function addSubtasks(ctx, p, parentId, userIds, due) {
-  const have = new Set(all('SELECT assignee_id FROM tasks WHERE parent_id = ? AND cancelled_at IS NULL', parentId).map(x => x.assignee_id));
+  const have = new Set(all('SELECT id, assignee_id FROM tasks WHERE parent_id = ? AND cancelled_at IS NULL', parentId).flatMap(responsibleIds));
   let n = 0;
   for (const uid of userIds) {
     if (have.has(uid)) continue;

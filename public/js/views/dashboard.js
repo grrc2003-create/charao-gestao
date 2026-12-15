@@ -84,7 +84,7 @@ export async function view({ state, query, setQuery }) {
     return html`<li><a class="row-link" href="#/tarefas/${t.id}">
       <div class="grow"><div class="row-title"><span class="mono muted" style="font-size:12px">${t.code}</span></div>
       <div class="truncate" style="font-weight:600">${t.title}</div>
-      <div class="row-meta"><span>${t.assignee_name || 'Sem responsável'}</span><span class="${due.cls}">${due.text}</span></div></div>
+      <div class="row-meta"><span>${(t.assignee_names || t.assignee_name) || 'Sem responsável'}</span><span class="${due.cls}">${due.text}</span></div></div>
       ${statusBadge(t.eff_status, { short: true })}</a></li>`;
   };
 
@@ -157,7 +157,7 @@ export async function view({ state, query, setQuery }) {
                 ${t.late_episodes ? html`<i class="late-badge">atrasou ${t.late_episodes}x</i>` : ''}
                 ${t.reschedule_count ? html`<i class="resched-badge ${t.chronic ? 'is-chronic' : ''}">↻ ${t.reschedule_count}x${t.chronic ? ' · crônica' : ''}</i>` : ''}</div>
               <div class="truncate" style="font-weight:600">${t.title}</div>
-              <div class="row-meta"><span>${t.assignee_name || 'Sem responsável'}</span><span>${t.project_code}</span></div></div>
+              <div class="row-meta"><span>${(t.assignee_names || t.assignee_name) || 'Sem responsável'}</span><span>${t.project_code}</span></div></div>
               ${statusBadge(t.eff_status, { short: true })}</a></li>`)}</ul></div>` : ''}`,
       })}
 

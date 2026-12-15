@@ -41,7 +41,7 @@ export async function view({ state, query, setQuery, render }) {
     return html`<li><a class="row-link" href="#/tarefas/${t.id}"><div class="grow">
       <div class="row-title"><span class="mono muted" style="font-size:12px">${t.code}</span></div>
       <div class="truncate" style="font-weight:600">${t.title}</div>
-      <div class="row-meta">${who ? html`<span>${t.assignee_name || 'Sem responsável'}</span>` : html`<span>${t.project_code}</span>`}<span class="${due.cls}">${due.text}</span></div></div>
+      <div class="row-meta">${who ? html`<span>${(t.assignee_names || t.assignee_name) || 'Sem responsável'}</span>` : html`<span>${t.project_code}</span>`}<span class="${due.cls}">${due.text}</span></div></div>
       ${statusBadge(t.eff_status, { short: true })}</a></li>`;
   };
 
@@ -49,7 +49,7 @@ export async function view({ state, query, setQuery, render }) {
   const rqItem = t => html`<li class="rq-item" data-rq="${t.id}">
     <div class="rq-main">
       <a class="rq-title" href="#/tarefas/${t.id}"><span class="mono">${t.code}</span> ${t.title}</a>
-      <small>${t.assignee_name || '—'} · ${t.project_code} · entregue em ${fmtDate(t.delivered_date)}
+      <small>${(t.assignee_names || t.assignee_name) || '—'} · ${t.project_code} · entregue em ${fmtDate(t.delivered_date)}
         · <span class="${t.on_time === false ? 'rq-late' : 'rq-ok'}">${t.on_time === false ? `${t.days_late} dia(s) de atraso` : 'no prazo'}</span>${t.task_type === 'checklist' ? ` · check-list ${t.cl_done}/${t.cl_total}` : ''}</small>
       ${t.exec_description ? html`<p class="rq-desc">${t.exec_description}</p>` : ''}
       ${t.exec_notes ? html`<p class="rq-desc rq-note"><b>Obs.:</b> ${t.exec_notes}</p>` : ''}
@@ -179,7 +179,7 @@ export async function view({ state, query, setQuery, render }) {
         const t = rq.find(x => String(x.id) === b.dataset.rqBack);
         const r = await sheet({
           title: `Devolver · ${t.code}`, submitLabel: 'Devolver para ajustes', danger: true,
-          body: html`<p class="muted" style="margin:0 0 8px"><b>${t.title}</b> · ${t.assignee_name || ''}</p>
+          body: html`<p class="muted" style="margin:0 0 8px"><b>${t.title}</b> · ${(t.assignee_names || t.assignee_name) || ''}</p>
             <div class="field"><label class="req" for="rq-why">O que precisa ser ajustado</label><textarea id="rq-why" name="comment" rows="3" maxlength="1000" required></textarea></div>`,
           onSubmit: v => {
             if (!v.comment?.trim()) throw new Error('Informe o que precisa ser ajustado.');

@@ -1,4 +1,6 @@
 // Regras de negócio de indicadores: status efetivo, pontualidade, atraso e consolidações.
+import { isResponsible, respNames } from '../lib/responsibles.js';
+
 export const TZ = 'America/Sao_Paulo';
 
 const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -45,7 +47,7 @@ export function deadlineStats(t, reschedules = [], ref = today(), chronicMin = 3
 export const REVIEW_LIMIT_HOURS = 36;
 function reviewDelay(t, now = Date.now()) {
   const leader = t.assignee_leader_id;
-  if (!leader || leader === t.assignee_id || t.project_restricted === 2) return null;
+  if (!leader || isResponsible(t, leader) || t.project_restricted === 2) return null;
   const waiting = t.status === 'aguardando_conferencia';
   if (!waiting && !(t.status === 'concluida' && t.reviewed_at)) return null;
   const from = parseTs(t.delivered_registered_at || t.delivered_at);
@@ -183,12 +185,14 @@ export function summarize(tasks, ref = today(), { raw = false, reviewTasks = nul
   };
 }
 
-// Quanto cada responsável contribui em um número: os 3 maiores e, se houver mais, o restante em "Outros"
-function topContributors(tasks) {
+// Quanto cada responsável contribui em um número: os 3 maiores e, se houver mais, o restante em "Outros".
+// A soma é sempre igual ao número: com mais de um responsável, a tarefa entra uma vez, pelo principal
+// (na tela de uma pessoa, por ela: person = { id, name }).
+function topContributors(tasks, person = null) {
   const m = new Map();
   for (const t of tasks) {
-    const k = t.assignee_id || 0;
-    if (!m.has(k)) m.set(k, { name: t.assignee_name || 'Sem responsável', n: 0 });
+    const k = person?.id || t.assignee_id || 0;
+    if (!m.has(k)) m.set(k, { name: person?.name || t.assignee_name || 'Sem responsável', n: 0 });
     m.get(k).n++;
   }
   const list = [...m.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'pt-BR'));
@@ -197,14 +201,14 @@ function topContributors(tasks) {
 }
 
 // Os mesmos grupos de "Reagendamentos por tarefa" (summarize), por responsável
-export function rescheduleContributors(tasks) {
+export function rescheduleContributors(tasks, person = null) {
   const ts = tasks.filter(t => !t.cancelled_at && countsInIndicators(t) && (t.due_date || t.original_due));
-  const of = fn => topContributors(ts.filter(fn));
+  const of = fn => topContributors(ts.filter(fn), person);
   return { r0: of(t => !t.reschedule_count), r1: of(t => t.reschedule_count === 1), r2: of(t => t.reschedule_count === 2), r3: of(t => t.reschedule_count >= 3) };
 }
 
 // Evolução mensal (mês do prazo original): % de tarefas que atrasaram ao menos uma vez e % repactuadas
-export function monthlyTrend(tasks, ref = today(), months = 6) {
+export function monthlyTrend(tasks, ref = today(), months = 6, person = null) {
   const out = [];
   let [y, m] = ref.slice(0, 7).split('-').map(Number);
   for (let i = 0; i < months; i++) {
@@ -217,7 +221,7 @@ export function monthlyTrend(tasks, ref = today(), months = 6) {
     const late = ts.filter(t => t.ever_late).length;
     const resch = ts.filter(t => t.reschedule_count > 0).length;
     return { month, total: ts.length, ever_late: late, rescheduled: resch, late_rate: pct(late, ts.length), reschedule_rate: pct(resch, ts.length),
-      by: { todas: topContributors(ts), atrasadas: topContributors(ts.filter(t => t.ever_late)), repactuadas: topContributors(ts.filter(t => t.reschedule_count > 0)) } };
+      by: { todas: topContributors(ts, person), atrasadas: topContributors(ts.filter(t => t.ever_late), person), repactuadas: topContributors(ts.filter(t => t.reschedule_count > 0), person) } };
   });
 }
 
@@ -249,7 +253,7 @@ export const isDeadlineView = v => Object.hasOwn(DEADLINE_VIEWS, v);
 export function deadlineDetail(tasks, { month = '', view = 'atrasadas' } = {}, ref = today()) {
   const base = (month ? tasks.filter(t => (t.original_due || t.due_date || '').startsWith(month)) : tasks).filter(t => !t.cancelled_at && countsInIndicators(t) && (t.due_date || t.original_due));
   const items = base.filter(DEADLINE_VIEWS[view]).map(t => ({
-    id: t.id, code: t.code, title: t.title, project_code: t.project_code, assignee_name: t.assignee_name,
+    id: t.id, code: t.code, title: t.title, project_code: t.project_code, assignee_name: respNames(t),
     kind: t.checklist_item ? 'item' : t.task_type === 'checklist' ? 'checklist' : t.parent_id ? 'subtarefa' : 'tarefa',
     href: `#/tarefas/${t.checklist_item ? t.parent_id : t.id}`, status: t.eff_status, due: t.due_date, original_due: t.original_due || null,
     reasons: deadlineReasons(t, ref),
@@ -260,7 +264,7 @@ export function deadlineDetail(tasks, { month = '', view = 'atrasadas' } = {}, r
 // Indicadores individuais (tarefas atribuídas ao usuário + origem das tarefas)
 export function userStats(user, tasks, usersById) {
   tasks = tasks.filter(countsInIndicators);
-  const assigned = tasks.filter(t => t.assignee_id === user.id);
+  const assigned = tasks.filter(t => isResponsible(t, user.id));
   const s = summarize(assigned, undefined, { reviewTasks: tasks.filter(t => t.review_leader_id === user.id) });
   const created = tasks.filter(t => t.creator_id === user.id);
   const selfCreated = assigned.filter(t => t.creator_id === user.id);

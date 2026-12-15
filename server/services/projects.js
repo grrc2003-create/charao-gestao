@@ -13,6 +13,7 @@ import { UFS } from './calendar.js';
 import { listRecurrences } from './recurrences.js';
 import { resolveCompany, defaultCompanyId } from './companies.js';
 import { checklistDashboard } from './checklist.js';
+import { responsiblesOf } from '../lib/responsibles.js';
 
 export const PROJECT_STATUSES = ['planejamento', 'em_andamento', 'pausado', 'concluido', 'cancelado'];
 
@@ -60,9 +61,11 @@ export function getProject(ctx, id) {
   // Desempenho por responsável dentro do projeto
   const byUser = new Map();
   for (const t of tasks) {
-    const k = t.assignee_id || 0;
-    if (!byUser.has(k)) byUser.set(k, { id: t.assignee_id, name: t.assignee_name || 'Sem responsável', tasks: [] });
-    byUser.get(k).tasks.push(t);
+    for (const u of responsiblesOf(t)) {
+      const k = u.id || 0;
+      if (!byUser.has(k)) byUser.set(k, { id: u.id, name: u.name, tasks: [] });
+      byUser.get(k).tasks.push(t);
+    }
   }
   // Líder direto com conferência atrasada neste projeto aparece mesmo sem tarefas próprias
   for (const t of tasks) if (t.review_leader_id && !byUser.has(t.review_leader_id)) byUser.set(t.review_leader_id, { id: t.review_leader_id, name: t.assignee_leader_name, tasks: [] });

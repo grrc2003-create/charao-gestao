@@ -7,6 +7,7 @@ import { canSeeUser, canSeeTask, canManageTask } from '../lib/permissions.js';
 import { taskHistory, onTaskHistory } from './audit.js';
 import { today, daysBetween } from './metrics.js';
 import { responsibleIds } from '../lib/responsibles.js';
+import { notStartedProjects } from '../lib/project-started.js';
 
 export const ALERT_KINDS = ['concluida', 'ressalvas'];
 const KIND_LABEL = { concluida: 'Concluí a tarefa', ressalvas: 'Concluí com ressalvas' };
@@ -127,7 +128,7 @@ export function updateWatch(ctx, t, body) {
 
 // Eventos do histórico da tarefa que viram alerta (o evento de quem fez a ação não avisa a própria pessoa)
 const ALTERACOES = ['Responsável alterado', 'Prazo definido', 'Início previsto alterado', 'Prazo ajustado por dependência', 'Prazo antecipado por dependência',
-  'Datas ajustadas pela dependência', 'Datas definidas pelas dependências', 'Datas corrigidas pelo Administrador', 'Prioridade alterada'];
+  'Datas ajustadas pela dependência', 'Datas definidas pelas dependências', 'Datas corrigidas pelo Administrador', 'Datas ajustadas pelo início do projeto', 'Prioridade alterada'];
 function classify(action, details) {
   const to = details && details.includes('→') ? details.split('→').pop().split(' · ')[0].trim() : '';
   if (action === 'Status alterado') return { kind: 'status', tone: /^Conclu/.test(to) ? 'parabens' : 'atencao', title: `Status: ${to}`, note: null };
@@ -159,10 +160,12 @@ onTaskHistory((taskId, userId, action, details) => {
 // Prazo: X dias antes e quando atrasa — gerados ao consultar os avisos (uma vez por prazo)
 function checkDeadlines(userId) {
   const td = today();
-  const rows = all(`SELECT w.task_id, w.events, w.due_days, t.due_date FROM task_watchers w JOIN tasks t ON t.id = w.task_id
+  const rows = all(`SELECT w.task_id, w.events, w.due_days, t.due_date, t.project_id FROM task_watchers w JOIN tasks t ON t.id = w.task_id
     WHERE w.user_id = ? AND t.cancelled_at IS NULL AND t.status IN ('aberta','em_andamento') AND t.due_date IS NOT NULL`, userId);
   const now = nowIso();
+  const waiting = rows.length ? notStartedProjects() : null;
   for (const r of rows) {
+    if (waiting.has(r.project_id)) continue; // projeto não iniciado: sem aviso de prazo
     if (!JSON.parse(r.events).includes('prazo')) continue;
     const left = daysBetween(td, r.due_date);
     if (left < 0) {

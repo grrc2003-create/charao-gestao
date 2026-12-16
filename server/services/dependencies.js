@@ -2,6 +2,7 @@
 // Ponta = "t:<id>" (tarefa ou subtarefa) ou "i:<id>" (item de check-list).
 // Cadastro, consulta e situação "Aguardando"; empurrar as sucessoras quando a predecessora atrasa (reagendamento ou
 // término atrasado) sem penalizá-las, e o indicador de impacto do atraso (registrado na causa).
+import { isNotStarted } from '../lib/project-started.js';
 import { all, one, run, tx } from '../db.js';
 import { badRequest, forbidden, notFound, intOrNull } from '../lib/http.js';
 import { canSeeTask, canManageTask, canAccessProject } from '../lib/permissions.js';
@@ -92,7 +93,7 @@ export function projectDepMap(ctx, projectId) {
   const project = one('SELECT id, code, name FROM projects WHERE id = ?', projectId);
   if (!project) throw notFound('Projeto não encontrado.');
   if (!canAccessProject(ctx.user, projectId, ctx.projects)) throw forbidden('Sem acesso a este projeto.');
-  const ref = today();
+  const ref = isNotStarted(projectId) ? '' : today(); // projeto não iniciado: nada aparece como atrasado
   const tasks = all(`SELECT t.*, u.name AS who, u.job_title AS who_title FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
     WHERE t.project_id = ? AND t.cancelled_at IS NULL ORDER BY t.seq, t.id`, projectId).filter(t => canSeeTask(ctx, t));
   attachCo(tasks);

@@ -3,7 +3,7 @@
 import { html, api, icon, statusBadge, dueInfo, fmtPct, fmtDate } from '../core.js';
 import { moodSummary } from '../mood.js';
 import { toast, sheet, lightbox } from '../ui.js';
-import { fold, bindFolds, nOf, checklistFold, pageHead, kpi, execKpis, userRankRow, rankUsers, stackBar, bindCommon, STATUS_COLOR } from './shared.js';
+import { fold, bindFolds, nOf, checklistFold, pageHead, uncountedNote, kpi, execKpis, userRankRow, rankUsers, stackBar, bindCommon, STATUS_COLOR } from './shared.js';
 import { deadlineTable } from './deadlines.js';
 import { checklistSection, bindChecklistCards } from './checklist-cards.js';
 import { weekPlanSection, bindWeekPlan } from './week-plan.js';
@@ -133,6 +133,7 @@ export async function view({ state, query, setQuery, render }) {
         ${kpi({ label: 'Pontualidade', value: fmtPct(s.on_time_pct), color: STATUS_COLOR.concluida, foot: `${s.on_time} de ${s.delivered} entregas` })}
         ${kpi({ label: 'Concluídas', value: s.done, color: '#707E8B', foot: `${s.assigned} atribuídas` })}
       </div>
+      ${uncountedNote(s)}
       ${execKpis(s)}
       ${reviewSection}
       ${weekPlanSection(d, { week, canPlan: (d.plan_projects || []).length > 0, firstName: first })}

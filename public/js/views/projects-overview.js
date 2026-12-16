@@ -11,7 +11,8 @@ const LEVELS = {
   atencao: { label: 'Atenção', icon: 'clock', means: 'Começou a atrasar ou está parado.',
     rule: l => [`Avanço ${l.gap_attention} a ${l.gap_critical - 1} pontos atrás`, `vai terminar até ${plural(l.slip_critical, 'dia', 'dias')} depois do prazo`, `mais de ${l.late_pct}% das tarefas atrasadas`, `ou ${plural(l.idle_days, 'dia', 'dias')} sem atualização`] },
   no_rumo: { label: 'No rumo', icon: 'check', means: 'Andando conforme o prazo.', rule: () => ['Nenhum sinal de atraso'] },
-  sem_prazo: { label: 'Sem prazo', icon: 'calendar', means: 'Não dá para avaliar.', rule: () => ['Faltam início e fim do projeto', 'ou não há tarefas cadastradas'] },
+  nao_iniciado: { label: 'Não iniciado', icon: 'reschedule', means: 'Ainda não começou. Não é avaliado.', rule: () => ['Início no futuro ou situação Planejamento', 'sem nenhuma tarefa com avanço'] },
+  sem_prazo: { label: 'Sem prazo', icon: 'calendar', means: 'Não dá para avaliar.', rule: () => ['Faltam início e fim do projeto', 'ou não há tarefas com prazo'] },
 };
 const ORDER = Object.keys(LEVELS);
 const ACTIVE = ['planejamento', 'em_andamento', 'pausado'];
@@ -27,6 +28,10 @@ export const bindViewTabs = root => root.querySelectorAll('.gv-tabs a').forEach(
 
 export const levelPill = k => html`<span class="gv-pill lv-${k}" title="${LEVELS[k].means}">${icon(LEVELS[k].icon)}${LEVELS[k].label}</span>`;
 
+// Projeto que ainda não começou: quando começa, ou há quanto tempo deveria ter começado
+const startText = h => (h.starts_in === null ? 'Sem data de início definida' : h.starts_in > 0 ? `Começa em ${fmtDate(h.start)} (${plural(h.starts_in, 'dia', 'dias')})`
+  : h.starts_in === 0 ? 'Início previsto para hoje' : `O início era ${fmtDate(h.start)}, há ${plural(-h.starts_in, 'dia', 'dias')}`);
+
 // Motivos em frase
 const reasonText = (r, h) => ({
   avanco: `Está em ${Math.round(h.progress)}% e deveria estar em ${h.expected}%`,
@@ -36,12 +41,12 @@ const reasonText = (r, h) => ({
   parado: `Sem atualização há ${plural(r.value, 'dia', 'dias')}`,
 }[r.kind]);
 export const reasonsOf = h => (h.reasons.length ? h.reasons.map(r => reasonText(r, h))
-  : [h.level === 'no_rumo' ? 'Dentro do esperado' : h.progress === null ? 'Nenhuma tarefa cadastrada' : 'Sem início e fim definidos']);
+  : [h.level === 'nao_iniciado' ? startText(h) : h.level === 'no_rumo' ? 'Dentro do esperado' : h.progress === null ? (h.undated ? `${plural(h.undated, 'tarefa', 'tarefas')} sem prazo definido` : 'Nenhuma tarefa cadastrada') : 'Sem início e fim definidos']);
 
 // Barra do avanço (na cor da situação) com a marca de onde deveria estar
 export const advance = h => html`<div class="gv-adv lv-${h.level}"><div class="gv-track" role="img" aria-label="Avanço ${Math.round(h.progress ?? 0)}%${h.expected !== null ? `, esperado ${h.expected}%` : ''}">
     <i style="width:${clamp(h.progress ?? 0)}%"></i>${h.expected !== null ? html`<b style="left:${clamp(h.expected)}%"></b>` : ''}</div>
-  <div class="gv-adv-n">${h.expected !== null ? html`<span>esperado <strong>${h.expected}%</strong></span>` : html`<span>sem prazo para comparar</span>`}</div></div>`;
+  <div class="gv-adv-n">${h.expected !== null ? html`<span>esperado <strong>${h.expected}%</strong></span>` : html`<span>${h.level === 'nao_iniciado' ? 'ainda não começou' : 'sem prazo para comparar'}</span>`}</div></div>`;
 
 // Cotações: barra por faixa de propostas e o percentual de itens que já têm 3 ou mais (a meta do mapa de cotações)
 const QB = [['tres', '3 ou mais propostas', 'qt-b3'], ['dois', '2 propostas', 'qt-b2'], ['um', '1 proposta', 'qt-b1'], ['nenhuma', 'sem proposta', 'qt-b0']];
@@ -91,7 +96,7 @@ export function overview({ state, projects, types, cos, query, setQuery, actions
     mood: !list.length ? { tone: 'espera', text: 'Nenhum projeto neste filtro.' }
       : crit.length ? { tone: 'insatisfacao', text: `${plural(crit.length, 'projeto crítico', 'projetos críticos')} para discutir.`, total: crit.length,
         points: crit.slice(0, 30).map(p => ({ label: `${p.code} · ${p.name}`, sub: reasonsOf(p.health).join(' · '), href: `#/projetos/${p.id}` })) }
-        : list.every(p => p.health.level === 'no_rumo') ? { tone: 'parabens', text: 'Todos os projetos estão no rumo.' }
+        : list.every(p => ['no_rumo', 'nao_iniciado'].includes(p.health.level)) ? { tone: 'parabens', text: 'Nenhum projeto com atraso.' }
           : { tone: 'espera', text: 'Nenhum projeto crítico, mas há projetos para acompanhar.' },
     html: html`
       ${pageHead({ eyebrow: 'Visão gerencial', title: 'Projetos', sub: `${plural(base.length, 'projeto ativo', 'projetos ativos')}${q.gestor || q.tipo || q.empresa ? ' neste filtro' : ''}.`, actions })}

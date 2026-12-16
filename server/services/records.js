@@ -9,6 +9,7 @@ import { today, effectiveStatus, localDate } from './metrics.js';
 import { insertTask, listVisible, loadVisible } from './tasks.js';
 import { saveImageFromDataUrl, cleanFileName, isPdf, deleteStored } from './files.js';
 import { respNames } from '../lib/responsibles.js';
+import { isNotStarted } from '../lib/project-started.js';
 
 export const BEHAVIORS = ['nota', 'decisao', 'reuniao', 'pendencia'];
 export const BEHAVIOR_LABEL = { nota: 'Nota', decisao: 'Decisão', reuniao: 'Reunião', pendencia: 'Pendência' };
@@ -119,7 +120,13 @@ const BASE = `SELECT r.*, t.name AS type_name, t.behavior, t.color, t.icon AS ty
 // Situação efetiva: a pendência acompanha a tarefa gerada (resolvida quando a tarefa é concluída)
 function taskEff(r, ref) {
   if (!r.task_id || !r.task_code) return null;
-  return effectiveStatus({ status: r.task_status, due_date: r.task_due, cancelled_at: r.task_cancelled }, ref);
+  return taskState(r, r.project_id, ref);
+}
+// Tarefa vencida de projeto que ainda não começou não aparece como atrasada
+function taskState(r, projectId, ref) {
+  const t = { status: r.task_status, due_date: r.task_due, cancelled_at: r.task_cancelled };
+  const s = effectiveStatus(t, ref);
+  return s === 'atrasada' && isNotStarted(projectId) ? t.status : s;
 }
 function effStatus(r, ref = today()) {
   if (r.behavior === 'pendencia' && r.status === 'aberta') {
@@ -134,11 +141,11 @@ function effStatus(r, ref = today()) {
 }
 
 function itemsOf(recordId, ref = today()) {
-  return all(`SELECT i.*, u.name AS assignee_name, tk.code AS task_code, tk.status AS task_status, tk.due_date AS task_due, tk.cancelled_at AS task_cancelled,
+  return all(`SELECT i.*, u.name AS assignee_name, tk.code AS task_code, tk.status AS task_status, tk.due_date AS task_due, tk.cancelled_at AS task_cancelled, tk.project_id AS task_project_id,
       d.code AS decision_code, d.status AS decision_status
     FROM record_items i LEFT JOIN users u ON u.id = i.assignee_id LEFT JOIN tasks tk ON tk.id = i.task_id LEFT JOIN project_records d ON d.id = i.decision_id
     WHERE i.record_id = ? ORDER BY i.seq`, recordId)
-    .map(i => ({ ...i, task_eff: i.task_code ? effectiveStatus({ status: i.task_status, due_date: i.task_due, cancelled_at: i.task_cancelled }, ref) : null }));
+    .map(i => ({ ...i, task_eff: i.task_code ? taskState(i, i.task_project_id, ref) : null }));
 }
 
 function shape(ctx, r, { full = false } = {}) {

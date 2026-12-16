@@ -767,7 +767,7 @@ export function checklistItemsAsSubtasks(tasks) {
     return decorate({
       id: `cl-${i.id}`, checklist_item: true, task_type: 'checklist_item', parent_id: t.id, parent_code: t.code,
       code: `${t.code}·${i.seq}`, title: i.text, stage_name: i.group_name,
-      project_id: t.project_id, project_code: t.project_code, project_name: t.project_name, project_kind: t.project_kind, project_restricted: t.project_restricted,
+      project_id: t.project_id, project_code: t.project_code, project_name: t.project_name, project_kind: t.project_kind, project_restricted: t.project_restricted, project_not_started: t.project_not_started,
       assignee_id: i.assignee_id || t.assignee_id, assignee_name: i.assignee_name || t.assignee_name,
       // Sem responsável próprio, o item vale para todos os responsáveis do check-list
       co_assignees: i.assignee_id ? [] : coOf(t), assignee_names: i.assignee_name || respNames(t),

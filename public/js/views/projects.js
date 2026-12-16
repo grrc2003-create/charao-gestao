@@ -2,6 +2,7 @@ import { html, api, icon, avatar, PROJECT_STATUS, fmtDate, fmtPct, progress, tod
 import { toast } from '../ui.js';
 import { pageHead, stackBar, bindCommon, STATUS_COLOR, execInline, scheduleLine, companyOptions, companiesIn } from './shared.js';
 import { overview, viewTabs, bindViewTabs, levelPill, quotesLine } from './projects-overview.js';
+import { askShift, movedText } from './project-start.js';
 import { setPendingPlanning, downloadPlanningTemplate } from './planning-import.js';
 
 export async function list({ state, query, setQuery }) {
@@ -31,7 +32,7 @@ export async function list({ state, query, setQuery }) {
     <div class="prl-sit">${p.kind === 'interno' ? html`<span class="pill pill-orange">Interno</span>` : html`${p.health && !['concluido', 'cancelado'].includes(p.status) ? levelPill(p.health.level) : ''}<span>${PROJECT_STATUS[p.status]}</span>`}</div>
     <div class="prl-lead">${p.lead_name ? html`${avatar(p.lead_name, 'sm', p.lead_id)}<span>${p.lead_name}</span>` : html`<span class="muted">Sem gestor</span>`}</div>
     <div class="prl-adv"><div class="gv-qt"><em>Tarefas <strong>${fmtPct(p.summary.completion_pct ?? 0)}</strong></em>${progress(p.summary.completion_pct ?? 0)}</div>${quotesLine(p.quotes)}</div>
-    <div class="prl-tasks">${stackBar(p.summary.by_status)}<p><span><b>${p.summary.total}</b> tarefas</span><span><b>${p.summary.in_progress}</b> em andamento</span><span style="color:${p.summary.late ? STATUS_COLOR.atrasada : ''}"><b>${p.summary.late}</b> atrasadas</span></p>${execInline(p.summary)}</div>
+    <div class="prl-tasks">${stackBar(p.summary.by_status)}${p.not_started || (!p.summary.total && p.summary.uncounted.no_due) ? html`<p class="muted">${p.not_started ? `${p.summary.uncounted.not_started} tarefas aguardando o início` : `${p.summary.uncounted.no_due} tarefas sem prazo`}</p>` : html`<p><span><b>${p.summary.total}</b> tarefas</span><span><b>${p.summary.in_progress}</b> em andamento</span><span style="color:${p.summary.late ? STATUS_COLOR.atrasada : ''}"><b>${p.summary.late}</b> atrasadas</span></p>`}${execInline(p.summary)}</div>
     <div class="prl-term stat-inline sch-line">${scheduleLine(p) || html`<span class="muted">Sem prazo</span>`}</div></a>`;
   const table = body => html`<div class="card prl"><div class="prl-h" aria-hidden="true"><span>Projeto</span><span>Situação</span><span>Gestor</span><span>Avanço</span><span>Tarefas</span><span>Prazo</span></div>${body}</div>`;
 
@@ -176,7 +177,7 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
               <span class="hint">O responsável técnico recebe acesso ao projeto.</span></div>
           </div>
           <div class="form-row form-row-3">
-            <div class="field"><label for="start_date">Início</label><input id="start_date" name="start_date" type="date" value="${v.start_date || ''}"></div>
+            <div class="field"><label for="start_date">Início</label><input id="start_date" name="start_date" type="date" value="${v.start_date || ''}">${editing ? html`<span class="hint">Ao mudar, o sistema pergunta se as atividades sem avanço andam junto.</span>` : ''}</div>
             <div class="field"><label for="end_date">Previsão de término</label><input id="end_date" name="end_date" type="date" value="${v.end_date || ''}"></div>
             <div class="field"><label for="actual_end_date">Término real</label><input id="actual_end_date" name="actual_end_date" type="date" value="${v.actual_end_date || ''}"></div>
           </div>
@@ -333,7 +334,15 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
         delete data.member;
         err.hidden = true;
         try {
-          let id = p?.id;
+          let id = p?.id, moved = 0;
+          // Início alterado: pergunta se as atividades sem avanço andam junto
+          if (editing && data.start_date && data.start_date !== (p.start_date || '')) {
+            const a = await askShift(id, { start: data.start_date, end: data.end_date, endTouched: data.end_date !== (p.end_date || '') });
+            if (!a) return;
+            ({ moved = 0 } = a);
+            delete a.moved;
+            Object.assign(data, a);
+          }
           let resp;
           if (editing) resp = await api(`/projects/${id}`, { method: 'PUT', body: data });
           else { resp = await api('/projects', { method: 'POST', body: data }); id = resp.id; }
@@ -342,7 +351,7 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
           const hol = resp?.holidays;
           if (hol) setTimeout(() => toast(hol.ok ? (hol.municipal_found ? `Feriados do estado e do município carregados (${hol.count}).` : 'Feriados do estado carregados. Não encontramos feriados municipais desta cidade: confira e inclua no calendário da obra.')
             : hol.message, hol.ok && hol.municipal_found ? undefined : 'warn'), 600);
-          toast(editing ? 'Projeto atualizado.' : 'Projeto cadastrado.');
+          toast(editing ? `Projeto atualizado.${movedText(moved)}` : 'Projeto cadastrado.');
           if (!editing && planFile?.files[0]) { setPendingPlanning(planFile.files[0], id); navigate(`/projetos/${id}/importar`); return; }
           navigate(`/projetos/${id}`);
         } catch (ex) {

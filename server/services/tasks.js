@@ -4,6 +4,7 @@ import { badRequest, forbidden, notFound, str, oneOf, date, intOrNull } from '..
 import {
   canSeeTask, canManageTask, canReviewTask, canExecuteTask, canCreateTaskIn, canReassignTask, userHasProjectAccess, isAdmin, isManagerRole, isLeaderOfNoLogin, isProjectLead } from '../lib/permissions.js';
 import { attachCo, coOf, isResponsible, inTeam, respNames, responsiblesOf, behalfNames } from '../lib/responsibles.js';
+import { markNotStarted } from '../lib/project-started.js';
 import { countsInIndicators, decorate, today, daysBetween, localDate, summarize, addDays } from './metrics.js';
 import { taskHistory, audit } from './audit.js';
 import { saveImageFromDataUrl, deleteStored, copyStored, cleanFileName, isPdf } from './files.js';
@@ -31,7 +32,7 @@ const BASE_SQL = `SELECT t.*, p.restricted AS project_restricted, p.company_id A
     (SELECT COUNT(*) FROM task_files f WHERE f.task_id = t.id AND f.kind = 'execucao') AS exec_count,
     pt.code AS parent_code, pt.title AS parent_title,
     (SELECT COUNT(*) FROM task_reschedules rs WHERE rs.task_id = t.id) AS reschedule_count,
-    (SELECT rs.old_due FROM task_reschedules rs WHERE rs.task_id = t.id ORDER BY rs.id LIMIT 1) AS original_due, st.name AS stage_name, st.sort_order AS stage_order, st.is_default AS stage_default,
+    (SELECT rs.old_due FROM task_reschedules rs WHERE rs.task_id = t.id AND rs.created_at > COALESCE(t.replanned_at, '') ORDER BY rs.id LIMIT 1) AS original_due, st.name AS stage_name, st.sort_order AS stage_order, st.is_default AS stage_default,
     (SELECT COUNT(*) FROM tasks s WHERE s.parent_id = t.id AND s.cancelled_at IS NULL) AS sub_total,
     (SELECT COUNT(*) FROM tasks s WHERE s.parent_id = t.id AND s.cancelled_at IS NULL AND s.status = 'concluida') AS sub_done,
     cb.name AS cancelled_by_name,
@@ -87,7 +88,7 @@ function listTasks(ctx, base, where, params) {
   const ref = today();
   const chronicMin = getSetting('chronic_reschedule_threshold');
   const extra = where ? ` AND (${where.replace(/^\s*WHERE\s+/i, '')})` : '';
-  const rows = attachCo(all(`${BASE_SQL} WHERE ${base}${extra} ORDER BY t.due_date IS NULL, t.due_date, t.id`, ...params)).filter(t => canSeeTask(ctx, t));
+  const rows = markNotStarted(attachCo(all(`${BASE_SQL} WHERE ${base}${extra} ORDER BY t.due_date IS NULL, t.due_date, t.id`, ...params)).filter(t => canSeeTask(ctx, t)));
   const rs = reschedulesByTask(rows.filter(t => t.reschedule_count).map(t => t.id));
   return rows.map(t => decorate(t, ref, rs.get(t.id) || [], chronicMin)).sort(byWorkOrder);
 }
@@ -104,7 +105,7 @@ function byWorkOrder(a, b) {
 function rawTask(id) {
   const t = one(`${BASE_SQL} WHERE t.id = ?`, id);
   if (!t) throw notFound('Tarefa não encontrada.');
-  return attachCo([t])[0];
+  return markNotStarted(attachCo([t]))[0];
 }
 
 export function loadVisible(ctx, id) {
@@ -338,7 +339,7 @@ export function getTask(ctx, id) {
     FROM task_history h LEFT JOIN users u ON u.id = h.user_id WHERE h.task_id = ? ORDER BY h.created_at DESC, h.id DESC`, id);
   const ref = today();
   const chronicMin = getSetting('chronic_reschedule_threshold');
-  const subRows = attachCo(all(`${BASE_SQL} WHERE t.parent_id = ? ORDER BY t.seq`, id)).filter(s => canSeeTask(ctx, s));
+  const subRows = markNotStarted(attachCo(all(`${BASE_SQL} WHERE t.parent_id = ? ORDER BY t.seq`, id)).filter(s => canSeeTask(ctx, s)));
   const subRs = reschedulesByTask(subRows.filter(s => s.reschedule_count).map(s => s.id));
   const subtasks = subRows.map(s => decorate(s, ref, subRs.get(s.id) || [], chronicMin));
   const parent = t.parent_id ? one(`${BASE_SQL} WHERE t.id = ?`, t.parent_id) : null;

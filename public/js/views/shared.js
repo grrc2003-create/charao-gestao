@@ -63,7 +63,15 @@ export function execInline(s) {
   </div>`;
 }
 
-export function kpiBlock(s, { linkBase, extra = [], alerts = null } = {}) {
+// Por que a lista tem mais atividades que os indicadores
+export function uncountedNote(s, { waiting = true } = {}) {
+  const u = s?.uncounted, ns = waiting ? u?.not_started || 0 : 0, nd = u?.no_due || 0;
+  if (!ns && !nd) return '';
+  const parts = [ns ? `${ns} de projeto não iniciado` : '', nd ? `${nd} sem prazo definido` : ''].filter(Boolean);
+  return html`<p class="uncounted">${icon('info')}<span>Fora dos indicadores: <b>${parts.join(' e ')}</b>.</span></p>`;
+}
+
+export function kpiBlock(s, { linkBase, extra = [], alerts = null, waiting = true } = {}) {
   const link = st => (linkBase ? `${linkBase}${linkBase.includes('?') ? '&' : '?'}status=${st}` : undefined);
   return html`<div class="kpis">
     ${kpi({ alert: worst(alerts, 'conclusao'), label: 'Conclusão', value: fmtPct(s.completion_pct ?? 0), hero: true, pct: s.completion_pct ?? 0, foot: `${s.done} de ${s.total} tarefas concluídas` })}
@@ -73,7 +81,7 @@ export function kpiBlock(s, { linkBase, extra = [], alerts = null } = {}) {
     ${kpi({ alert: worst(alerts, 'atrasadas', 'atraso_medio'), label: 'Atrasadas', value: s.late, href: link('atrasada'), color: STATUS_COLOR.atrasada, foot: s.avg_delay_days ? `atraso médio ${String(s.avg_delay_days).replace('.', ',')} d` : 'sem atrasos ativos' })}
     ${kpi({ alert: worst(alerts, 'no_prazo'), label: 'Entregas no prazo', value: fmtPct(s.on_time_pct), color: STATUS_COLOR.concluida, foot: `${s.on_time} de ${s.delivered} entregas` })}
     ${extra}
-  </div>`;
+  </div>${uncountedNote(s, { waiting })}`;
 }
 
 // Rosca de distribuição por status, com legenda clicável (identidade nunca só por cor)

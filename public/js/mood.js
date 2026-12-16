@@ -28,6 +28,8 @@ export function moodTasks(list, where = '') {
 // Resumo de indicadores (painel, empresa, projeto): atrasadas, pontualidade e conferências
 // late/review: listas de tarefas (quando a tela tem) para o Charão apontar; more/moreReview: link da lista completa
 export function moodSummary(s, where = '', { awaiting = 0, awaitingText = '', late = null, review = null, more = null, moreReview = null } = {}) {
+  if (s && !s.total && s.uncounted?.not_started) return { tone: 'espera', text: `${n(s.uncounted.not_started, 'tarefa esperando', 'tarefas esperando')} o projeto começar${where}.` };
+  if (s && !s.total && s.uncounted?.no_due) return { tone: 'espera', text: `${n(s.uncounted.no_due, 'tarefa sem prazo', 'tarefas sem prazo')}${where}: defina os prazos para acompanhar.` };
   if (!s || !s.total) return { tone: 'espera', text: `Ainda não há tarefas${where}.` };
   if (s.late) return { tone: 'insatisfacao', text: `${n(s.late, 'tarefa atrasada', 'tarefas atrasadas')}${where}.`, points: late ? taskPoints(late) : [], total: s.late, more };
   if (awaiting) return { tone: 'atencao', text: awaitingText || `${n(awaiting, 'entrega esperando', 'entregas esperando')} conferência.`, points: review ? taskPoints(review) : [], total: awaiting, more: moreReview };

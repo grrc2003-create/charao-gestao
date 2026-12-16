@@ -343,7 +343,7 @@ async function main() {
   ok((await ricardo('GET', '/field-list?user=5&include_done=1')).data.tasks.some(t => t.parent_code === motherT.code), 'subtarefas aparecem na lista de campo');
 
   console.log('Classificação (Grupo/Local/Etapa) e Gantt');
-  const np = await ricardo('POST', '/projects', { name: 'Obra Teste Classificação', client: 'Cliente X', stages: [{ name: 'Fundação' }, { name: 'Bloco A' }] });
+  const np = await ricardo('POST', '/projects', { name: 'Obra Teste Classificação', status: 'em_andamento', client: 'Cliente X', stages: [{ name: 'Fundação' }, { name: 'Bloco A' }] });
   ok(np.status === 201, 'projeto criado com classificações');
   let pj = (await ricardo('GET', `/projects/${np.data.id}`)).data;
   ok(pj.stages.map(s => s.name).join() === 'Geral,Fundação,Bloco A' && pj.stages[0].is_default, 'cada projeto tem "Geral" + as próprias classificações');
@@ -370,7 +370,7 @@ async function main() {
   ok(pj.stages.map(s => s.name).join() === 'Geral,Fundações,Cobertura' && (await ricardo('GET', `/tasks/${tFund}`)).data.stage_name === 'Fundações', 'tarefas acompanham a classificação renomeada');
   ok((await ricardo('PUT', `/projects/${np.data.id}`, { stages: [{ name: 'Geral' }] })).status === 400, '"Geral" é reservada');
   const rep = (await ricardo('GET', `/reports?type=projeto&id=${np.data.id}&level=detalhado&group=classificacao`)).data;
-  ok(rep.by_stage.some(g => g.label === 'Fundações' && g.summary.total === 3) && rep.tasks.every(t => t.stage_name === 'Fundações'), 'relatório agrupado por classificação');
+  ok(rep.by_stage.some(g => g.label === 'Fundações' && g.summary.total + g.summary.uncounted.no_due === 3) && rep.tasks.every(t => t.stage_name === 'Fundações'), 'relatório agrupado por classificação');
   ok(rep.gantt_tasks.length === rep.tasks.length && rep.gantt_tasks.find(t => t.id === tFund).start_date === '2099-01-01', 'relatório traz dados do Gantt');
   const repF = (await ricardo('GET', `/reports?type=projeto&id=${np.data.id}&level=resumo&stage=${geral}`)).data;
   ok(repF.summary.total === 0 && repF.stage_filter.join() === 'Geral', 'relatório filtrado por classificação');
@@ -419,7 +419,7 @@ async function main() {
 
   console.log('Indicadores de prazo e repactuação');
   const rsn = (await ricardo('GET', '/settings/reasons')).data[0].id;
-  const np2 = (await ricardo('POST', '/projects', { name: 'Obra Indicadores', client: 'Cliente Y' })).data.id;
+  const np2 = (await ricardo('POST', '/projects', { name: 'Obra Indicadores', status: 'em_andamento', client: 'Cliente Y' })).data.id;
   const mk = async (title, due) => (await ricardo('POST', '/tasks', { project_id: np2, title, description: title, assignee_id: 2, due_date: due })).data.id;
   const tPrev = await mk('Preventiva', '2099-06-10');
   await ricardo('POST', `/tasks/${tPrev}/reschedule`, { due_date: '2099-06-20', reason_id: rsn });
@@ -468,7 +468,7 @@ async function main() {
   await ricardo('PUT', '/settings/general', { chronic_reschedule_threshold: 3 });
   // Situação dos projetos (Projetos → Resumo)
   const hl = (await ricardo('GET', '/projects')).data;
-  ok(hl.filter(p => p.kind !== 'interno').every(p => ['critico', 'atencao', 'no_rumo', 'sem_prazo'].includes(p.health.level)) && hl.filter(p => p.kind === 'interno').every(p => p.health === null), 'projetos trazem a situação; áreas internas não');
+  ok(hl.filter(p => p.kind !== 'interno').every(p => ['critico', 'atencao', 'no_rumo', 'nao_iniciado', 'sem_prazo'].includes(p.health.level)) && hl.filter(p => p.kind === 'interno').every(p => p.health === null), 'projetos trazem a situação; áreas internas não');
   ok((await ricardo('PUT', '/settings/general', { health_gap_attention: 25 })).status === 400, 'limite de Atenção não pode passar o de Crítico');
   ok((await marcos('PUT', '/settings/general', { health_idle_days: 5 })).status === 403, 'colaborador não altera os limites da situação');
   {
@@ -484,10 +484,91 @@ async function main() {
     ok(run(50, null, 3).level === 'no_rumo' && run(50, null, 4).level === 'atencao', 'mais de 15% de tarefas atrasadas é atenção');
     ok(run(50, null, 0, '2026-02-10').level === 'atencao' && run(50, null, 0, '2026-02-11').level === 'no_rumo', '10 dias sem atualização é atenção');
     ok(run(50, null, 0, '2026-02-19', { status: 'em_andamento' }).level === 'sem_prazo', 'projeto sem datas fica sem prazo definido');
+    const ns = run(0, null, 9, '2026-01-01', { ...P, start_date: '2026-03-02', not_started: true });
+    ok(ns.level === 'nao_iniciado' && !ns.reasons.length && ns.expected === null && ns.starts_in === 10, 'projeto não iniciado não é avaliado e mostra em quantos dias começa');
+  }
+
+  console.log('Início do projeto: empurrar as datas e o que conta nos indicadores');
+  {
+    const mkP = async (name, extra = {}) => (await ricardo('POST', '/projects', { name, client: 'Cliente Início', status: 'em_andamento', member_ids: [4], ...extra })).data.id;
+    const P = await mkP('Obra Início', { start_date: '2026-03-02', end_date: '2026-06-30' });
+    const mkT = async (title, start_date, due_date, extra = {}) => (await ricardo('POST', '/tasks', { project_id: P, title, description: title, assignee_id: 4, priority: 'media', proof_type: 'nenhuma',
+      start_date: start_date || undefined, due_date: due_date || undefined, ...extra })).data.id;
+    const get = async id => (await ricardo('GET', `/tasks/${id}`)).data;
+    const put = b => ricardo('PUT', `/projects/${P}`, b);
+    const prev = async d => (await ricardo('GET', `/projects/${P}/start-preview?start=${d}`)).data;
+    const solo = await mkT('Sem avanço', '2026-03-02', '2026-03-06');
+    const main = await mkT('Principal', '2026-03-09', '2026-03-13');
+    const s1 = await mkT('Sub com avanço', '2026-03-09', '2026-03-10', { parent_id: main });
+    const s2 = await mkT('Sub sem avanço', '2026-03-11', '2026-03-13', { parent_id: main });
+    const folga = await mkT('Principal com folga', '2026-03-09', '2026-03-20');
+    const sf = await mkT('Sub da folga', '2026-03-09', '2026-03-12', { parent_id: folga });
+    const semPrazo = await mkT('Sem datas', null, null);
+    const cl = (await ricardo('POST', '/tasks', { project_id: P, task_type: 'checklist', title: 'Check-list', description: 'x', assignee_id: 4, start_date: '2026-03-16',
+      items: [{ text: 'Item 1', start_date: '2026-03-16', due_date: '2026-03-17' }, { text: 'Item 2', due_date: '2026-03-20' }] })).data.id;
+    const base = (await ricardo('GET', `/projects/${P}`)).data;
+    ok(base.summary.total === 7 && base.summary.uncounted.no_due === 1 && base.tasks.length === 8, 'atividade sem prazo fica na lista e fora dos indicadores');
+    await marcos('POST', `/tasks/${s1}/actions/start`, {});
+    ok((await get(s1)).status === 'em_andamento', 'subtarefa iniciada (preparo)');
+
+    const pv = await prev('2026-03-16');
+    ok(pv.work_days === 10 && pv.total === 5 && pv.kept.progress === 2 && pv.kept.undated === 1, `prévia: o que anda e o que fica (${pv.work_days}, ${pv.total}, ${JSON.stringify(pv.kept)})`);
+    ok(pv.moves.some(m => m.id === s2 && m.new_start === '2026-03-25' && m.new_due === '2026-03-27') && pv.end_new === '2026-07-14', 'prévia mostra as novas datas e o novo término do projeto');
+    ok((await get(solo)).start_date === '2026-03-02', 'a prévia não altera nada');
+    ok((await marcos('GET', `/projects/${P}/start-preview?start=2026-03-16`)).status === 403, 'colaborador não vê a prévia');
+    ok((await put({ start_date: '2026-03-03' })).status === 200 && (await get(solo)).start_date === '2026-03-02', 'sem a resposta Sim, as atividades não mudam');
+    ok((await put({ start_date: '2026-03-02', shift_tasks: 'nao' })).status === 200 && (await get(solo)).start_date === '2026-03-02', 'resposta Não: só o início do projeto muda');
+
+    ok((await put({ start_date: '2026-03-16', end_date: pv.end_new, shift_tasks: 'sim' })).status === 200, 'resposta Sim: início alterado e datas empurradas');
+    const a = await get(solo), b = await get(s1), c = await get(s2), m = await get(main), k = await get(cl);
+    ok(a.start_date === '2026-03-16' && a.due_date === '2026-03-20', 'atividade sem avanço anda com a mesma duração');
+    ok(b.start_date === '2026-03-09' && b.due_date === '2026-03-10', 'subtarefa com avanço fica como está');
+    ok(c.start_date === '2026-03-25' && c.due_date === '2026-03-27' && m.start_date === '2026-03-09' && m.due_date === '2026-03-27', 'subtarefa sem avanço anda e a principal acompanha');
+    ok((await get(folga)).due_date === '2026-04-06' && (await get(sf)).due_date === '2026-03-26', 'principal que anda junto mantém a folga depois da última subtarefa');
+    ok(k.due_date === '2026-04-06', `check-list anda com os itens (${k.due_date})`);
+    ok(k.checklist.items[0].start_date === '2026-03-30' && k.checklist.items[1].due_date === k.due_date, 'itens do check-list andam junto');
+    ok(a.reschedule_count === 0 && !a.original_due && a.history.some(h => h.action === 'Datas ajustadas pelo início do projeto'), 'não conta como reagendamento e fica no histórico');
+    ok((await get(semPrazo)).due_date === null, 'atividade sem datas continua sem datas');
+    const sch = (await ricardo('GET', `/projects/${P}`)).data.schedule;
+    ok(sch.net_days === 0 && sch.end === sch.end_original, 'mudar o início não vira atraso no prazo do projeto');
+    // Reagendada antes da mudança do início: o prazo original passa a ser o novo
+    const rsn = (await ricardo('GET', '/reschedule-reasons')).data?.find?.(r => !/outro/i.test(r.name))?.id || 1;
+    await ricardo('POST', `/tasks/${solo}/reschedule`, { due_date: '2026-03-25', reason_id: rsn });
+    ok((await get(solo)).original_due === '2026-03-20', 'reagendada depois: o original é o prazo já movido');
+    ok((await put({ start_date: '2026-03-02', end_date: '2026-06-30', shift_tasks: 'sim' })).status === 200 && (await get(s2)).start_date === '2026-03-11' && (await get(s2)).due_date === '2026-03-13', 'voltar o início devolve as datas');
+    const back = await get(solo);
+    ok(back.due_date === '2026-03-11' && !back.original_due && back.reschedule_count === 1, 'histórico de reagendamento preservado, prazo original refeito');
+    ok((await put({ start_date: '2026-12-01', end_date: '2026-06-30', shift_tasks: 'sim' })).status === 400 && (await get(s2)).start_date === '2026-03-11', 'início depois do término é recusado sem mover nada');
+
+    // Dependência: antecipar não coloca a sucessora antes da predecessora que ficou
+    const P2 = await mkP('Obra Início Dep', { start_date: '2026-03-16' });
+    const mk2 = async (t, s, d) => (await ricardo('POST', '/tasks', { project_id: P2, title: t, description: t, assignee_id: 4, priority: 'media', proof_type: 'nenhuma', start_date: s, due_date: d })).data.id;
+    const d1 = await mk2('Predecessora', '2026-03-16', '2026-03-20'), d2 = await mk2('Sucessora', '2026-03-23', '2026-03-25');
+    const dep = await ricardo('POST', '/dependencies', { pred: `t:${d1}`, succ: `t:${d2}` });
+    ok(dep.status < 300, `dependência criada (preparo) ${dep.status} ${JSON.stringify(dep.data)}`);
+    await marcos('POST', `/tasks/${d1}/actions/start`, {});
+    await ricardo('PUT', `/projects/${P2}`, { start_date: '2026-03-02', shift_tasks: 'sim' });
+    ok((await get(d1)).due_date === '2026-03-20' && (await get(d2)).start_date === '2026-03-23', 'antecipação respeita a predecessora que já começou');
+
+    // Projeto não iniciado: aparece nas listas, não conta nos indicadores nem como atrasado
+    const P3 = await mkP('Obra Não Iniciada', { status: 'planejamento', start_date: '2020-01-06' });
+    const n1 = (await ricardo('POST', '/tasks', { project_id: P3, title: 'Vencida', description: 'x', assignee_id: 4, priority: 'media', proof_type: 'nenhuma', start_date: '2020-01-06', due_date: '2020-01-10' })).data.id;
+    const dash0 = (await ricardo('GET', '/dashboard')).data.summary;
+    let g = (await ricardo('GET', `/projects/${P3}`)).data;
+    ok(g.not_started && g.summary.total === 0 && g.summary.uncounted.not_started === 1 && g.tasks.length === 1 && g.tasks[0].eff_status === 'aberta', 'projeto em planejamento sem avanço não conta e nada fica atrasado');
+    ok((await ricardo('GET', '/projects')).data.find(p => p.id === P3).health.level === 'nao_iniciado', 'situação "Não iniciado" no Resumo');
+    await ricardo('PUT', `/projects/${P3}`, { status: 'em_andamento' });
+    g = (await ricardo('GET', `/projects/${P3}`)).data;
+    ok(!g.not_started && g.summary.total === 1 && g.summary.late === 1 && (await ricardo('GET', '/dashboard')).data.summary.late === dash0.late + 1, 'em andamento com início no passado volta a contar');
+    await ricardo('PUT', `/projects/${P3}`, { start_date: '2099-01-05' });
+    ok((await ricardo('GET', `/projects/${P3}`)).data.not_started, 'início no futuro: não iniciado');
+    await marcos('POST', `/tasks/${n1}/actions/start`, {});
+    g = (await ricardo('GET', `/projects/${P3}`)).data;
+    ok(!g.not_started && g.summary.late === 1, 'a primeira atividade com avanço inicia o projeto');
   }
 
   console.log('Organização por dia, semana e mês');
-  const npP = (await ricardo('POST', '/projects', { name: 'Obra Períodos', client: 'Cliente Z' })).data.id;
+  const npP = (await ricardo('POST', '/projects', { name: 'Obra Períodos', status: 'em_andamento', client: 'Cliente Z' })).data.id;
   for (const [t, d] of [['Seg', '2099-06-01'], ['Dom', '2099-06-07'], ['Seg seguinte', '2099-06-08'], ['Julho', '2099-07-02'], ['Sem prazo', '']]) {
     await ricardo('POST', '/tasks', { project_id: npP, title: t, description: t, due_date: d || undefined });
   }
@@ -504,7 +585,7 @@ async function main() {
   ok(flw.context.org === 'semana' && flw.tasks[0].period_label.startsWith('Semana de 01/06') && flw.tasks.at(-1).period_label === 'Sem prazo', 'lista de campo organizada por semana');
 
   console.log('Cancelamento e exclusão de tarefas');
-  const npC = (await ricardo('POST', '/projects', { name: 'Obra Cancelamentos', client: 'Cliente C' })).data.id;
+  const npC = (await ricardo('POST', '/projects', { name: 'Obra Cancelamentos', status: 'em_andamento', client: 'Cliente C' })).data.id;
   const mkC = async (title, extra = {}) => (await ricardo('POST', '/tasks', { project_id: npC, title, description: title, assignee_id: 2, due_date: '2020-01-01', ...extra })).data.id;
   const cA = await mkC('Atrasada a cancelar');
   let sumBefore = (await ricardo('GET', `/projects/${npC}`)).data.summary;
@@ -567,7 +648,7 @@ async function main() {
   const plus = n => new Date(Date.parse(TODAY + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10);
   const wd = d => new Date(Date.parse(d + 'T00:00:00Z')).getUTCDay();
   let nextMon = plus(1); while (wd(nextMon) !== 1) nextMon = plus((Date.parse(nextMon) - Date.parse(TODAY)) / 86400e3 + 1);
-  const npR = (await ricardo('POST', '/projects', { name: 'Obra Recorrências', client: 'Cliente R', stages: [{ name: 'Segurança' }] })).data.id;
+  const npR = (await ricardo('POST', '/projects', { name: 'Obra Recorrências', status: 'em_andamento', client: 'Cliente R', stages: [{ name: 'Segurança' }] })).data.id;
   const segStage = (await ricardo('GET', `/projects/${npR}`)).data.stages.find(s => s.name === 'Segurança').id;
   const pv = (await ricardo('POST', '/recurrences/preview', { freq: 'semanal', weekdays: [1, 3], start_date: nextMon, end_type: 'ocorrencias', end_count: 6 })).data;
   ok(pv.description.startsWith('Toda semana: segunda e quarta') && pv.next.length === 6 && pv.total === 6, 'prévia da regra (descrição e próximas datas)');
@@ -788,7 +869,7 @@ async function main() {
   const rtMe = (await marcos('GET', '/reports?type=tarefas&level=resumo&assignee=me&due=7d')).data;
   ok(rtMe.summary.total === lstMe.length && rtMe.scope.subtitle.includes('Responsável: Marcos Silva') && rtMe.scope.subtitle.includes('Próximos 7 dias'), 'filtros "Minhas tarefas" e prazo respeitados');
   const rtAll = (await ricardo('GET', '/reports?type=tarefas&level=resumo')).data;
-  ok(rtAll.summary.total === (await ricardo('GET', '/tasks')).data.length && /sem filtros/.test(rtAll.scope.subtitle), 'sem filtros: todas as tarefas visíveis');
+  ok(rtAll.summary.total + rtAll.summary.uncounted.no_due + rtAll.summary.uncounted.not_started === (await ricardo('GET', '/tasks')).data.filter(t => t.project_restricted !== 2).length && /sem filtros/.test(rtAll.scope.subtitle), 'sem filtros: todas as tarefas visíveis');
   const rtJ = (await juliana('GET', '/reports?type=tarefas&level=detalhado&project=1')).data;
   ok(rtJ.summary.total === 0 && !rtJ.scope.subtitle.includes('PRJ-001'), 'relatório não expõe projeto sem acesso');
   const rtC = (await ricardo('GET', '/reports?type=tarefas&level=detalhado&status=cancelada')).data;
@@ -1253,7 +1334,7 @@ async function main() {
   const tObra = pTypes.find(t => t.name === 'Obra').id;
   const tRef = pTypes.find(t => t.name === 'Reforma').id;
   const ptA = (await ricardo('POST', '/projects', { name: 'Obra Tipo A', client: 'Cliente T', type_id: tObra })).data.id;
-  const ptB = (await ricardo('POST', '/projects', { name: 'Reforma Tipo B', client: 'Cliente T', type_id: tRef })).data.id;
+  const ptB = (await ricardo('POST', '/projects', { name: 'Reforma Tipo B', status: 'em_andamento', client: 'Cliente T', type_id: tRef })).data.id;
   ok((await ricardo('GET', `/projects/${ptA}`)).data.type_name === 'Obra', 'projeto guarda o tipo escolhido');
   ok((await ricardo('POST', '/projects', { name: 'X', client: 'Y', type_id: 99999 })).status === 400, 'tipo inexistente é recusado');
   const ptInt = (await ricardo('POST', '/projects', { name: 'Área T', kind: 'interno', type_id: tObra })).data.id;

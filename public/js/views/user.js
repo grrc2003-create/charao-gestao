@@ -1,7 +1,7 @@
 // Tela individual do usuário: indicadores, comportamento operacional, tarefas próprias e visão da equipe.
 import { html, api, icon, avatar, ROLE, SCOPE, STATUS, STATUS_ORDER, fmtPct, roleLabel } from '../core.js';
 import { ganttSection, bindGanttSections } from './gantt.js';
-import { fold, bindFolds, nOf, checklistFold, pageHead, kpi, donut, taskList, bindCommon, fieldListButton, userRankRow, rankUsers, STATUS_COLOR, execKpis } from './shared.js';
+import { fold, bindFolds, nOf, checklistFold, pageHead, uncountedNote, kpi, donut, taskList, bindCommon, fieldListButton, userRankRow, rankUsers, STATUS_COLOR, execKpis } from './shared.js';
 import { deadlineSection, deadlineTable } from './deadlines.js';
 import { readOrg, saveOrg, orgControl } from './periods.js';
 import { checklistSection, bindChecklistCards } from './checklist-cards.js';
@@ -99,6 +99,7 @@ export async function view({ params, query, setQuery, render, state, panel = fal
         ${kpi({ label: 'Média de atraso', value: fmtDays(s.avg_delay_days), unit: ' dias', color: STATUS_COLOR.aguardando_conferencia, foot: 'entregas tardias e atrasos ativos' })}
         ${kpi({ label: 'Origem das tarefas', value: s.self_created, unit: ` próprias`, color: '#707E8B', foot: `${s.assigned_by_manager} atribuídas por gestor · ${s.created_by_user} criadas no total` })}
       </div>
+      ${uncountedNote(s)}
       ${execKpis(s)}
 
       ${evolutionSection({ scope: 'usuario', id: u.id, sub: `${u.name.split(' ')[0]} comparado com a empresa` })}

@@ -2,6 +2,7 @@ import { html, api, icon, PROJECT_STATUS, STATUS, STATUS_ORDER, fmtDate, fmtPct,
 import { moodSummary } from '../mood.js';
 import { quotesCard, quotesKpi } from './quotes.js';
 import { projectCard as masterListCard, bindItems as bindMasterList } from './master-list.js';
+import { startSheet, notStartedBanner } from './project-start.js';
 import { evaluateAlerts, alertMap, alertsBanner, alertsSheet } from './project-alerts.js';
 import { fold, bindFolds, pageHead, kpi, kpiBlock, donut, taskList, bindCommon, fieldListButton, STATUS_COLOR, execKpis, execInline, scheduleLine } from './shared.js';
 import { deadlineSection, deadlineTable } from './deadlines.js';
@@ -65,13 +66,15 @@ export async function view({ params, query, setQuery, render, navigate }) {
           ${p.can_create_task ? html`<a class="btn btn-ghost" href="#/projetos/${p.id}/importar" title="Importar várias tarefas por planilha (planejamento)">${icon('file')}Importar tarefas</a><a class="btn btn-primary" href="#/tarefas/nova?projeto=${p.id}">${icon('plus')}Nova tarefa</a>` : ''}`,
       })}
 
+      ${notStartedBanner(p)}
       ${p.schedule ? html`<section class="card section sch-card"><div class="card-head"><h2>${icon('calendar')}Prazo do projeto</h2><span class="sub">pelas tarefas e subtarefas</span></div>
         <div class="card-body"><div class="stat-inline sch-line">${scheduleLine(p)}</div>
+          <div class="ps-start"><span>Início do projeto: <b>${p.start_date ? fmtDate(p.start_date) : 'não definido'}</b></span>${p.can_edit ? html`<button type="button" class="btn btn-ghost btn-sm" data-ps-start>${icon('edit')}${p.start_date ? 'Alterar início' : 'Definir início'}</button>` : ''}</div>
           ${p.schedule.impacting.length ? html`<details class="sch-det"><summary>Tarefas reagendadas que mudaram o fim do projeto (prazo original ${fmtDate(p.schedule.end_original)})</summary>
             <ul>${p.schedule.impacting.map(x => html`<li><a href="#/tarefas/${x.id}"><span class="mono">${x.code}</span> ${x.title}</a><b class="${x.days > 0 ? 'is-late' : 'is-early'}">${x.days > 0 ? `+${x.days}` : x.days} d</b></li>`)}</ul></details>`
             : html`<p class="muted" style="margin:6px 0 0;font-size:12.5px">${p.schedule.rescheduled_tasks ? `${p.schedule.rescheduled_tasks} tarefa(s) reagendada(s), sem mudar o fim do projeto.` : 'Nenhum reagendamento mudou o fim do projeto.'}</p>`}</div></section>` : ''}
       ${alertsBanner(alerts, alertConf, alertConf?.can_edit)}
-      ${kpiBlock(p.summary, { alerts: alertsBy })}
+      ${kpiBlock(p.summary, { alerts: alertsBy, waiting: false })}
       ${execKpis(p.summary, { alerts: alertsBy, extra: qOk ? kpi({ alert: qWorst, label: `Cotações${qPct === null ? '' : ` · ${qPct}% com 3+ propostas`}`, ...quotesKpi(quotes), href: `#/projetos/${p.id}/cotacoes`, color: '#3B6D11' }) : '' })}
       ${qOk ? quotesCard(quotes, p.id) : ''}
       ${p.kind !== 'interno' && ml ? fold('listamestra', ml.items.length ? `Lista Mestra: ${plural(ml.summary.total, 'projeto', 'projetos')}${ml.summary.alterados ? ` · ${ml.summary.alterados} com alteração` : ''}` : 'Lista Mestra: nenhum projeto', ml.summary.atrasado ? plural(ml.summary.atrasado, 'projeto atrasado', 'projetos atrasados') : '', masterListCard(ml, p.id)) : ''}
@@ -156,6 +159,7 @@ export async function view({ params, query, setQuery, render, navigate }) {
       const mlCard = root.querySelector('#ml-card');
       if (mlCard) bindMasterList(mlCard, ml, () => render());
       bindEvolution(root);
+      root.querySelector('[data-ps-start]')?.addEventListener('click', () => startSheet(p, () => render()));
       // Botão "PDF" em cada quadro: imprime só aquele visual
       addPdfButtons(root, { title: `${p.code} · ${p.name}`, sub: p.client });
       bindGanttSections(root, url => api(url));

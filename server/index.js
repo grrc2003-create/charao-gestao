@@ -16,6 +16,7 @@ import * as TaskAlerts from './services/task-alerts.js';
 import * as Storage from './services/storage.js';
 import { evolution } from './services/evolution.js';
 import * as Projects from './services/projects.js';
+import * as ProjectStart from './services/project-start.js';
 import * as Users from './services/users.js';
 import * as Reports from './services/reports.js';
 import * as Settings from './services/settings.js';
@@ -644,6 +645,8 @@ api.post('/api/projects', async (req, res, { ctx, body }) => {
   send(res, 201, { id, holidays });
 });
 api.get('/api/projects/:id', (req, res, { ctx, params }) => { requireSection(ctx.user, 'projetos'); send(res, 200, Projects.getProject(ctx, intOrNull(params.id))); });
+// Prévia das atividades que andam junto quando o início do projeto muda
+api.get('/api/projects/:id/start-preview', (req, res, { ctx, params, query }) => { requireSection(ctx.user, 'projetos'); send(res, 200, ProjectStart.previewStart(ctx, intOrNull(params.id), query.get('start'))); });
 api.put('/api/projects/:id', async (req, res, { ctx, params, body }) => {
   const id = intOrNull(params.id);
   const before = one('SELECT uf, ibge_code, holidays_synced_at FROM projects WHERE id = ?', id);

@@ -1,6 +1,6 @@
 // Documento de relatório (A4) — pronto para impressão / salvar em PDF.
 import { html, raw, api, esc, icon, STATUS, STATUS_ORDER, PROOF, PRIORITY, fmtDate, fmtDateTime, fmtPct } from '../core.js';
-import { STATUS_COLOR } from './shared.js';
+import { STATUS_COLOR, uncountedNote } from './shared.js';
 import { printToolbar, bindPrintToolbar, setPageFooter } from './print-common.js';
 import { ganttChart, drawGanttLinks } from './gantt.js';
 import { periodKey, periodInfo } from './periods.js';
@@ -12,7 +12,7 @@ const LEVEL_TITLE = { resumo: 'Resumo', detalhado: 'Detalhado', completo: 'Compl
 function executiveSummary(r) {
   const s = r.summary;
   const parts = [];
-  if (!s.total) return ['Não há tarefas no escopo e período selecionados.'];
+  if (!s.total) return [s.uncounted?.not_started || s.uncounted?.no_due ? 'As tarefas deste escopo ainda não contam nos indicadores (projeto não iniciado ou sem prazo definido).' : 'Não há tarefas no escopo e período selecionados.'];
   parts.push(`O escopo analisado reúne ${s.total} tarefa(s), das quais ${s.done} estão concluídas (${fmtPct(s.completion_pct ?? 0)}), ${s.in_progress + s.open} seguem em execução ou abertas e ${s.review} aguardam conferência.`);
   if (s.late) parts.push(`Há ${s.late} tarefa(s) com prazo vencido sem entrega, com atraso médio de ${String(s.avg_delay_days).replace('.', ',')} dia(s) considerando entregas tardias e atrasos ativos.`);
   else parts.push('Não há tarefas com prazo vencido sem entrega na data de referência.');
@@ -218,7 +218,7 @@ export async function view({ query, state }) {
           ${kpiBox('Concluídas', s.done, null, STATUS_COLOR.concluida)}
           ${kpiBox('Entregas no prazo', fmtPct(s.on_time_pct), `${s.on_time} de ${s.delivered}`, STATUS_COLOR.concluida)}
           ${kpiBox('Entregas tardias', s.late_deliveries, null, '#707E8B')}
-        </div>
+        </div>${uncountedNote(s)}
       </section>
 
       ${statsUser ? html`<section class="r-section avoid"><h3 class="r-h">${r.type === 'equipe' ? 'Indicadores próprios do gestor' : 'Comportamento operacional'}</h3>

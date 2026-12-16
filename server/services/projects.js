@@ -2,6 +2,8 @@
 import { projectSchedule } from './schedule.js';
 import { quotesProgress } from './quotes.js';
 import { projectHealth } from './project-health.js';
+import { applyStart } from './project-start.js';
+import { notStartedProjects, isNotStarted } from '../lib/project-started.js';
 import { all, one, run, tx } from '../db.js';
 import { badRequest, forbidden, notFound, str, oneOf, date, intOrNull } from '../lib/http.js';
 import { canAccessProject, canManageProject, usersWithProjectAccess, isAdmin, companyRestriction, chosenCompanies } from '../lib/permissions.js';
@@ -62,11 +64,11 @@ export function lastActivity() {
 
 export function listProjects(ctx, tasks = listVisible(ctx)) {
   const rows = all(`${BASE} ORDER BY p.kind = 'interno', p.code`).filter(p => canAccessProject(ctx.user, p.id, ctx.projects));
-  const lim = healthLimits(), last = lastActivity(), ref = today(), quotes = quotesProgress();
+  const lim = healthLimits(), last = lastActivity(), ref = today(), quotes = quotesProgress(), waiting = notStartedProjects();
   return rows.map(p => {
     const summary = execSummary(tasks.filter(t => t.project_id === p.id)), schedule = projectSchedule(p.id);
-    return { ...p, members: members(p.id), summary, schedule, quotes: quotes.get(p.id) || null, can_edit: canManageProject(ctx, p.id),
-      health: p.kind === 'interno' ? null : projectHealth(p, summary, schedule, localDate(last.get(p.id) || p.created_at), lim, ref) };
+    return { ...p, not_started: waiting.has(p.id), members: members(p.id), summary, schedule, quotes: quotes.get(p.id) || null, can_edit: canManageProject(ctx, p.id),
+      health: p.kind === 'interno' ? null : projectHealth({ ...p, not_started: waiting.has(p.id) }, summary, schedule, localDate(last.get(p.id) || p.created_at), lim, ref) };
   });
 }
 
@@ -91,6 +93,7 @@ export function getProject(ctx, id) {
   const stages = listStages(id).map(s => ({ ...s, summary: execSummary(tasks.filter(t => t.stage_id === s.id)) }));
   return {
     ...p,
+    not_started: isNotStarted(id),
     stages,
     trend: monthlyTrend(tasks),
     dist_by: rescheduleContributors(tasks),
@@ -217,7 +220,9 @@ export function updateProject(ctx, id, body, ip) {
     const teamLog = body.member_ids !== undefined ? syncTeam(id, memberIds, members(id).map(m => m.id)) : null;
     const changed = Object.keys(d).filter(k => (d[k] ?? null) !== (p[k] ?? null));
     const stagesLog = syncStages(id, body.stages);
-    audit(ctx.user.id, 'project', id, 'Projeto atualizado', { campos: changed, ...(stagesLog ? { classificacoes: stagesLog } : {}), ...(teamLog ? { equipe_e_acesso: teamLog } : {}) }, ip);
+    // Início alterado: as atividades sem avanço só andam junto com a resposta Sim
+    const moved = body.shift_tasks === 'sim' && d.start_date && d.start_date !== p.start_date ? applyStart(p, d.start_date, ctx.user.id) : null;
+    audit(ctx.user.id, 'project', id, 'Projeto atualizado', { campos: changed, ...(moved ? { inicio_empurrou: moved } : {}), ...(stagesLog ? { classificacoes: stagesLog } : {}), ...(teamLog ? { equipe_e_acesso: teamLog } : {}) }, ip);
   });
 }
 

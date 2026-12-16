@@ -16,14 +16,22 @@ export const addDays = (d, n) => new Date(Date.parse(d) + n * 86400e3).toISOStri
 // Tarefas do Financeiro (área restrita 2) só entram nos indicadores se criadas depois desta data: as anteriores são da
 // implantação. Continuam nas listas de tarefas e no Financeiro; as demais tarefas não mudam.
 const FINANCE_COUNTS_AFTER = process.env.FINANCE_INDICATORS_AFTER || '2026-11-03';
-export const countsInIndicators = t => t.project_restricted !== 2 || localDate(t.created_at) > FINANCE_COUNTS_AFTER;
+const financeCounts = t => t.project_restricted !== 2 || localDate(t.created_at) > FINANCE_COUNTS_AFTER;
+// Também ficam de fora as atividades sem prazo e as de projeto que ainda não começou (lib/project-started.js): seguem só nas listas
+export const countsInIndicators = t => financeCounts(t) && !!t.due_date && !t.project_not_started;
+// Quantas ficaram de fora e por quê, para a tela explicar a diferença entre a lista e os indicadores
+const uncountedOf = tasks => {
+  const out = { not_started: 0, no_due: 0 };
+  for (const t of tasks) if (!t.cancelled_at && financeCounts(t)) { if (t.project_not_started) out.not_started++; else if (!t.due_date) out.no_due++; }
+  return out;
+};
 
 export const STATUSES = ['aberta', 'em_andamento', 'aguardando_conferencia', 'atrasada', 'concluida'];
 
-// 'atrasada' = prazo vencido e ainda não entregue (aberta ou em andamento)
+// 'atrasada' = prazo vencido e ainda não entregue (aberta ou em andamento), em projeto que já começou
 export function effectiveStatus(t, ref = today()) {
   if (t.cancelled_at) return 'cancelada';
-  if ((t.status === 'aberta' || t.status === 'em_andamento') && t.due_date && t.due_date < ref) return 'atrasada';
+  if ((t.status === 'aberta' || t.status === 'em_andamento') && t.due_date && t.due_date < ref && !t.project_not_started) return 'atrasada';
   return t.status;
 }
 
@@ -105,6 +113,7 @@ export function summarize(tasks, ref = today(), { raw = false, reviewTasks = nul
   const dist = { r0: 0, r1: 0, r2: 0, r3: 0 };
   // Execução: dias do início à conclusão real, entregas antecipadas e atraso de preenchimento
   let execN = 0, execDays = 0, early = 0, earlyDays = 0, fillN = 0, fillDays = 0;
+  const uncounted = raw ? null : uncountedOf(tasks);
   tasks = tasks.filter(t => !t.cancelled_at && (raw || countsInIndicators(t)));
   const reviewLate = (reviewTasks || tasks).filter(t => t.review_late_hours > 0 && !t.cancelled_at && (raw || countsInIndicators(t)));
   const reviewHours = reviewLate.reduce((n, t) => n + t.review_late_hours, 0);
@@ -139,6 +148,7 @@ export function summarize(tasks, ref = today(), { raw = false, reviewTasks = nul
   const total = tasks.length;
   return {
     total,
+    uncounted,
     by_status: by,
     open: by.aberta,
     in_progress: by.em_andamento,
@@ -263,6 +273,7 @@ export function deadlineDetail(tasks, { month = '', view = 'atrasadas' } = {}, r
 
 // Indicadores individuais (tarefas atribuídas ao usuário + origem das tarefas)
 export function userStats(user, tasks, usersById) {
+  const uncounted = uncountedOf(tasks.filter(t => isResponsible(t, user.id)));
   tasks = tasks.filter(countsInIndicators);
   const assigned = tasks.filter(t => isResponsible(t, user.id));
   const s = summarize(assigned, undefined, { reviewTasks: tasks.filter(t => t.review_leader_id === user.id) });
@@ -274,6 +285,7 @@ export function userStats(user, tasks, usersById) {
   });
   return {
     ...s,
+    uncounted,
     assigned: assigned.length,
     assigned_items: assigned.filter(t => t.checklist_item).length,
     created_by_user: created.length,

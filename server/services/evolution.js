@@ -41,7 +41,7 @@ function factsOf(t) {
     work: act && act.work_days !== null ? act.work_days : null,
     late_now: t.eff_status === 'atrasada',
     first_due: t.original_due || t.due_date || null,
-    moves: (t.reschedule_entries || []).filter(r => r.new_due).map(r => ({ on: localDate(r.created_at), due: r.new_due })),
+    moves: (t.reschedule_entries || []).filter(r => r.new_due && r.created_at > (t.replanned_at || '')).map(r => ({ on: localDate(r.created_at), due: r.new_due })),
   };
 }
 

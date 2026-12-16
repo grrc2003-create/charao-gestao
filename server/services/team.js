@@ -6,6 +6,7 @@ import { isAdmin, requireSection, hasSection, teamIds, sameCompanyOk, companyRes
 import { applyUserCompany } from './companies.js';
 import { audit } from './audit.js';
 import { today } from './metrics.js';
+import { notStartedProjects } from '../lib/project-started.js';
 import { NO_LOGIN, placeholderEmail, isPlaceholderEmail, assertNoManagerCycle } from './users.js';
 import { vacationSummary } from './vacations.js';
 import { fieldTeams } from './field.js';
@@ -18,13 +19,14 @@ const missingFunction = u => !String(u.job_title || '').trim() || !String(u.resp
 // Tarefas em aberto / atrasadas / em conferência por responsável (todas as áreas)
 function taskLoad() {
   const ref = today();
+  const waiting = JSON.stringify([...notStartedProjects()]); // projeto não iniciado não gera atraso
   const rows = all(`SELECT assignee_id,
       SUM(CASE WHEN status IN ('aberta','em_andamento') THEN 1 ELSE 0 END) AS open,
-      SUM(CASE WHEN status IN ('aberta','em_andamento') AND due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END) AS late,
+      SUM(CASE WHEN status IN ('aberta','em_andamento') AND due_date IS NOT NULL AND due_date < ? AND project_id NOT IN (SELECT value FROM json_each(?)) THEN 1 ELSE 0 END) AS late,
       SUM(CASE WHEN status = 'aguardando_conferencia' THEN 1 ELSE 0 END) AS review
-    FROM (SELECT assignee_id, status, due_date, cancelled_at FROM tasks
-      UNION ALL SELECT ta.user_id, t.status, t.due_date, t.cancelled_at FROM task_assignees ta JOIN tasks t ON t.id = ta.task_id WHERE ta.user_id IS NOT t.assignee_id)
-    WHERE cancelled_at IS NULL AND assignee_id IS NOT NULL GROUP BY assignee_id`, ref);
+    FROM (SELECT assignee_id, status, due_date, cancelled_at, project_id FROM tasks
+      UNION ALL SELECT ta.user_id, t.status, t.due_date, t.cancelled_at, t.project_id FROM task_assignees ta JOIN tasks t ON t.id = ta.task_id WHERE ta.user_id IS NOT t.assignee_id)
+    WHERE cancelled_at IS NULL AND assignee_id IS NOT NULL GROUP BY assignee_id`, ref, waiting);
   return new Map(rows.map(r => [r.assignee_id, r]));
 }
 

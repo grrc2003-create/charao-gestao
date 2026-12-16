@@ -1,9 +1,11 @@
 // Regras de negócio de projetos.
 import { projectSchedule } from './schedule.js';
+import { quotesProgress } from './quotes.js';
+import { projectHealth } from './project-health.js';
 import { all, one, run, tx } from '../db.js';
 import { badRequest, forbidden, notFound, str, oneOf, date, intOrNull } from '../lib/http.js';
 import { canAccessProject, canManageProject, usersWithProjectAccess, isAdmin, companyRestriction, chosenCompanies } from '../lib/permissions.js';
-import { summarize, monthlyTrend, rescheduleContributors } from './metrics.js';
+import { summarize, monthlyTrend, rescheduleContributors, localDate, today } from './metrics.js';
 import { listVisible, listCancelled, execSummary } from './tasks.js';
 import { audit } from './audit.js';
 import { listStages, syncStages, defaultStageId } from './stages.js';
@@ -46,11 +48,25 @@ function syncTeam(projectId, memberIds, before = []) {
   return added.length || removed.length ? { incluidos: added.map(name), removidos: removed.map(name) } : null;
 }
 
+// Limites da situação do projeto (Configurações → Situação dos projetos)
+export const healthLimits = () => ({
+  gap_critical: getSetting('health_gap_critical'), gap_attention: getSetting('health_gap_attention'),
+  slip_critical: getSetting('health_slip_critical'), late_pct: getSetting('health_late_pct'), idle_days: getSetting('health_idle_days'),
+});
+
+// Última movimentação das tarefas de cada projeto
+export function lastActivity() {
+  return new Map(all(`SELECT t.project_id AS id, MAX(MAX(t.created_at), COALESCE(MAX(h.created_at), '')) AS at
+    FROM tasks t LEFT JOIN task_history h ON h.task_id = t.id GROUP BY t.project_id`).map(r => [r.id, r.at]));
+}
+
 export function listProjects(ctx, tasks = listVisible(ctx)) {
   const rows = all(`${BASE} ORDER BY p.kind = 'interno', p.code`).filter(p => canAccessProject(ctx.user, p.id, ctx.projects));
+  const lim = healthLimits(), last = lastActivity(), ref = today(), quotes = quotesProgress();
   return rows.map(p => {
-    const pt = tasks.filter(t => t.project_id === p.id);
-    return { ...p, members: members(p.id), summary: execSummary(pt), schedule: projectSchedule(p.id), can_edit: canManageProject(ctx, p.id) };
+    const summary = execSummary(tasks.filter(t => t.project_id === p.id)), schedule = projectSchedule(p.id);
+    return { ...p, members: members(p.id), summary, schedule, quotes: quotes.get(p.id) || null, can_edit: canManageProject(ctx, p.id),
+      health: p.kind === 'interno' ? null : projectHealth(p, summary, schedule, localDate(last.get(p.id) || p.created_at), lim, ref) };
   });
 }
 

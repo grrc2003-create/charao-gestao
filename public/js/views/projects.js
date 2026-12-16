@@ -1,6 +1,7 @@
-import { html, api, icon, PROJECT_STATUS, fmtDate, fmtPct, progress, todayISO } from '../core.js';
+import { html, api, icon, avatar, PROJECT_STATUS, fmtDate, fmtPct, progress, todayISO } from '../core.js';
 import { toast } from '../ui.js';
 import { pageHead, stackBar, bindCommon, STATUS_COLOR, execInline, scheduleLine, companyOptions, companiesIn } from './shared.js';
+import { overview, viewTabs, bindViewTabs, levelPill, quotesLine } from './projects-overview.js';
 import { setPendingPlanning, downloadPlanningTemplate } from './planning-import.js';
 
 export async function list({ state, query, setQuery }) {
@@ -13,24 +14,26 @@ export async function list({ state, query, setQuery }) {
   const coQ = Number(query.get('empresa')) || 0;
   const allProjects = projects;
   projects = coQ ? projects.filter(p => p.company_id === coQ) : projects;
+  // Resumo gerencial é a tela inicial; endereços com filtro da lista e quem não tem obra ativa continuam na lista
+  const hasWork = allProjects.some(p => p.kind !== 'interno' && ['planejamento', 'em_andamento', 'pausado'].includes(p.status));
+  const viewQ = query.get('visao') || (query.get('status') || query.get('type') || !hasWork ? 'lista' : 'resumo');
+  const headActions = canCreate ? html`<a class="btn btn-ghost" href="#/projetos/novo?tipo=interno">${icon('plus')}Nova área interna</a><a class="btn btn-accent" href="#/projetos/novo">${icon('plus')}Novo projeto</a>` : '';
+  if (viewQ !== 'lista') return overview({ state, projects: allProjects, types, cos, query, setQuery, actions: headActions, canCreate });
   const groups = {
     ativos: p => ['planejamento', 'em_andamento', 'pausado'].includes(p.status),
     concluidos: p => p.status === 'concluido',
     todos: () => true,
   };
 
-  const card = p => html`<a class="card proj-card" href="#/projetos/${p.id}" data-status="${p.status}">
-    <div class="card-body" style="display:grid;gap:10px">
-      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
-        <span class="mono muted" style="font-weight:600">${p.code}</span>${p.kind === 'interno' ? html`<span class="pill pill-orange">Interno</span>` : html`<span class="pill ${p.status === 'em_andamento' ? '' : 'pill-sand'}">${PROJECT_STATUS[p.status]}</span>`}</div>
-      <div><h2 style="font-size:16px">${p.name}</h2><div class="muted" style="font-size:13px">${p.client}${p.company_key !== 'charao' && p.company_name ? html` · <span class="pill pill-co">${p.company_name}</span>` : ''}</div></div>
-      <div style="display:flex;align-items:center;gap:10px"><div style="flex:1">${progress(p.summary.completion_pct ?? 0)}</div><b>${fmtPct(p.summary.completion_pct ?? 0)}</b></div>
-      ${stackBar(p.summary.by_status)}
-      <div class="stat-inline"><span><b>${p.summary.total}</b> tarefas</span><span><b>${p.summary.in_progress}</b> em andamento</span>
-        <span style="color:${p.summary.late ? STATUS_COLOR.atrasada : ''}"><b style="color:inherit">${p.summary.late}</b> atrasadas</span></div>
-      ${execInline(p.summary)}
-      ${p.lead_name || p.start_date || p.end_date || p.schedule ? html`<div class="stat-inline sch-line">${p.lead_name ? html`<span>${icon('user')} ${p.lead_name}</span>` : ''}${scheduleLine(p)}</div>` : ''}
-    </div></a>`;
+  // Uma linha por projeto: situação, gestor, avanço, tarefas e prazo
+  const row = p => html`<a class="prl-row" href="#/projetos/${p.id}" data-status="${p.status}">
+    <div class="prl-name"><b>${p.name}</b><small><span class="mono">${p.code}</span>${p.client ? ` · ${p.client}` : ''}${p.company_key !== 'charao' && p.company_name ? html` · <span class="pill pill-co">${p.company_name}</span>` : ''}</small></div>
+    <div class="prl-sit">${p.kind === 'interno' ? html`<span class="pill pill-orange">Interno</span>` : html`${p.health && !['concluido', 'cancelado'].includes(p.status) ? levelPill(p.health.level) : ''}<span>${PROJECT_STATUS[p.status]}</span>`}</div>
+    <div class="prl-lead">${p.lead_name ? html`${avatar(p.lead_name, 'sm', p.lead_id)}<span>${p.lead_name}</span>` : html`<span class="muted">Sem gestor</span>`}</div>
+    <div class="prl-adv"><div class="gv-qt"><em>Tarefas <strong>${fmtPct(p.summary.completion_pct ?? 0)}</strong></em>${progress(p.summary.completion_pct ?? 0)}</div>${quotesLine(p.quotes)}</div>
+    <div class="prl-tasks">${stackBar(p.summary.by_status)}<p><span><b>${p.summary.total}</b> tarefas</span><span><b>${p.summary.in_progress}</b> em andamento</span><span style="color:${p.summary.late ? STATUS_COLOR.atrasada : ''}"><b>${p.summary.late}</b> atrasadas</span></p>${execInline(p.summary)}</div>
+    <div class="prl-term stat-inline sch-line">${scheduleLine(p) || html`<span class="muted">Sem prazo</span>`}</div></a>`;
+  const table = body => html`<div class="card prl"><div class="prl-h" aria-hidden="true"><span>Projeto</span><span>Situação</span><span>Gestor</span><span>Avanço</span><span>Tarefas</span><span>Prazo</span></div>${body}</div>`;
 
   // Charão: projetos (do filtro) com tarefas atrasadas
   const shownP = projects.filter(groups[filter] || groups.ativos);
@@ -49,8 +52,9 @@ export async function list({ state, query, setQuery }) {
         eyebrow: 'Cadastro e acompanhamento',
         title: 'Projetos',
         sub: 'Obras recebem código PRJ-000 e áreas internas da empresa INT-000; as tarefas seguem a sequência do código (ex.: PRJ-000-00000).',
-        actions: canCreate ? html`<a class="btn btn-ghost" href="#/projetos/novo?tipo=interno">${icon('plus')}Nova área interna</a><a class="btn btn-accent" href="#/projetos/novo">${icon('plus')}Novo projeto</a>` : '',
+        actions: headActions,
       })}
+      ${viewTabs('lista', coQ)}
       ${cos.length > 1 ? html`<div class="chips" role="group" aria-label="Filtrar por empresa" style="margin-bottom:8px">
         <button class="chip" data-co="" aria-pressed="${!coQ}">Todas as empresas<span class="n">${allProjects.length}</span></button>
         ${cos.map(c => html`<button class="chip" data-co="${c.id}" aria-pressed="${coQ === c.id}">${c.name}<span class="n">${allProjects.filter(p => p.company_id === c.id).length}</span></button>`)}</div>` : ''}
@@ -72,28 +76,27 @@ export async function list({ state, query, setQuery }) {
             ${sections.map(g => html`<button class="chip" data-ptype="${g.key}" aria-pressed="${typeQ === g.key}"><span class="dot" style="--c:${typeColor(types.findIndex(t => String(t.id) === g.key))}"></span>${g.name}<span class="n">${g.items.length}</span></button>`)}
           </div>` : html`<div style="margin-bottom:6px"></div>`;
         return html`${typeChips}
-          <div id="proj-grid">${visible.map(g => html`<section class="proj-group" data-type="${g.key}">
-            <div class="proj-group-head"><span class="dot" style="--c:${typeColor(types.findIndex(t => String(t.id) === g.key))}"></span><h2>${g.name}</h2><span class="n">${g.items.length} ${g.items.length === 1 ? 'projeto' : 'projetos'}</span></div>
-            <div class="grid grid-3">${g.items.map(card)}</div></section>`)}</div>
+          <div id="proj-grid">${visible.length ? table(visible.map(g => html`<div class="prl-g" data-type="${g.key}"><span class="dot" style="--c:${typeColor(types.findIndex(t => String(t.id) === g.key))}"></span><h2>${g.name}</h2><span class="n">${g.items.length} ${g.items.length === 1 ? 'projeto' : 'projetos'}</span></div>${g.items.map(row)}`)) : ''}</div>
           ${!visible.length && projects.length ? html`<p class="muted">Nenhuma obra neste filtro.</p>` : ''}
           ${internas.length && !typeQ ? html`<div class="page-head section" style="margin-bottom:10px"><div><div class="eyebrow">Empresa</div><h2>Interno (empresa)</h2>
             <p>Tarefas da própria Charão, não vinculadas a obras. Use as classificações como departamentos.</p></div></div>
-            <div class="grid grid-3">${internas.map(card)}</div>` : ''}`;
+            ${table(internas.map(row))}` : ''}`;
       })()}
       ${!projects.length ? html`<div class="card empty-state"><p>Nenhum projeto liberado para o seu usuário.</p></div>` : ''}
       ${canCreate ? html`<a class="fab" href="#/projetos/novo" aria-label="Novo projeto">${icon('plus')}</a>` : ''}`,
     mount(root, ctx) {
       bindCommon(root);
+      bindViewTabs(root);
       root.querySelectorAll('[data-filter]').forEach(b => b.addEventListener('click', () => {
-        setQuery({ status: b.dataset.filter, type: typeQ, empresa: coQ || '' });
+        setQuery({ visao: 'lista', status: b.dataset.filter, type: typeQ, empresa: coQ || '' });
         ctx.render();
       }));
       root.querySelectorAll('[data-co]').forEach(b => b.addEventListener('click', () => {
-        setQuery({ status: filter === 'ativos' ? '' : filter, type: typeQ, empresa: b.dataset.co });
+        setQuery({ status: filter === 'ativos' ? '' : filter, visao: 'lista', type: typeQ, empresa: b.dataset.co });
         ctx.render();
       }));
       root.querySelectorAll('[data-ptype]').forEach(b => b.addEventListener('click', () => {
-        setQuery({ status: filter === 'ativos' ? '' : filter, type: b.dataset.ptype, empresa: coQ || '' });
+        setQuery({ status: filter === 'ativos' ? '' : filter, visao: 'lista', type: b.dataset.ptype, empresa: coQ || '' });
         ctx.render();
       }));
     },

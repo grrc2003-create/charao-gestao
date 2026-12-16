@@ -299,6 +299,7 @@ api.get('/api/meta', (req, res, { ctx }) => {
   for (const t of Tasks.listVisible(ctx)) for (const u of responsiblesOf(t)) if (u.id) assignees.set(u.id, u);
   send(res, 200, {
     projects, users,
+    health_limits: Projects.healthLimits(),
     // Empresas (Configurações → Empresas): seleção no cadastro de pessoas e projetos e filtros
     companies: Companies.listCompanies().filter(c => { const v = visibleCompanies(ctx); return !v || v.has(c.id); }).map(c => ({ id: c.id, name: c.name, kind: c.kind, is_default: c.is_default })),
     // Todas as empresas (administrador): marcar no cadastro as empresas que cada pessoa pode ver

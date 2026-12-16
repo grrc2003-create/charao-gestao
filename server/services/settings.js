@@ -162,6 +162,12 @@ export function addSalesListItem(kind, ctx, name, ip) {
 // ---------- Configurações gerais (chave/valor) ----------
 const GENERAL = {
   chronic_reschedule_threshold: { def: 3, min: 2, max: 10, label: 'Limite de tarefa crônica' },
+  // Situação dos projetos (Projetos → Resumo)
+  health_gap_critical: { def: 20, min: 2, max: 90, label: 'Crítico: pontos abaixo do esperado' },
+  health_gap_attention: { def: 10, min: 1, max: 89, label: 'Atenção: pontos abaixo do esperado' },
+  health_slip_critical: { def: 15, min: 1, max: 365, label: 'Crítico: dias do fim previsto depois do prazo' },
+  health_late_pct: { def: 15, min: 1, max: 99, label: 'Atenção: percentual de tarefas atrasadas' },
+  health_idle_days: { def: 10, min: 1, max: 180, label: 'Atenção: dias sem atualização' },
 };
 
 export function getSetting(key) {
@@ -177,6 +183,8 @@ export function getGeneral() {
 export function saveGeneral(ctx, body, ip) {
   requireSettingsManager(ctx.user);
   const changes = {};
+  const gapOf = k => Number(body?.[k] ?? getSetting(k));
+  if (gapOf('health_gap_attention') >= gapOf('health_gap_critical')) throw badRequest('O limite de Atenção precisa ser menor que o de Crítico.');
   for (const [k, spec] of Object.entries(GENERAL)) {
     if (!(k in (body || {}))) continue;
     const v = Number(body[k]);

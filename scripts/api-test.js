@@ -466,6 +466,25 @@ async function main() {
   ok((await ricardo('PUT', '/settings/general', { chronic_reschedule_threshold: 4 })).data.chronic_reschedule_threshold === 4, 'gestor altera o limite de crônica');
   ok((await ricardo('GET', `/tasks/${tChr}`)).data.chronic === false, 'com limite 4, a tarefa reagendada 3x deixa de ser crônica');
   await ricardo('PUT', '/settings/general', { chronic_reschedule_threshold: 3 });
+  // Situação dos projetos (Projetos → Resumo)
+  const hl = (await ricardo('GET', '/projects')).data;
+  ok(hl.filter(p => p.kind !== 'interno').every(p => ['critico', 'atencao', 'no_rumo', 'sem_prazo'].includes(p.health.level)) && hl.filter(p => p.kind === 'interno').every(p => p.health === null), 'projetos trazem a situação; áreas internas não');
+  ok((await ricardo('PUT', '/settings/general', { health_gap_attention: 25 })).status === 400, 'limite de Atenção não pode passar o de Crítico');
+  ok((await marcos('PUT', '/settings/general', { health_idle_days: 5 })).status === 403, 'colaborador não altera os limites da situação');
+  {
+    const { projectHealth } = await import('../server/services/project-health.js');
+    const lim = { gap_critical: 20, gap_attention: 10, slip_critical: 15, late_pct: 15, idle_days: 10 };
+    const P = { start_date: '2026-01-01', end_date: '2026-04-11', status: 'em_andamento' };
+    const run = (pct, sc = null, late = 0, last = '2026-02-19', p = P) => projectHealth(p, { total: 20, completion_pct: pct, late }, sc, last, lim, '2026-02-20');
+    ok(run(50).level === 'no_rumo' && run(50).expected === 50, 'metade do prazo espera 50% e fica no rumo');
+    ok(run(41).level === 'no_rumo' && run(40).level === 'atencao' && run(31).level === 'atencao' && run(30).level === 'critico', 'limites de 10 e 20 pontos abaixo do esperado');
+    ok(run(50, { end: '2026-04-26' }).level === 'atencao' && run(50, { end: '2026-04-27' }).level === 'critico', 'fim previsto depois do prazo: até 15 dias é atenção, acima é crítico');
+    const over = run(95, { end: '2026-02-01' }, 0, '2026-02-19', { ...P, end_date: '2026-02-10' });
+    ok(over.level === 'atencao' && over.reasons[0].kind === 'vencido' && over.slip === 10, 'prazo vencido com pendência conta os dias até hoje');
+    ok(run(50, null, 3).level === 'no_rumo' && run(50, null, 4).level === 'atencao', 'mais de 15% de tarefas atrasadas é atenção');
+    ok(run(50, null, 0, '2026-02-10').level === 'atencao' && run(50, null, 0, '2026-02-11').level === 'no_rumo', '10 dias sem atualização é atenção');
+    ok(run(50, null, 0, '2026-02-19', { status: 'em_andamento' }).level === 'sem_prazo', 'projeto sem datas fica sem prazo definido');
+  }
 
   console.log('Organização por dia, semana e mês');
   const npP = (await ricardo('POST', '/projects', { name: 'Obra Períodos', client: 'Cliente Z' })).data.id;
@@ -3874,6 +3893,12 @@ async function main() {
     }
     ok(qIt1.received === 3 && qIt1.median === 1000 && qIt1.min === 900, `item com 3 propostas: mediano ${qIt1.median}, menor ${qIt1.min}`);
     ok(qIt2.received === 1 && qM.summary.buckets.tres === 1 && qM.summary.buckets.um === 1 && qM.summary.buckets.nenhuma === 1, 'resumo: 1 item com 3+, 1 com 1, 1 sem nenhuma');
+    const qList = (await qA('GET', '/projects')).data.filter(p => p.has_quotes);
+    for (const p of qList) {
+      const s = (await qA('GET', `/projects/${p.id}/quotes/summary`)).data, b = s.buckets || { tres: 0, dois: 0, um: 0, nenhuma: 0 };
+      ok(p.quotes.items === s.items && Object.keys(b).every(k => p.quotes.buckets[k] === b[k]) && p.quotes.waiting === (s.requests?.enviada ?? 0) && p.quotes.overdue === (s.requests?.vencida ?? 0)
+        && p.quotes.pct === (s.items ? Math.round((b.tres / s.items) * 100) : null), `lista de projetos: cotações de ${p.code} iguais ao resumo do mapa`);
+    }
     await qA('POST', `/quote-requests/${qR1}/receive`, { prices: [{ item_id: qI1, price: 950 }] });
     qM = (await qA('GET', `/projects/${qP}/quotes`)).data;
     ok(qM.items.find(i => i.id === qI1).offers.find(o => o.request_id === qR1).price === 950 && qM.items.find(i => i.id === qI1).offers.find(o => o.request_id === qR1).revision === 1, 'revisão R01: vale o preço mais recente');

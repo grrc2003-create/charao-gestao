@@ -261,6 +261,24 @@ export function projectQuotes(ctx, projectId) {
     people: ctx.user.is_external ? [] : usersWithProjectAccess(p.id).map(u => ({ id: u.id, name: u.name, job_title: u.job_title || null })),
     tasks: mapTasks(ctx, p.id) };
 }
+// Andamento das cotações de todos os projetos de uma vez (Projetos → Resumo e Lista): mesma conta do resumo do mapa, sem carregá-lo.
+// Percentual = itens que atingiram a meta de propostas; preço vigente = última revisão
+export function quotesProgress() {
+  const out = new Map(all('SELECT id FROM projects WHERE has_quotes = 1').map(p => [p.id, { items: 0, buckets: { tres: 0, dois: 0, um: 0, nenhuma: 0 }, pct: null, waiting: 0, overdue: 0 }]));
+  if (!out.size) return out;
+  for (const r of all(`WITH cur AS (SELECT request_id, item_id, price, ROW_NUMBER() OVER (PARTITION BY request_id, item_id ORDER BY revision DESC, id DESC) AS n FROM quote_prices)
+    SELECT i.project_id, (SELECT COUNT(*) FROM quote_request_items ri JOIN quote_requests q ON q.id = ri.request_id AND q.project_id = i.project_id
+      JOIN cur ON cur.request_id = ri.request_id AND cur.item_id = ri.item_id AND cur.n = 1 AND cur.price > 0 WHERE ri.item_id = i.id) AS received FROM quote_items i`)) {
+    const x = out.get(r.project_id);
+    if (x) { x.items++; x.buckets[bucketOf(r.received)]++; }
+  }
+  for (const r of all(`SELECT project_id, COUNT(*) AS waiting, SUM(due_date IS NOT NULL AND due_date < ?) AS overdue FROM quote_requests WHERE status = 'enviada' GROUP BY project_id`, today())) {
+    const x = out.get(r.project_id);
+    if (x) { x.waiting = r.waiting; x.overdue = r.overdue; }
+  }
+  for (const x of out.values()) if (x.items) x.pct = Math.round((x.buckets.tres / x.items) * 100);
+  return out;
+}
 export function quotesSummary(ctx, projectId) {
   const p = project(ctx, projectId, { any: true });
   if (!p.has_quotes) return { enabled: false, items: 0 };

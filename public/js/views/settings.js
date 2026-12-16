@@ -6,7 +6,7 @@ import { pageHead } from './shared.js';
 import { storageCard, bindStorage } from './storage-ui.js';
 // Menu das configurações: uma seção por vez (sem precisar rolar a tela). Grupos e nomes curtos por seção.
 const CFG_MENU = [
-  ['Sistema', [['storage-card', 'Espaço e uso'], ['general-card', 'Indicadores de prazo'], ['cal-card', 'Calendário de trabalho'], ['reasons-card', 'Justificativas de reagendamento']]],
+  ['Sistema', [['storage-card', 'Espaço e uso'], ['general-card', 'Indicadores de prazo'], ['health-card', 'Situação dos projetos'], ['cal-card', 'Calendário de trabalho'], ['reasons-card', 'Justificativas de reagendamento']]],
   ['Empresas e projetos', [['co-card', 'Empresas'], ['types-card', 'Tipos de projeto'], ['ml-types-card', 'Lista Mestra'], ['rtypes-card', 'Tipos de registro'],
     ['stage-tpl-card', 'Modelos de classificação'], ['specs-card', 'Especialidades do check-list']]],
   ['Contratos', [['ctypes-card', 'Tipos de contrato']]],
@@ -133,6 +133,20 @@ export async function view({ state, reloadMeta, query }) {
           <div class="field" style="max-width:420px"><label for="chronic">Tarefa crônica a partir de quantos reagendamentos?</label>
             <input id="chronic" name="chronic_reschedule_threshold" type="number" min="2" max="10" step="1" inputmode="numeric" value="${general.chronic_reschedule_threshold}">
             <span class="hint">Tarefas reagendadas este número de vezes ou mais são destacadas como <b>crônicas</b> no Dashboard, nas listas e nos relatórios. Entre 2 e 10.</span></div>
+          <div class="form-error" hidden></div>
+          <div class="form-actions" style="justify-content:flex-start"><button type="submit" class="btn btn-primary">${icon('check')}Salvar</button></div>
+        </form>
+      </section>
+      <section class="card" id="health-card" style="max-width:900px;margin-bottom:16px">
+        <div class="card-head"><h2>${icon('projects')}Situação dos projetos</h2><span class="sub">usada em Projetos → Resumo</span></div>
+        <form class="card-body form" id="health-form" novalidate>
+          <div class="gv-limits">
+            ${[['health_gap_critical', 'Crítico: avanço abaixo do esperado', 'pontos ou mais', 2, 90], ['health_slip_critical', 'Crítico: fim previsto depois do prazo', 'dias, acima disso', 1, 365],
+              ['health_gap_attention', 'Atenção: avanço abaixo do esperado', 'pontos ou mais', 1, 89], ['health_late_pct', 'Atenção: tarefas atrasadas', '% das tarefas, acima disso', 1, 99],
+              ['health_idle_days', 'Atenção: sem atualização', 'dias ou mais', 1, 180]].map(([k, l, u, min, max]) => html`<div class="field"><label for="${k}">${l}</label>
+              <input id="${k}" name="${k}" type="number" min="${min}" max="${max}" step="1" inputmode="numeric" value="${general[k]}"><span class="hint">${u}</span></div>`)}
+          </div>
+          <span class="hint">O esperado é a parte do prazo que já passou. Fim previsto depois do prazo do projeto, até o limite de Crítico, conta como Atenção.</span>
           <div class="form-error" hidden></div>
           <div class="form-actions" style="justify-content:flex-start"><button type="submit" class="btn btn-primary">${icon('check')}Salvar</button></div>
         </form>
@@ -462,6 +476,16 @@ export async function view({ state, reloadMeta, query }) {
           await api('/settings/general', { method: 'PUT', body: { chronic_reschedule_threshold: Number(gf.chronic.value) } });
           toast('Limite de tarefa crônica salvo.');
         } catch (ex) { gerr.textContent = ex.message; gerr.hidden = false; }
+      });
+      root.querySelector('#health-form')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const hf = e.currentTarget, herr = hf.querySelector('.form-error');
+        herr.hidden = true;
+        try {
+          await api('/settings/general', { method: 'PUT', body: Object.fromEntries([...hf.querySelectorAll('input')].map(i => [i.name, Number(i.value)])) });
+          toast('Limites da situação dos projetos salvos.');
+          await reloadMeta?.();
+        } catch (ex) { herr.textContent = ex.message; herr.hidden = false; }
       });
       const f = root.querySelector('#reasons-form');
       const list = root.querySelector('#reason-list');

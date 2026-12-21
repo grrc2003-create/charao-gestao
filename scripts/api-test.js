@@ -3809,6 +3809,7 @@ async function main() {
     const sM = await login('marcos@charao.eng.br');
     ok((await sM('GET', '/almox/summary')).status === 403, 'sem a seção liberada, o colaborador não abre o Almoxarifado');
     const obra = (await sA('POST', '/projects', { name: 'Obra Almox Teste', client: 'Cliente Almox', status: 'em_andamento' })).data.id;
+    ok(!(await sA('GET', '/almox/summary')).data.cards.some(c => c.id === obra) && (await sA('GET', '/almox/summary')).data.cards.some(c => c.id === 0), 'Resumo: obra sem nenhum registro de almoxarifado não aparece (a SEDE sempre)');
     const cim = (await sA('POST', '/almox/materials', { code: 'TST-CIM', name: 'Cimento teste 50 kg', unit: 'saco', unit_value: 38.9 })).data;
     ok(cim.id && cim.unit === 'saco', 'material cadastrado com código, descrição e unidade');
     ok((await sA('POST', '/almox/materials', { code: 'tst-cim', name: 'Outro', unit: 'un', unit_value: 1 })).status === 400, 'código de material duplicado é recusado');

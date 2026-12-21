@@ -546,7 +546,11 @@ export function summary(ctx) {
   const ships = shipments(ctx, { openOnly: true });
   const matsAt = loc => mats.map(m => ({ id: m.id, code: m.code, name: m.name, unit: m.unit, unit_value: m.unit_value, qty: bal.get(m.id)?.disp[loc] || 0, transit: bal.get(m.id)?.transito[loc] || 0, consumed: bal.get(m.id)?.consumo[loc] || 0 }))
     .filter(m => m.qty > EPS || m.transit > EPS || m.consumed > EPS).sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name, 'pt-BR'));
-  const cards = locs.map(l => {
+  // Resumo: SEDE sempre; obra só se já teve algum registro de almoxarifado ou ferramentaria (mesmo que hoje zerado)
+  const used = new Set(all(`SELECT loc AS id FROM stock_ledger UNION SELECT from_loc FROM stock_ops UNION SELECT to_loc FROM stock_ops
+    UNION SELECT consumer_project_id FROM stock_ops UNION SELECT project_id FROM tool_loans UNION SELECT owner_loc FROM tools
+    UNION SELECT project_id FROM tool_events`).map(r => r.id).filter(id => id !== null && id !== undefined));
+  const cards = locs.filter(l => l.id === SEDE || used.has(l.id)).map(l => {
     const materials = matsAt(l.id);
     // Valor do estoque disponível no local (quantidade × valor unitário de referência; sem valor = não soma)
     const stock_value = Math.round(materials.reduce((a, m) => a + (m.qty > 0 && m.unit_value ? m.qty * m.unit_value : 0), 0) * 100) / 100;

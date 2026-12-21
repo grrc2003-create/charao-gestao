@@ -152,7 +152,8 @@ async function resumo({ render }) {
   };
   return {
     actions: html`<button type="button" class="btn btn-ghost" data-op="remessa">${icon('move')}Transferência</button><button type="button" class="btn btn-primary" data-op="entrada">${icon('plus')}Entrada de material</button>`,
-    html: html`<div class="stk-cards">${d.cards.map(card)}</div>`,
+    html: html`<div class="stk-cards">${d.cards.map(card)}</div>
+      <p class="hint">Aparecem aqui a SEDE e as obras que já tiveram algum material ou ferramenta registrado. Uma obra nova entra no Resumo no primeiro lançamento (entrada, transferência, empréstimo ou ferramenta própria).</p>`,
     mount(root) { bindOps(root, render); },
   };
 }

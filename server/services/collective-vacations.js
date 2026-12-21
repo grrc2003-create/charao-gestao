@@ -1,4 +1,4 @@
-// Férias coletivas (CLT arts. 139 a 141): um lançamento para várias pessoas no mesmo período.
+// Férias coletivas: um lançamento para várias pessoas no mesmo período.
 // Até 2 períodos por ano para cada pessoa (a coletiva pode ser da empresa toda ou de um setor), nenhum com menos de 10 dias; início fora dos 2 dias antes de feriado ou domingo.
 // Cada pessoa recebe as férias dela, descontadas do saldo (períodos já adquiridos primeiro, depois o proporcional do período
 // em curso); o que passar do saldo vira licença remunerada. Quem tem menos de 12 meses tira o proporcional e começa um novo
@@ -34,7 +34,7 @@ function readPeriod(body) {
   }
   const warnings = [];
   const ahead = daysBetween(today(), start);
-  if (ahead < 15) warnings.push(`A CLT pede comunicar o Ministério do Trabalho e o sindicato com 15 dias de antecedência (faltam ${Math.max(0, ahead)}). O sistema não envia essa comunicação.`);
+  if (ahead < 15) warnings.push(`Comunique o Ministério do Trabalho e o sindicato com 15 dias de antecedência (faltam ${Math.max(0, ahead)}). O sistema não envia essa comunicação.`);
   else warnings.push('Lembrete: comunicar o Ministério do Trabalho e o sindicato com 15 dias de antecedência e avisar a equipe. O sistema não envia essa comunicação.');
   return { start, end, days, warnings };
 }
@@ -48,7 +48,7 @@ function planPerson(u, start, end, days) {
   const clash = one(`SELECT start_date, end_date FROM vacations WHERE user_id = ? AND status IN ('solicitada','aprovada') AND start_date <= ? AND end_date >= ?`, u.id, end, start);
   if (clash) return { ...base, skip: `Já tem férias de ${fmtD(clash.start_date)} a ${fmtD(clash.end_date)}` };
   const year = all(`SELECT DISTINCT collective_id FROM vacations WHERE user_id = ? AND collective_id IS NOT NULL AND status = 'aprovada' AND substr(start_date, 1, 4) = ?`, u.id, start.slice(0, 4));
-  if (year.length >= PER_YEAR) return { ...base, skip: `Já teve ${PER_YEAR} férias coletivas em ${start.slice(0, 4)} (a CLT permite até 2 por ano)` };
+  if (year.length >= PER_YEAR) return { ...base, skip: `Já teve ${PER_YEAR} férias coletivas em ${start.slice(0, 4)} (limite de até 2 por ano)` };
   const parts = [];
   let left = days;
   const notes = [];
@@ -65,7 +65,7 @@ function planPerson(u, start, end, days) {
       const prop = Math.floor(monthsDone(cur.start, start) * 2.5) - cur.used - cur.pending;
       const n = Math.max(0, Math.min(prop, left));
       if (n) { parts.push({ period_start: cur.start, days: n }); left -= n; notes.push(`${n} dia(s) antecipado(s) do período em curso (${fmtD(cur.start)}–${fmtD(cur.end)})`); }
-      if (!ps.some(p => p.acquired)) notes.push('Menos de 12 meses de empresa: tira o proporcional e começa um novo período aquisitivo no início das coletivas (art. 140 da CLT). Ajuste com o RH.');
+      if (!ps.some(p => p.acquired)) notes.push('Menos de 12 meses de empresa: tira o proporcional e começa um novo período aquisitivo no início das coletivas. Ajuste com o RH.');
     }
     if (!parts.length) parts.push({ period_start: (cur || ps.at(-1)).start, days: 0 });
   } else {

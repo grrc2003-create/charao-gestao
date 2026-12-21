@@ -1,7 +1,7 @@
--- Cadastro da Equipe: vínculo da pessoa (CLT, PJ, Estagiário). Define as regras de férias:
---   CLT: regras da CLT (como antes) · PJ: férias do acordo (30 dias/12 meses, proporcional, partes livres)
+-- Cadastro da Equipe: vínculo da pessoa (Efetivo, PJ, Estagiário). Define as regras de férias:
+--   Efetivo: regras padrão (como antes) · PJ: férias do acordo (30 dias/12 meses, proporcional, partes livres)
 --   Estagiário: recesso (30 dias/12 meses, proporcional, partes livres, pode antecipar até 5 dias).
--- Sem vínculo informado: vale a regra da CLT (comportamento anterior).
+-- Sem vínculo informado: vale a regra de Efetivo (comportamento anterior).
 ALTER TABLE users ADD COLUMN employment TEXT CHECK (employment IS NULL OR employment IN ('clt', 'pj', 'estagio'));
 
 -- Ausência combinada: falta com reposição (dia inteiro, reposto até o fim do mês seguinte) ou falta descontada.

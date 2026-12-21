@@ -30,7 +30,7 @@ export async function collectiveSheet(people, projects) {
   const p = sheet({
     title: 'Lançar férias coletivas', wide: true, submitLabel: 'Lançar férias coletivas',
     body: html`
-      <p class="hint" style="margin-top:0">Pela CLT: até 2 períodos por ano, nenhum com menos de 10 dias, e início fora dos 2 dias antes de feriado ou domingo. Cada pessoa recebe as próprias férias, descontadas do saldo; o que passar do saldo vira licença remunerada.</p>
+      <p class="hint" style="margin-top:0">Regras: até 2 períodos por ano, nenhum com menos de 10 dias, e início fora dos 2 dias antes de feriado ou domingo. Cada pessoa recebe as próprias férias, descontadas do saldo; o que passar do saldo vira licença remunerada.</p>
       <div class="form-row">
         <div class="field"><label class="req" for="cv-s">Início</label><input id="cv-s" name="start_date" type="date" required></div>
         <div class="field"><label class="req" for="cv-e">Fim</label><input id="cv-e" name="end_date" type="date" required></div>

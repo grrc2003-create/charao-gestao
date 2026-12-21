@@ -3871,7 +3871,7 @@ async function main() {
     ok(!(await cA('GET', '/vacations/collective')).data.some(c => c.id === made.data.id), 'cancelada sai da lista');
   }
 
-  // ---------- Vínculo (CLT, PJ, Estagiário): férias por vínculo e ausência combinada ----------
+  // ---------- Vínculo (Efetivo, PJ, Estagiário): férias por vínculo e ausência combinada ----------
   console.log('\nVínculo e ausência combinada');
   {
     const vA = await login('ana@charao.eng.br');
@@ -3896,7 +3896,7 @@ async function main() {
     ok(esP.ok && esP.period.balance_after === -5 && esP.warnings.some(w => /Antecipa 5/.test(w)), 'Estagiário: antecipa até 5 dias além do saldo (aviso de desconto nos próximos meses)');
     ok(!(await vA('POST', '/vacations/preview', { user_id: es.id, start_date: fut(15), days: 8 })).data.ok, 'Estagiário: não antecipa mais que 5 dias');
     const vMar = await login('marcos@charao.eng.br');
-    ok(!(await vMar('POST', '/vacations/preview', { start_date: fut(40), days: 1 })).data.ok, 'CLT (sem vínculo informado): continua a regra da CLT (mínimo 5 dias)');
+    ok(!(await vMar('POST', '/vacations/preview', { start_date: fut(40), days: 1 })).data.ok, 'Efetivo (sem vínculo informado): continua a regra padrão (mínimo 5 dias)');
     // Ausência combinada
     ok((await vMar('POST', '/absences', { kind: 'reposicao', off_date: fut(5) })).status === 400, 'falta com reposição exige o dia da reposição');
     ok(/fim do mês seguinte/.test((await vMar('POST', '/absences', { kind: 'reposicao', off_date: fut(5), makeup_date: fut(80) })).data.error || ''), 'a reposição é até o fim do mês seguinte à falta');

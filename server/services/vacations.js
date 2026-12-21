@@ -24,7 +24,7 @@ export function addMonths(d, n) {
 const LIVE = `status IN ('solicitada','aprovada')`;
 
 // ---------- Regras por vínculo (Cadastro da Equipe) ----------
-// CLT (ou sem vínculo informado): regras da CLT. PJ: férias do acordo. Estagiário: recesso.
+// Efetivo (ou sem vínculo informado): regras padrão. PJ: férias do acordo. Estagiário: recesso.
 // PJ e estagiário: 30 dias a cada 12 meses, proporcionais (2,5 dias por mês completo), em partes livres (1 dia ou mais),
 // podendo tirar antes de completar os 12 meses o que já foi proporcionalmente adquirido; o estagiário pode antecipar
 // até 5 dias além do saldo (descontados dos meses seguintes).
@@ -32,7 +32,7 @@ export const modeOf = u => (u?.employment === 'pj' ? 'pj' : u?.employment === 'e
 export const ADVANCE = { pj: 0, estagio: 5 };
 export const LABEL = { clt: 'Férias', pj: 'Férias (acordo PJ)', estagio: 'Recesso' };
 export const RULES = {
-  clt: 'Regras da CLT: até 3 partes por período aquisitivo (uma com 14 dias ou mais, as demais com 5 ou mais) e início fora dos 2 dias antes de feriado ou domingo.',
+  clt: 'Regras: até 3 partes por período aquisitivo (uma com 14 dias ou mais, as demais com 5 ou mais) e início fora dos 2 dias antes de feriado ou domingo.',
   pj: 'Férias do acordo PJ: 30 dias a cada 12 meses de contrato, em partes livres (a partir de 1 dia), até o proporcional já adquirido (2,5 dias por mês completo).',
   estagio: 'Recesso do estágio: 30 dias a cada 12 meses, em partes livres (a partir de 1 dia), proporcional ao tempo de estágio (2,5 dias por mês completo). Pode antecipar até 5 dias além do saldo, descontados dos meses seguintes.',
 };

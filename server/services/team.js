@@ -145,7 +145,7 @@ export function getMember(ctx, id) {
   return { ...person(u, taskLoad(), vacationFlags(), ctx), manager_name: u.manager_id ? one('SELECT name FROM users WHERE id = ?', u.manager_id)?.name : null };
 }
 
-// Vínculo (CLT, PJ, Estagiário): define as regras de férias. Sem vínculo: sugere pelo tipo da pessoa na Folha (não grava sozinho)
+// Vínculo (Efetivo, PJ, Estagiário): define as regras de férias. Sem vínculo: sugere pelo tipo da pessoa na Folha (não grava sozinho)
 const EMPLOYMENT = ['clt', 'pj', 'estagio'];
 function suggestedEmployment(userId) {
   try {
@@ -164,7 +164,7 @@ function readMember(body, { creating, current }) {
     ...readWork(body),
     employment: body.employment === undefined ? current?.employment ?? null : EMPLOYMENT.includes(body.employment) ? body.employment : null,
   };
-  if (body.employment && !EMPLOYMENT.includes(body.employment)) throw badRequest('Vínculo inválido (CLT, PJ ou Estagiário).');
+  if (body.employment && !EMPLOYMENT.includes(body.employment)) throw badRequest('Vínculo inválido (Efetivo, PJ ou Estagiário).');
   if (d.responsibilities && d.responsibilities.length < 10) throw badRequest('Detalhe as responsabilidades (o que a pessoa faz na empresa).');
   if (d.admission_date && d.admission_date > today()) throw badRequest('A data de admissão não pode ser futura.');
   // Nome, telefone e situação: só de quem não tem acesso ao sistema (os demais são mantidos no Cadastro de usuários)

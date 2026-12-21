@@ -64,6 +64,9 @@ export async function view({ query, setQuery, render, state }) {
   };
 }
 
+// Filtros de local: SEDE e obras que já tiveram registro do módulo (mantém a que estiver selecionada)
+const filterLocs = (locs, cur = '') => locs.filter(l => l.sede || l.used || (cur && String(locParam(l.id)) === String(cur)));
+
 // ---------- Importação por planilha (materiais e ferramentas) ----------
 const readB64 = f => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = () => rej(new Error(`Não foi possível ler ${f.name}.`)); fr.readAsDataURL(f); });
 async function downloadTemplate() {
@@ -153,7 +156,7 @@ async function resumo({ render }) {
   return {
     actions: html`<button type="button" class="btn btn-ghost" data-op="remessa">${icon('move')}Transferência</button><button type="button" class="btn btn-primary" data-op="entrada">${icon('plus')}Entrada de material</button>`,
     html: html`<div class="stk-cards">${d.cards.map(card)}</div>
-      <p class="hint">Aparecem aqui a SEDE e as obras que já tiveram algum material ou ferramenta registrado. Uma obra nova entra no Resumo no primeiro lançamento (entrada, transferência, empréstimo ou ferramenta própria).</p>`,
+      <p class="hint">Aparecem aqui e nos filtros a SEDE e as obras que já tiveram algum material ou ferramenta registrado. Uma obra nova entra no primeiro lançamento (entrada, transferência, empréstimo ou ferramenta própria): nos formulários de lançamento aparecem todas as obras ativas.</p>`,
     mount(root) { bindOps(root, render); },
   };
 }
@@ -297,7 +300,7 @@ async function materiais({ local, setQuery, render }) {
     actions: html`<button type="button" class="btn btn-ghost" data-mat-new>${icon('plus')}Novo material</button>`,
     html: html`
       <div class="toolbar"><div class="chips" role="group" aria-label="Local"><button type="button" class="chip" data-loc-f="" aria-pressed="${locId === null}">Todos os locais</button>
-        ${d.locations.map(l => html`<button type="button" class="chip" data-loc-f="${locParam(l.id)}" aria-pressed="${locId === l.id}">${l.sede ? 'SEDE' : l.code}</button>`)}</div></div>
+        ${filterLocs(d.locations, local).map(l => html`<button type="button" class="chip" data-loc-f="${locParam(l.id)}" aria-pressed="${locId === l.id}">${l.sede ? 'SEDE' : l.code}</button>`)}</div></div>
       <div class="stk-actions">
         <button type="button" class="btn btn-primary" data-op="entrada" data-loc="${local}">${icon('plus')}Entrada</button>
         <button type="button" class="btn btn-ghost" data-op="remessa" data-loc="${local}">${icon('move')}Transferência</button>
@@ -362,7 +365,7 @@ async function ferramentas({ local, query, setQuery, render }) {
     html: html`
       <div class="toolbar stk-tbar">
         <label class="search"><span class="sr-only">Buscar</span>${icon('search')}<input type="search" placeholder="Buscar por nome ou patrimônio" value="${qs.q}" data-tq></label>
-        <select data-tl aria-label="Local">${locOptions(fd.locations, local, { blank: 'Todos os locais' })}</select>
+        <select data-tl aria-label="Local">${locOptions(filterLocs(fd.locations, local), local, { blank: 'Todos os locais' })}</select>
         <div class="chips" role="group" aria-label="Situação">${ST.map(([k, l]) => html`<button type="button" class="chip" data-ts="${k}" aria-pressed="${qs.situacao === k}">${l}</button>`)}</div>
       </div>
       <section class="card section">
@@ -534,7 +537,7 @@ async function movimentacoes({ query, setQuery, render }) {
       <div class="stk-filters">
         <label class="stk-f"><small>De</small><input type="date" data-f="de" value="${f.de}"></label>
         <label class="stk-f"><small>Até</small><input type="date" data-f="ate" value="${f.ate}"></label>
-        ${sel('local', 'SEDE ou obra', locOptions(d.locations, f.local, { blank: 'Todos' }))}
+        ${sel('local', 'SEDE ou obra', locOptions(filterLocs(d.locations, f.local), f.local, { blank: 'Todos' }))}
         ${sel('tipo', 'Operação', html`<option value="">Todas</option>${OP_TYPES.map(([k, l]) => html`<option value="${k}" ${f.tipo === k ? 'selected' : ''}>${l}</option>`)}`)}
         ${sel('material', 'Material', html`<option value="">Todos</option>${d.materials.map(m => html`<option value="${m.id}" ${f.material === String(m.id) ? 'selected' : ''}>${m.code} · ${m.name}</option>`)}`)}
         ${sel('ferramenta', 'Ferramenta', html`<option value="">Todas</option>${d.tools.map(t => html`<option value="${t.id}" ${f.ferramenta === String(t.id) ? 'selected' : ''}>${t.patrimonio} · ${t.name}</option>`)}`)}

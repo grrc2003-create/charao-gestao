@@ -37,6 +37,7 @@ import * as Records from './services/records.js';
 import { projectHistory } from './services/history.js';
 import * as Team from './services/team.js';
 import * as Vacations from './services/vacations.js';
+import * as CollectiveVacations from './services/collective-vacations.js';
 import * as Absences from './services/absences.js';
 import * as Quotes from './services/quotes.js';
 import * as QuotesProd from './services/quotes-productivity.js';
@@ -523,6 +524,11 @@ api.get('/api/absences/me', (req, res, { ctx }) => send(res, 200, Absences.myAbs
 api.post('/api/absences/preview', (req, res, { ctx, body }) => send(res, 200, Absences.previewAbsence(ctx, body)));
 api.post('/api/absences', (req, res, { ctx, body }) => send(res, 201, Absences.requestAbsence(ctx, body, clientIp(req))));
 api.post('/api/absences/:id/:action', (req, res, { ctx, params, body }) => send(res, 200, Absences.absenceAction(ctx, intOrNull(params.id), params.action, body, clientIp(req))));
+// Férias coletivas (Gestão da Equipe)
+api.get('/api/vacations/collective', (req, res, { ctx }) => send(res, 200, CollectiveVacations.listCollectives(ctx)));
+api.post('/api/vacations/collective/preview', (req, res, { ctx, body }) => send(res, 200, CollectiveVacations.previewCollective(ctx, body)));
+api.post('/api/vacations/collective', (req, res, { ctx, body }) => send(res, 201, CollectiveVacations.createCollective(ctx, body, clientIp(req))));
+api.post('/api/vacations/collective/:id/cancel', (req, res, { ctx, params, body }) => send(res, 200, CollectiveVacations.cancelCollective(ctx, intOrNull(params.id), body, clientIp(req))));
 api.get('/api/vacations/me', (req, res, { ctx }) => send(res, 200, Vacations.myVacations(ctx)));
 api.get('/api/vacations/overview', (req, res, { ctx, query }) => send(res, 200, Vacations.vacationsOverview(ctx, query.get('ano'))));
 api.get('/api/vacations/user/:id', (req, res, { ctx, params }) => send(res, 200, Vacations.userVacations(ctx, intOrNull(params.id))));

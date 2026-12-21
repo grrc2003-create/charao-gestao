@@ -4,14 +4,15 @@ import { sheet } from '../ui.js';
 import { pageHead, kpi } from './shared.js';
 import { printToolbar, bindPrintToolbar, setPageFooter } from './print-common.js';
 import { treeHtml, withCompanies, companyLegend } from './team.js';
+import { collectiveSheet, collectivesCard, bindCollectives } from './collective-vacation-ui.js';
 import { vacPill, reqPill, vacationSheet, approvalsList, bindApprovals, periodsTable, bindCancel } from './vacation-ui.js';
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const doy = (d, y) => (Date.parse(d) - Date.parse(`${y}-01-01`)) / 86400e3;
 
-export async function view({ query, setQuery, render }) {
+export async function view({ query, setQuery, render, state }) {
   const year = Number(query.get('ano')) || Number(todayISO().slice(0, 4));
-  const d = await api('/vacations/overview', { query: { ano: year } });
+  const [d, cols] = await Promise.all([api('/vacations/overview', { query: { ano: year } }), api('/vacations/collective').catch(() => [])]);
   const k = d.kpis;
   const total = doy(`${year + 1}-01-01`, year);
   const pct = v => Math.max(0, Math.min(100, (v / total) * 100));
@@ -29,7 +30,7 @@ export async function view({ query, setQuery, render }) {
       ${pageHead({
         eyebrow: 'Gestão da Equipe', title: 'Férias',
         sub: '30 dias por período aquisitivo, gozados no período concessivo, em até 3 partes.',
-        actions: html`<button type="button" class="btn btn-primary" data-launch>${icon('plus')}Lançar férias</button>`,
+        actions: html`<button type="button" class="btn btn-ghost" data-collective>${icon('team')}Férias coletivas</button><button type="button" class="btn btn-primary" data-launch>${icon('plus')}Lançar férias</button>`,
       })}
       <div class="kpis kpis-5">
         ${kpi({ label: 'De férias hoje', value: k.on_vacation, color: '#1F6B41' })}
@@ -39,6 +40,7 @@ export async function view({ query, setQuery, render }) {
         ${kpi({ label: 'Sem admissão', value: k.no_admission, color: '#707E8B', foot: 'complete o cadastro' })}
       </div>
       ${d.pending.length ? html`<section class="card section" id="vac-pend"><div class="card-head"><h2>${icon('clock')}Solicitações aguardando aprovação</h2><span class="sub">${d.pending.length}</span></div>${approvalsList(d.pending)}</section>` : ''}
+      ${collectivesCard(cols)}
       <section class="card section"><div class="card-head"><h2>${icon('calendar')}Mapa de férias</h2>
         <span class="sub vac-yr"><button type="button" class="btn btn-ghost btn-sm" data-y="${year - 1}" aria-label="Ano anterior">‹</button><b>${year}</b><button type="button" class="btn btn-ghost btn-sm" data-y="${year + 1}" aria-label="Próximo ano">›</button></span></div>
         <div class="vac-map"><table class="vac-t"><thead><tr><th class="vac-name">Pessoa</th><th class="vac-track vac-axis">${MONTHS.map((m, i) => html`<span style="left:${(pct(doy(`${year}-${String(i + 1).padStart(2, '0')}-01`, year)) + 100 / 24).toFixed(2)}%">${m}</span>`)}</th><th class="vac-sal">Saldo</th></tr></thead>
@@ -52,6 +54,10 @@ export async function view({ query, setQuery, render }) {
       root.querySelector('[data-launch]').addEventListener('click', async () => {
         if (await vacationSheet({ people: d.people, title: 'Lançar férias' })) render();
       });
+      root.querySelector('[data-collective]').addEventListener('click', async () => {
+        if (await collectiveSheet(d.people, state?.meta?.projects || [])) render();
+      });
+      bindCollectives(root, render);
       bindApprovals(root.querySelector('#vac-pend') || document.createElement('div'), render);
       root.querySelectorAll('[data-person]').forEach(tr => {
         const open = async () => {

@@ -10,10 +10,10 @@ import { today, daysBetween } from './metrics.js';
 import { nationalHolidays, nextWorkingDay } from './calendar.js';
 import { updateTask } from './tasks.js';
 
-const DIREITO = 30;
+export const DIREITO = 30;
 const fmtD = d => (d ? d.split('-').reverse().join('/') : '—');
 const addDays = (d, n) => new Date(Date.parse(d) + n * 86400e3).toISOString().slice(0, 10);
-function addMonths(d, n) {
+export function addMonths(d, n) {
   let [y, m, dd] = d.split('-').map(Number);
   m += n;
   y += Math.floor((m - 1) / 12);
@@ -29,7 +29,7 @@ const LIVE = `status IN ('solicitada','aprovada')`;
 // podendo tirar antes de completar os 12 meses o que já foi proporcionalmente adquirido; o estagiário pode antecipar
 // até 5 dias além do saldo (descontados dos meses seguintes).
 export const modeOf = u => (u?.employment === 'pj' ? 'pj' : u?.employment === 'estagio' ? 'estagio' : 'clt');
-const ADVANCE = { pj: 0, estagio: 5 };
+export const ADVANCE = { pj: 0, estagio: 5 };
 export const LABEL = { clt: 'Férias', pj: 'Férias (acordo PJ)', estagio: 'Recesso' };
 export const RULES = {
   clt: 'Regras da CLT: até 3 partes por período aquisitivo (uma com 14 dias ou mais, as demais com 5 ou mais) e início fora dos 2 dias antes de feriado ou domingo.',
@@ -37,9 +37,9 @@ export const RULES = {
   estagio: 'Recesso do estágio: 30 dias a cada 12 meses, em partes livres (a partir de 1 dia), proporcional ao tempo de estágio (2,5 dias por mês completo). Pode antecipar até 5 dias além do saldo, descontados dos meses seguintes.',
 };
 // Meses completos desde o início do período (até 12)
-function monthsDone(start, ref) { let k = 0; while (k < 12 && addMonths(start, k + 1) <= addDays(ref, 1)) k++; return k; }
+export function monthsDone(start, ref) { let k = 0; while (k < 12 && addMonths(start, k + 1) <= addDays(ref, 1)) k++; return k; }
 // Saldo corrido (PJ / estagiário): direito acumulado até hoje − dias pedidos ou aprovados
-function flexState(u, ref = today(), excludeId = null) {
+export function flexState(u, ref = today(), excludeId = null) {
   const periods = [];
   let right = 0;
   for (let k = 0; k < 80; k++) {
@@ -125,7 +125,7 @@ export function canApprove(ctx, target) {
   return isAdmin(ctx.user) || hasSection(ctx.user, 'equipe') || teamIds(ctx.user.id).has(target.id);
 }
 
-function holidaySet(years) {
+export function holidaySet(years) {
   const s = new Set();
   for (const y of years) for (const h of nationalHolidays(y)) if (!h.optional) s.add(h.date);
   return s;

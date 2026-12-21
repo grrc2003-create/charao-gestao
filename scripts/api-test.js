@@ -3802,6 +3802,75 @@ async function main() {
     } else ok(false, 'período: obra/profissional de teste indisponível');
   }
 
+  // ---------- Férias coletivas ----------
+  console.log('\nFérias coletivas');
+  {
+    const cA = await login('ana@charao.eng.br');
+    const cM = await login('marcos@charao.eng.br');
+    const ymd = d => d.toISOString().slice(0, 10);
+    const ago = n => ymd(new Date(Date.now() - n * 86400e3));
+    const Y = Number(ymd(new Date()).slice(0, 4)) + 1;
+    const team = async (name, extra) => (await cA('POST', '/team', { name, job_title: 'Teste coletiva', responsibilities: 'Pessoa fictícia para o teste de férias coletivas.', department: 'Coletiva', ...extra })).data.id;
+    const pA = await team('Coletiva Veterano', { admission_date: ago(500) });
+    const pB = await team('Coletiva Novato', { admission_date: ago(100) });
+    const pC = await team('Coletiva PJ', { admission_date: ago(130), employment: 'pj' });
+    const pD = await team('Coletiva Sem Admissão', {});
+    const ids = [pA, pB, pC, pD];
+    // Início válido (segunda-feira, sem feriado nos 2 dias seguintes)
+    const monday = async (from, days) => {
+      let d = new Date(`${from}T00:00:00Z`);
+      for (let k = 0; k < 12; k++) {
+        while (d.getUTCDay() !== 1) d = new Date(d.getTime() + 86400e3);
+        const r = await cA('POST', '/vacations/collective/preview', { start_date: ymd(d), end_date: ymd(new Date(d.getTime() + (days - 1) * 86400e3)), user_ids: ids });
+        if (r.status === 200 || !/feriado/.test(r.data.error || '')) return { s: ymd(d), e: ymd(new Date(d.getTime() + (days - 1) * 86400e3)), r };
+        d = new Date(d.getTime() + 7 * 86400e3);
+      }
+    };
+    const P1 = await monday(`${Y}-02-01`, 20);
+    const pv = P1.r.data;
+    const row = id => pv.people.find(p => p.id === id);
+    ok(P1.r.status === 200 && pv.days === 20 && pv.included === 3, `prévia da coletiva: 20 dias, 3 pessoas entram (${pv.included})`);
+    ok(row(pA).vacation_days === 20 && row(pA).paid_leave === 0, 'quem tem saldo desconta os 20 dias das férias');
+    ok(row(pB).paid_leave > 0 && row(pB).vacation_days + row(pB).paid_leave === 20 && row(pB).notes.some(n => /Menos de 12 meses/.test(n)), 'menos de 12 meses: proporcional + licença remunerada, com aviso ao RH');
+    ok(row(pC).mode === 'pj' && row(pC).paid_leave > 0, 'PJ: desconta o saldo do acordo e o resto vira licença remunerada');
+    ok(/admissão/.test(row(pD).skip || ''), 'sem data de admissão fica fora, com o motivo');
+    ok(pv.warnings.some(w => /15 dias/.test(w)), 'lembra a comunicação ao Ministério do Trabalho e ao sindicato');
+    const short = await cA('POST', '/vacations/collective/preview', { start_date: P1.s, end_date: ymd(new Date(Date.parse(P1.s) + 8 * 86400e3)), user_ids: ids });
+    ok(short.status === 400 && /mínimo 10 dias/.test(short.data.error), 'coletiva com menos de 10 dias é recusada');
+    const sat = ymd(new Date(Date.parse(P1.s) - 2 * 86400e3));
+    ok(/domingo/.test((await cA('POST', '/vacations/collective/preview', { start_date: sat, end_date: ymd(new Date(Date.parse(sat) + 19 * 86400e3)), user_ids: ids })).data.error || ''), 'não começa nos 2 dias antes do domingo');
+    ok((await cM('POST', '/vacations/collective/preview', { start_date: P1.s, end_date: P1.e, user_ids: ids })).status === 403, 'colaborador não lança férias coletivas');
+    // Tarefa que vence no período e obra com o calendário parado
+    const proj = (await cA('POST', '/projects', { name: 'Obra Coletiva Teste', client: 'Cliente Coletiva', status: 'em_andamento', member_ids: [pA] })).data.id;
+    const due = ymd(new Date(Date.parse(P1.s) + 3 * 86400e3));
+    const tk = (await cA('POST', '/tasks', { project_id: proj, title: 'Entrega na coletiva', description: 'Teste', assignee_id: pA, priority: 'media', proof_type: 'nenhuma', due_date: due })).data.id;
+    const body = { start_date: P1.s, end_date: P1.e, user_ids: ids, project_ids: [proj], note: 'Recesso fictício' };
+    ok((await cA('POST', '/vacations/collective/preview', body)).data.tasks.some(t => t.id === tk), 'prévia lista as tarefas que vencem no período');
+    const noAns = await cA('POST', '/vacations/collective', body);
+    ok(noAns.status === 400 && /Sim ou Não/.test(noAns.data.error), 'sem a resposta Sim/Não sobre os prazos, não lança');
+    const made = await cA('POST', '/vacations/collective', { ...body, shift_tasks: 'sim' });
+    ok(made.status === 201 && made.data.people === 3 && made.data.moved >= 1, 'férias coletivas lançadas para 3 pessoas e prazos reagendados');
+    const t = (await cA('GET', `/tasks/${tk}`)).data;
+    ok(t.due_date > P1.e && t.reschedule_count === 1 && t.reschedules[0].reason_name === 'Férias coletivas', 'prazo vai para depois da volta, com a justificativa "Férias coletivas"');
+    const ua = (await cA('GET', `/vacations/user/${pA}`)).data;
+    ok(ua.summary.available === 10 && ua.requests.some(v => v.collective_id === made.data.id && v.status === 'aprovada'), 'férias aprovadas na ficha da pessoa e saldo descontado');
+    ok((await cA('GET', `/vacations/user/${pB}`)).data.requests.some(v => v.paid_leave_days > 0), 'licença remunerada registrada nas férias da pessoa');
+    const cal = (await cA('GET', `/projects/${proj}/calendar?year=${Y}`)).data;
+    ok(JSON.stringify(cal).split('Férias coletivas').length - 1 >= 20, 'dias da coletiva parados no calendário da obra escolhida');
+    ok(/Já tem férias/.test((await cA('POST', '/vacations/collective/preview', body)).data.people.find(p => p.id === pA).skip || ''), 'quem já está nas coletivas não entra de novo (outro setor pode ter coletiva no mesmo período)');
+    // Limite de 2 por ano
+    const P2 = await monday(`${Y}-06-01`, 10);
+    ok((await cA('POST', '/vacations/collective', { start_date: P2.s, end_date: P2.e, user_ids: [pA] })).status === 201, 'segunda coletiva no ano');
+    const P3 = await monday(`${Y}-10-01`, 10);
+    ok(P3.r.status === 200 && /até 2 por ano/.test(P3.r.data.people.find(p => p.id === pA).skip || '') && !P3.r.data.people.find(p => p.id === pB).skip, 'terceira coletiva no ano: a pessoa que já teve 2 fica fora; as outras entram');
+    // Cancelar devolve o saldo e libera o calendário
+    const list = (await cA('GET', '/vacations/collective')).data;
+    ok(list.some(c => c.id === made.data.id && c.people === 3 && c.can_cancel), 'lista das coletivas com o número de pessoas');
+    ok((await cA('POST', `/vacations/collective/${made.data.id}/cancel`, { note: 'Teste' })).status === 200, 'coletiva cancelada antes de começar');
+    ok((await cA('GET', `/vacations/user/${pA}`)).data.summary.available === 20 && !JSON.stringify((await cA('GET', `/projects/${proj}/calendar?year=${Y}`)).data).includes('Férias coletivas'), 'cancelar devolve o saldo e tira os dias do calendário');
+    ok(!(await cA('GET', '/vacations/collective')).data.some(c => c.id === made.data.id), 'cancelada sai da lista');
+  }
+
   // ---------- Vínculo (CLT, PJ, Estagiário): férias por vínculo e ausência combinada ----------
   console.log('\nVínculo e ausência combinada');
   {

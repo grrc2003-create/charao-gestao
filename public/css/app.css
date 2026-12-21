@@ -5282,3 +5282,18 @@ table.data.qpr-days td { padding: 4px 12px; height: 40px; }
 .ps-list li:first-child { border-top: 0; }
 .ps-list li.is-sub { padding-left: 26px; }
 .ps-list small { color: var(--ink-2); font-size: 12.5px; }
+
+/* ---------- Férias coletivas ---------- */
+.cv-box { display: grid; gap: 8px; }
+.cv-tools { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; }
+.cv-people, .cv-works { display: grid; gap: 4px 16px; max-height: 260px; overflow: auto; padding: 4px 2px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); }
+.cv-dept { display: grid; gap: 2px; align-content: start; }
+.cv-dh { display: flex; gap: 8px; align-items: center; min-height: 36px; border-bottom: 1px solid var(--line); }
+.cv-p { display: flex; gap: 8px; align-items: center; min-height: 36px; font-size: 14px; }
+.cv-p small { color: var(--muted); font-size: 12px; }
+.cv-prev { display: grid; gap: 10px; }
+.cv-t td small { display: block; color: var(--muted); font-size: 12px; }
+.cv-t tr.is-skip td { color: var(--muted); }
+.cv-skip { color: #8E241A !important; font-size: 13px; }
+.cv-leave { color: #7A5200; font-weight: 600; }
+.cv-notes { font-size: 12.5px; color: var(--ink-2); max-width: 360px; }

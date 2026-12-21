@@ -49,6 +49,8 @@ import * as Processes from './services/processes.js';
 import * as AiTools from './services/ai-tools.js';
 import * as Payroll from './services/payroll.js';
 import * as Field from './services/field.js';
+import * as Stock from './services/stock.js';
+import * as StockImport from './services/stock-import.js';
 import * as Reimb from './services/reimbursements.js';
 import * as Sales from './services/sales.js';
 import { readStored } from './services/files.js';
@@ -328,6 +330,7 @@ api.get('/api/meta', (req, res, { ctx }) => {
       approve_processes: Processes.canApproveProcesses(ctx.user),
       payroll: Payroll.canPayroll(ctx.user),
       field: Field.canUseField(ctx),
+      stock: Stock.canStock(ctx.user),
       suppliers: Quotes.canSuppliers(ctx),
       field_money: Field.canFieldMoney(ctx.user),
     },
@@ -367,6 +370,31 @@ api.get('/api/ai-tool-files/:id', (req, res, { ctx, params }) => sendFile(req, r
 
 api.get('/api/process-files/:id', (req, res, { ctx, params }) => sendFile(req, res, Processes.processFileForUser(ctx, intOrNull(params.id))));
 // ---------- Folha de Campo: diárias e empreitadas por obra ----------
+// ---------- Almoxarifado e Ferramentaria ----------
+api.get('/api/almox/summary', (req, res, { ctx }) => send(res, 200, Stock.summary(ctx)));
+api.get('/api/almox/form-data', (req, res, { ctx }) => send(res, 200, Stock.formData(ctx)));
+api.get('/api/almox/materials', (req, res, { ctx, query }) => send(res, 200, Stock.materialsView(ctx, { local: query.get('local') })));
+api.post('/api/almox/materials', (req, res, { ctx, body }) => send(res, 201, Stock.createMaterial(ctx, body, clientIp(req))));
+api.put('/api/almox/materials/:id', (req, res, { ctx, params, body }) => send(res, 200, Stock.updateMaterial(ctx, intOrNull(params.id), body, clientIp(req))));
+api.post('/api/almox/ops', (req, res, { ctx, body }) => send(res, 201, Stock.createOp(ctx, body, clientIp(req))));
+api.post('/api/almox/ops/:id/reverse', (req, res, { ctx, params, body }) => send(res, 200, Stock.reverseOp(ctx, intOrNull(params.id), body, clientIp(req))));
+api.post('/api/almox/shipments/:id/receive', (req, res, { ctx, params, body }) => send(res, 201, Stock.receiveShipment(ctx, intOrNull(params.id), body, clientIp(req))));
+api.get('/api/almox/tools', (req, res, { ctx, query }) => send(res, 200, Stock.listTools(ctx, { local: query.get('local'), q: query.get('q'), situacao: query.get('situacao') })));
+api.post('/api/almox/tools', (req, res, { ctx, body }) => send(res, 201, Stock.createTool(ctx, body, clientIp(req))));
+api.get('/api/almox/tools/:id', (req, res, { ctx, params }) => send(res, 200, Stock.toolDetail(ctx, intOrNull(params.id))));
+api.put('/api/almox/tools/:id', (req, res, { ctx, params, body }) => send(res, 200, Stock.updateTool(ctx, intOrNull(params.id), body, clientIp(req))));
+api.get('/api/almox/tools/:id/photo', (req, res, { ctx, params }) => sendFile(req, res, Stock.toolPhoto(ctx, intOrNull(params.id))));
+api.post('/api/almox/tools/:id/arrive', (req, res, { ctx, params, body }) => send(res, 200, Stock.arriveTool(ctx, intOrNull(params.id), body, clientIp(req))));
+api.post('/api/almox/tools/:id/loan', (req, res, { ctx, params, body }) => send(res, 201, Stock.loanTool(ctx, intOrNull(params.id), body, clientIp(req))));
+api.get('/api/almox/import/template', (req, res, { ctx }) => send(res, 200, StockImport.templateXlsx(ctx), {
+  'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': 'attachment; filename="almoxarifado-modelo.xlsx"' }));
+api.post('/api/almox/import/preview', (req, res, { ctx, body }) => send(res, 200, StockImport.previewImport(ctx, body)));
+api.post('/api/almox/import', (req, res, { ctx, body }) => send(res, 200, StockImport.applyImport(ctx, body, clientIp(req))));
+api.post('/api/almox/tools/:id/transfer', (req, res, { ctx, params, body }) => send(res, 200, Stock.transferToolToSede(ctx, intOrNull(params.id), body, clientIp(req))));
+api.post('/api/almox/tools/:id/release', (req, res, { ctx, params, body }) => send(res, 200, Stock.releaseTool(ctx, intOrNull(params.id), body, clientIp(req))));
+api.post('/api/almox/loans/:id/return', (req, res, { ctx, params, body }) => send(res, 200, Stock.returnLoan(ctx, intOrNull(params.id), body, clientIp(req))));
+api.get('/api/almox/history', (req, res, { ctx, query }) => send(res, 200, Stock.history(ctx, Object.fromEntries(['de', 'ate', 'local', 'tipo', 'material', 'ferramenta', 'pessoa'].map(k => [k, query.get(k)])))));
+
 api.get('/api/field/workers', (req, res, { ctx }) => send(res, 200, Field.listWorkers(ctx)));
 api.post('/api/field/workers', (req, res, { ctx, body }) => send(res, 201, Field.createWorker(ctx, body, clientIp(req))));
 api.put('/api/field/workers/:id', (req, res, { ctx, params, body }) => send(res, 200, Field.updateWorker(ctx, intOrNull(params.id), body, clientIp(req))));

@@ -3802,6 +3802,155 @@ async function main() {
     } else ok(false, 'período: obra/profissional de teste indisponível');
   }
 
+  // ---------- Almoxarifado e Ferramentaria ----------
+  console.log('\nAlmoxarifado e Ferramentaria');
+  {
+    const sA = await login('ana@charao.eng.br');
+    const sM = await login('marcos@charao.eng.br');
+    ok((await sM('GET', '/almox/summary')).status === 403, 'sem a seção liberada, o colaborador não abre o Almoxarifado');
+    const obra = (await sA('POST', '/projects', { name: 'Obra Almox Teste', client: 'Cliente Almox', status: 'em_andamento' })).data.id;
+    const cim = (await sA('POST', '/almox/materials', { code: 'TST-CIM', name: 'Cimento teste 50 kg', unit: 'saco', unit_value: 38.9 })).data;
+    ok(cim.id && cim.unit === 'saco', 'material cadastrado com código, descrição e unidade');
+    ok((await sA('POST', '/almox/materials', { code: 'tst-cim', name: 'Outro', unit: 'un', unit_value: 1 })).status === 400, 'código de material duplicado é recusado');
+    const card = async id => (await sA('GET', '/almox/summary')).data.cards.find(c => c.id === id);
+    const mat = (c, id) => c.materials.find(m => m.id === id) || { qty: 0, transit: 0, consumed: 0 };
+    // 1. Cimento: 100 na SEDE, remessa de 20, recebe 18 + 2, consumo de 8
+    const k1 = `tst-${Date.now()}-ent`;
+    const e1 = await sA('POST', '/almox/ops', { kind: 'entrada', to_loc: 'sede', request_key: k1, lines: [{ material_id: cim.id, qty: 100 }] });
+    const e1b = await sA('POST', '/almox/ops', { kind: 'entrada', to_loc: 'sede', request_key: k1, lines: [{ material_id: cim.id, qty: 100 }] });
+    ok(e1.status === 201 && e1b.data.duplicate && mat(await card(0), cim.id).qty === 100, 'entrada de 100 sacos na SEDE (duplo clique não duplica)');
+    ok((await sA('POST', '/almox/ops', { kind: 'remessa', to_loc: obra, lines: [{ material_id: cim.id, qty: 101 }] })).status === 400, 'remessa acima do saldo da SEDE é bloqueada');
+    const rem = (await sA('POST', '/almox/ops', { kind: 'remessa', to_loc: obra, lines: [{ material_id: cim.id, qty: 20 }] })).data.id;
+    let sede = await card(0), ob = await card(obra);
+    ok(mat(sede, cim.id).qty === 80 && mat(ob, cim.id).transit === 20 && mat(ob, cim.id).qty === 0 && ob.pending_in === 1 && sede.transit_out >= 1, 'despacho de 20: SEDE 80, 20 em trânsito, obra 0');
+    ok((await sA('POST', `/almox/shipments/${rem}/receive`, { lines: [{ material_id: cim.id, qty: 21 }] })).status === 400, 'recebimento acima do que está em trânsito é bloqueado');
+    ok((await sA('POST', `/almox/shipments/${rem}/receive`, { lines: [{ material_id: cim.id, qty: 18 }] })).data.pending === 2, 'recebe 18: 2 continuam pendentes');
+    ob = await card(obra);
+    ok(mat(ob, cim.id).qty === 18 && mat(ob, cim.id).transit === 2 && ob.pending_in === 1, 'obra com 18 disponíveis e a remessa ainda a conferir (contada uma vez)');
+    await sA('POST', `/almox/shipments/${rem}/receive`, { lines: [{ material_id: cim.id, qty: 2 }] });
+    const people = (await sA('GET', '/almox/form-data')).data.people;
+    const pm = people.find(p => p.key === 'u:4').key;
+    ok((await sA('POST', '/almox/ops', { kind: 'consumo', from_loc: obra, consumer_project_id: obra, lines: [{ material_id: cim.id, qty: 8 }] })).status === 400, 'saída para consumo exige quem recebeu');
+    const cons = (await sA('POST', '/almox/ops', { kind: 'consumo', from_loc: obra, consumer_project_id: obra, person: pm, lines: [{ material_id: cim.id, qty: 8 }] })).data.id;
+    ob = await card(obra);
+    ok(mat(ob, cim.id).qty === 12 && mat(ob, cim.id).consumed === 8 && mat(ob, cim.id).transit === 0 && ob.pending_in === 0, 'obra termina com 12 sacos disponíveis e 8 consumidos');
+    ok((await sA('POST', '/almox/ops', { kind: 'consumo', from_loc: obra, consumer_project_id: obra, person: pm, lines: [{ material_id: cim.id, qty: 13 }] })).status === 400, 'estoque negativo é bloqueado');
+    ok((await sA('POST', '/almox/ops', { kind: 'consumo', from_loc: obra, consumer_project_id: obra, person: 'outro', lines: [{ material_id: cim.id, qty: 1 }] })).status === 400, 'pessoa não cadastrada exige o nome');
+    const free = await sA('POST', '/almox/ops', { kind: 'consumo', from_loc: obra, consumer_project_id: obra, person: 'outro', person_name: 'Fulano Avulso Teste', lines: [{ material_id: cim.id, qty: 1 }] });
+    const hFree = (await sA('GET', `/almox/history?pessoa=${encodeURIComponent('n:Fulano Avulso Teste')}`)).data;
+    ok(free.status === 201 && hFree.rows.some(r => r.op_id === free.data.id && r.person === 'Fulano Avulso Teste') && hFree.people.some(p => p.key === 'n:Fulano Avulso Teste'), 'quem recebeu pode ser uma pessoa não cadastrada (nome digitado, filtrável no histórico)');
+    await sA('POST', `/almox/ops/${free.data.id}/reverse`, { note: 'teste' });
+    // Sobra volta ao depósito e reduz o consumo líquido; estorno preserva o histórico
+    ok((await sA('POST', '/almox/ops', { kind: 'sobra', parent_id: cons, to_loc: obra, lines: [{ material_id: cim.id, qty: 9 }] })).status === 400, 'sobra maior que o entregue é recusada');
+    const sob = (await sA('POST', '/almox/ops', { kind: 'sobra', parent_id: cons, to_loc: obra, lines: [{ material_id: cim.id, qty: 3 }] })).data.id;
+    ob = await card(obra);
+    ok(mat(ob, cim.id).qty === 15 && mat(ob, cim.id).consumed === 5, 'devolução de sobra de 3: consumo líquido 5, obra 15');
+    ok((await sA('POST', `/almox/ops/${cons}/reverse`, { note: 'teste' })).status === 400, 'consumo com sobra só estorna depois da sobra');
+    ok((await sA('POST', `/almox/ops/${sob}/reverse`, { note: 'Lançada errada' })).status === 200 && mat(await card(obra), cim.id).consumed === 8, 'estorno da sobra volta o consumo para 8');
+    const hist = (await sA('GET', `/almox/history?material=${cim.id}`)).data.rows;
+    ok(hist.some(r => r.op_id === sob && r.reversed) && hist.some(r => r.type === 'estorno'), 'histórico mantém o lançamento estornado e o estorno');
+    const hS = (await sA('GET', '/almox/history?local=sede&tipo=remessa')).data.rows, hO = (await sA('GET', `/almox/history?local=${obra}&tipo=remessa`)).data.rows;
+    ok(hS.some(r => r.op_id === rem) && hO.some(r => r.op_id === rem), 'a remessa aparece no histórico da SEDE e da obra como a mesma operação');
+    // Transferência obra → SEDE e obra → obra, com o mesmo fluxo de conferência
+    const obra2 = (await sA('POST', '/projects', { name: 'Obra Almox Teste 2', client: 'Cliente Almox', status: 'em_andamento' })).data.id;
+    ok((await sA('POST', '/almox/ops', { kind: 'remessa', from_loc: obra, to_loc: obra, lines: [{ material_id: cim.id, qty: 1 }] })).status === 400, 'origem e destino iguais são recusados');
+    ok((await sA('POST', '/almox/ops', { kind: 'remessa', from_loc: obra, to_loc: 'sede', lines: [{ material_id: cim.id, qty: 13 }] })).status === 400, 'transferência acima do saldo da obra é bloqueada');
+    const back = (await sA('POST', '/almox/ops', { kind: 'remessa', from_loc: obra, to_loc: 'sede', lines: [{ material_id: cim.id, qty: 5 }] })).data.id;
+    sede = await card(0); ob = await card(obra);
+    ok(mat(ob, cim.id).qty === 7 && mat(sede, cim.id).transit === 5 && mat(sede, cim.id).qty === 80 && sede.pending_in === 1 && ob.transit_out === 1, 'obra → SEDE: sai 5 da obra e fica em trânsito para a SEDE');
+    await sA('POST', `/almox/shipments/${back}/receive`, { lines: [{ material_id: cim.id, qty: 5 }] });
+    sede = await card(0);
+    ok(mat(sede, cim.id).qty === 85 && mat(sede, cim.id).transit === 0 && sede.pending_in === 0, 'SEDE confere e recebe os 5 (85 sacos)');
+    const o2o = (await sA('POST', '/almox/ops', { kind: 'remessa', from_loc: obra, to_loc: obra2, lines: [{ material_id: cim.id, qty: 4 }] })).data.id;
+    ok((await sA('POST', `/almox/ops/${o2o}/reverse`, { note: 'Desistiu' })).status === 200 && mat(await card(obra), cim.id).qty === 7 && mat(await card(obra2), cim.id).transit === 0, 'obra → obra: cancelar devolve o pendente à obra de origem');
+    const hO2 = (await sA('GET', `/almox/history?local=${obra2}&tipo=remessa`)).data.rows;
+    ok(hO2.some(r => r.op_id === o2o && /Obra Almox Teste 2/.test(r.dest) && /Obra Almox Teste ·|Obra Almox Teste$/.test(r.origin)), 'transferência entre obras aparece com origem e destino');
+    // 2. Furadeira: pré-cadastro com foto, chegada, empréstimo, avaria e manutenção
+    const pat = `TST-${Date.now() % 1e6}`;
+    ok((await sA('POST', '/almox/tools', { name: 'Furadeira teste', patrimonio: pat, kind: 'unidade', unit_value: 459.9 })).status === 400, 'cadastro exige responder se a ferramenta chegou');
+    const fur = (await sA('POST', '/almox/tools', { name: 'Furadeira teste', patrimonio: pat, kind: 'unidade', arrived: 'nao', unit_value: 459.9, photo: tinyPng() })).data.id;
+    ok((await sA('POST', '/almox/tools', { name: 'Outra', patrimonio: pat.toLowerCase(), kind: 'unidade', arrived: 'sim', unit_value: 10 })).status === 400, 'patrimônio duplicado é bloqueado');
+    let ft = (await sA('GET', `/almox/tools/${fur}`)).data;
+    ok(ft.status === 'pre' && ft.photo, 'furadeira pré-cadastrada (aguardando chegada) com foto');
+    const ph = await fetch(BASE + '/api' + ft.photo.replace('/api', ''), { headers: { cookie: '' } });
+    ok(ph.status === 401 || ph.status === 403, 'foto não abre sem login');
+    const due = new Date(Date.now() + 5 * 86400e3).toISOString().slice(0, 10);
+    ok(/chegada/.test((await sA('POST', `/almox/tools/${fur}/loan`, { project_id: obra, person: pm, due_date: due })).data.error || ''), 'pré-cadastrada não pode ser emprestada');
+    await sA('POST', `/almox/tools/${fur}/arrive`, {});
+    const ln = await sA('POST', `/almox/tools/${fur}/loan`, { project_id: obra, person: pm, due_date: due });
+    ft = (await sA('GET', `/almox/tools/${fur}`)).data;
+    ok(ln.status === 201 && ft.status === 'emprestada' && ft.where.includes('Obra Almox Teste') && ft.loans[0].person_name === 'Marcos Silva', 'emprestada: local e responsável no detalhe');
+    ok((await sA('POST', `/almox/tools/${fur}/loan`, { project_id: obra, person: pm, due_date: due })).status === 400, 'ferramenta emprestada não pode ser emprestada de novo');
+    ob = await card(obra);
+    ok(ob.tools.emprestada >= 1 && (await sA('GET', `/almox/tools?local=${obra}`)).data.some(t => t.id === fur), 'cartão e lista da obra mostram a furadeira');
+    ok((await sA('POST', `/almox/loans/${ln.data.id}/return`, { condition: 'avaria' })).status === 400, 'devolução com avaria exige descrever a avaria');
+    await sA('POST', `/almox/loans/${ln.data.id}/return`, { condition: 'avaria', note: 'Mandril quebrado' });
+    ft = (await sA('GET', `/almox/tools/${fur}`)).data;
+    ok(ft.status === 'manutencao' && !ft.loans.length && (await card(0)).tools.manutencao >= 1, 'devolvida com avaria: em manutenção na SEDE e sem responsável');
+    ok((await sA('POST', `/almox/tools/${fur}/release`, {})).data.status === 'disponivel', 'liberada do reparo: disponível na SEDE');
+    // 3. Escoras: 10 emprestadas, 7 devolvidas
+    const esc = (await sA('POST', '/almox/tools', { name: 'Escora teste', patrimonio: `${pat}-E`, kind: 'quantidade', total_qty: 10, arrived: 'sim', unit_value: 85 })).data.id;
+    const le = await sA('POST', `/almox/tools/${esc}/loan`, { project_id: obra, person: pm, due_date: due, qty: 10 });
+    await sA('POST', `/almox/loans/${le.data.id}/return`, { condition: 'bom', qty: 7 });
+    let et = (await sA('GET', `/almox/tools/${esc}`)).data;
+    ok(et.out === 3 && et.available === 7 && et.loans[0].open === 3 && et.loans[0].person_name === 'Marcos Silva', 'escoras: 3 continuam com a obra e o colaborador');
+    ok((await sA('POST', `/almox/loans/${le.data.id}/return`, { condition: 'bom', qty: 4 })).status === 400, 'devolução acima do que está em aberto é bloqueada');
+    ok((await card(obra)).tools.emprestada === 3, 'cartão da obra: 3 ferramentas sob responsabilidade');
+    // 4. Ferramenta comprada pela obra: fica na obra e, no fim, é transferida para a SEDE
+    const sedeBefore = (await card(0)).tools.disponivel;
+    const ser = (await sA('POST', '/almox/tools', { name: 'Serra circular da obra', patrimonio: `${pat}-S`, kind: 'unidade', owner_loc: obra, arrived: 'sim', unit_value: 699 })).data.id;
+    let sr = (await sA('GET', `/almox/tools/${ser}`)).data;
+    ob = await card(obra);
+    ok(sr.owner_loc === obra && sr.status === 'disponivel' && ob.own_tools.total === 1 && (await card(0)).tools.disponivel === sedeBefore, 'comprada pela obra: é da obra e não conta na SEDE');
+    ok((await sA('GET', `/almox/tools?local=${obra}`)).data.some(t => t.id === ser) && !(await sA('GET', '/almox/tools?local=sede')).data.some(t => t.id === ser), 'aparece na lista da obra, não na da SEDE');
+    const sl = await sA('POST', `/almox/tools/${ser}/loan`, { project_id: obra, person: pm, due_date: due });
+    ok(sl.status === 201 && /Bloqueada|devolução/.test((await sA('POST', `/almox/tools/${ser}/transfer`, {})).data.error || ''), 'com empréstimo em aberto, não transfere');
+    await sA('POST', `/almox/loans/${sl.data.id}/return`, { condition: 'bom' });
+    sr = (await sA('POST', `/almox/tools/${ser}/transfer`, { note: 'Fim da obra' })).data;
+    ok(sr.owner_loc === 0 && sr.status === 'pre' && (await card(obra)).own_tools.total === 0, 'transferida: passa a ser da SEDE, aguardando chegada');
+    await sA('POST', `/almox/tools/${ser}/arrive`, {});
+    ok((await card(0)).tools.disponivel === sedeBefore + 1 && (await sA('GET', '/almox/history?tipo=transferencia')).data.rows.some(r => r.tool_id === ser && r.dest === 'SEDE'), 'chegou à SEDE: disponível para empréstimo, com a transferência no histórico');
+    // 5. Valores (R$)
+    const areia = (await sA('POST', '/almox/materials', { code: 'TST-AREIA', name: 'Areia média teste', unit: 'm³', unit_value: '120,50' })).data;
+    ok(areia.unit_value === 120.5, 'material com valor unitário (aceita vírgula)');
+    ok((await sA('POST', '/almox/materials', { code: 'TST-X', name: 'X', unit: 'un', unit_value: 'abc' })).status === 400, 'valor inválido é recusado');
+    ok((await sA('POST', '/almox/materials', { code: 'TST-X', name: 'X', unit: 'un' })).status === 400 && (await sA('POST', '/almox/materials', { code: 'TST-X', name: 'X', unit: 'un', unit_value: 0 })).status === 400, 'valor do material é obrigatório e maior que zero');
+    ok((await sA('POST', '/almox/tools', { name: 'Sem valor', patrimonio: `${pat}-N`, kind: 'unidade', arrived: 'sim' })).status === 400, 'valor da ferramenta é obrigatório');
+    const v0 = (await card(0)).stock_value;
+    await sA('POST', '/almox/ops', { kind: 'entrada', to_loc: 'sede', lines: [{ material_id: areia.id, qty: 10, unit_value: '130' }] });
+    const mv = (await sA('GET', '/almox/materials')).data.materials.find(m => m.id === areia.id);
+    ok(mv.unit_value === 130 && Math.abs((await card(0)).stock_value - v0 - 1300) < 0.01, 'valor pago na entrada vira a referência e soma no valor do estoque da SEDE');
+    ok((await sA('GET', `/almox/history?material=${areia.id}`)).data.rows.some(r => r.items?.some(i => /R\$ 130,00/.test(i.qty))), 'histórico mostra o valor da entrada');
+    const tv = (await sA('POST', '/almox/tools', { name: 'Martelete teste', patrimonio: `${pat}-V`, kind: 'unidade', arrived: 'sim', unit_value: '1.890,00' })).data.id;
+    ok((await sA('GET', `/almox/tools/${tv}`)).data.unit_value === 1890, 'ferramenta com valor de compra');
+    ok((await sA('PUT', `/almox/tools/${tv}`, { name: 'Martelete teste', patrimonio: `${pat}-V`, unit_value: '1750' })).data.history.some(e => e.kind === 'edicao' && /valor/.test(e.note || '')), 'mudança de valor fica no histórico da ferramenta');
+    // 6. Importação por planilha (materiais e ferramentas)
+    const tpl = await sA('GET', '/almox/import/template');
+    ok(tpl.status === 200 && /spreadsheetml/.test(tpl.headers.get('content-type') || ''), 'planilha modelo do almoxarifado para baixar');
+    const MH = ['Código *', 'Descrição *', 'Unidade *', 'Valor unitário (R$)', 'Saldo inicial', 'Local do saldo'];
+    const TH = ['Patrimônio', 'Nome ou descrição *', 'Controle', 'Quantidade', 'Valor (R$)', 'De quem é', 'Já chegou? *', 'Observação'];
+    const obraCode = (await sA('GET', `/projects/${obra}`)).data.code;
+    const xf = (mats, tls) => ({ name: 'almox.xlsx', data: writeXlsx([{ name: 'Materiais', header: true, rows: [MH, ...mats] }, { name: 'Ferramentas', header: true, rows: [TH, ...tls] }]).toString('base64') });
+    const bad = xf([['TST-IMP1', 'Brita 1 teste', 'm³', 'xx', 5, 'OBRA-INEXISTENTE']], [['', 'Betoneira teste', 'Individual', 1, 3500, 'SEDE', 'talvez', ''], [`${pat}-V`, 'Duplicada', '', '', '', '', 'Sim', ''], ['', 'Sem valor', '', '', '', '', 'Sim', '']]);
+    const pvb = (await sA('POST', '/almox/import/preview', { file: bad })).data;
+    ok(pvb.totals.errors === 4 && pvb.materials[0].errors.length === 2 && pvb.tools[1].errors.some(e => /já existe/.test(e)) && pvb.tools[2].errors.some(e => /valor/i.test(e)), 'prévia aponta erros por linha (valor, local, chegou, patrimônio repetido, valor obrigatório)');
+    ok((await sA('POST', '/almox/import', { file: bad })).status === 400 && !(await sA('GET', '/almox/materials')).data.materials.some(m => m.code === 'TST-IMP1'), 'com erro, nada é importado');
+    const good = xf([['TST-IMP1', 'Brita 1 teste', 'm³', '95,00', 5, 'SEDE'], ['TST-IMP1', 'Brita 1 teste', 'm³', '', 2, obraCode], ['', 'Prego 17x21 teste', 'kg', 22, '', ''], ['TST-AREIA', 'Areia média teste', 'm³', 140, 3, 'SEDE']],
+      [['', 'Betoneira teste', 'Individual', 1, 3500, 'SEDE', 'Sim', ''], ['', 'Andaime teste', 'Por quantidade', 20, '85,5', obraCode, 'Não', 'comprado pela obra']]);
+    const pvg = (await sA('POST', '/almox/import/preview', { file: good })).data;
+    ok(pvg.totals.errors === 0 && pvg.totals.new_materials === 2 && pvg.materials[2].code.startsWith('MAT-') && pvg.tools[0].patrimonio.startsWith('FER-') && pvg.totals.tools_value === 3500 + 20 * 85.5, 'prévia sem erros: códigos e patrimônios gerados, valores somados');
+    const ik = `tst-${Date.now()}-imp`;
+    const ir = (await sA('POST', '/almox/import', { file: good, request_key: ik })).data;
+    ok(ir.materials === 3 && ir.entries === 2 && ir.tools === 2 && (await sA('POST', '/almox/import', { file: good, request_key: ik })).data.duplicate, 'importa materiais, saldo inicial por local e ferramentas (duplo clique não duplica)');
+    const md = (await sA('GET', '/almox/materials')).data.materials;
+    const brita = md.find(m => m.code === 'TST-IMP1');
+    ok(brita.unit_value === 95 && brita.disp[0] === 5 && brita.disp[obra] === 2 && md.find(m => m.id === areia.id).unit_value === 140 && md.find(m => m.id === areia.id).disp[0] === 13, 'saldos e valores importados (material existente recebe saldo e novo valor)');
+    const itl = (await sA('GET', '/almox/tools?q=teste')).data;
+    const anda = itl.find(t => t.name === 'Andaime teste');
+    ok(itl.find(t => t.name === 'Betoneira teste')?.status === 'disponivel' && anda?.owner_loc === obra && anda.pre && anda.total_qty === 20 && anda.unit_value === 85.5, 'ferramentas importadas com dona, situação e valor');
+    ok((await sM('POST', '/almox/import/preview', { file: good })).status === 403, 'sem a seção liberada, não importa');
+  }
+
   // ---------- Férias coletivas ----------
   console.log('\nFérias coletivas');
   {

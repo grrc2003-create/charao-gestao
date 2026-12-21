@@ -13,6 +13,7 @@ const FILE_COLS = new Set(['stored_name', 'avatar_file', 'image_file', 'logo_fil
 const AREA = [
   [/^(task_files|checklist_|recurrence_files)/, 'Tarefas e check-lists'],
   [/^field_/, 'Folha de Campo'],
+  [/^(stock_|tools$|tool_)/, 'Almoxarifado e Ferramentaria'],
   [/^payroll_/, 'Folha (Administrativa)'],
   [/^(finance_|reimbursement)/, 'Financeiro e reembolsos'],
   [/^process/, 'Processos da Empresa'],

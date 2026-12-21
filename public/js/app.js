@@ -56,6 +56,7 @@ import * as ProcessMap from './views/process-map.js';
 import * as Payroll from './views/payroll.js';
 import * as PayrollPrint from './views/payroll-print.js';
 import * as Field from './views/field.js';
+import * as Stock from './views/stock.js';
 import * as Reimb from './views/reimb-ui.js';
 import * as LeaveHistory from './views/leave-history.js';
 
@@ -141,6 +142,7 @@ const routes = [
   ['/contratos/:id/editar', Contracts.form],
   ['/medicoes/:id', Contracts.measurement],
   ['/campo', Field.list],
+  ['/almoxarifado', Stock.view],
   ['/fornecedores', Suppliers.view],
   ['/campo/profissionais', Field.workers],
   ['/campo/empreitadas', Field.contracts],
@@ -251,12 +253,13 @@ export async function reloadMeta() {
 }
 
 // Celular: barra inferior com até 5 botões de rótulo curto; o restante fica em "Mais"
-const SHORT = { 'Meu painel': 'Painel', 'Visão da empresa': 'Empresa', 'Folha (Administrativa)': 'Folha', 'Folha de Campo': 'Campo', 'Processos da Empresa': 'Processos', 'Configurações': 'Ajustes', 'Vendas e Prospecção': 'Vendas', 'Ferramentas de Gestão': 'Ferramentas' };
+const SHORT = { 'Meu painel': 'Painel', 'Visão da empresa': 'Empresa', 'Folha (Administrativa)': 'Folha', 'Folha de Campo': 'Campo', 'Almoxarifado e Ferramentaria': 'Almox.', 'Processos da Empresa': 'Processos', 'Configurações': 'Ajustes', 'Vendas e Prospecção': 'Vendas', 'Ferramentas de Gestão': 'Ferramentas' };
 function mobileNav() {
   const c = state.meta?.can || {};
   const all = [...navItems(),
     ...(c.field ? [['/campo', 'Folha de Campo', 'team']] : []),
     ...(c.suppliers ? [['/fornecedores', 'Fornecedores', 'users']] : []),
+    ...(c.stock ? [['/almoxarifado', 'Almoxarifado e Ferramentaria', 'box']] : []),
     ...(showUsersNav() ? [USERS_NAV] : []),
     ...(c.sales ? [['/vendas', 'Vendas e Prospecção', 'sales']] : []),
     ...(c.contracts ? [['/contratos', 'Contratos', 'contract']] : []),
@@ -297,6 +300,7 @@ function shell() {
       <nav>${navItems().map(([href, label, ic]) => html`<a href="#${href}" data-nav="${href}">${icon(ic)}<span>${label}</span></a>`)}
         ${state.meta?.can.field ? html`<a href="#/campo" data-nav="/campo">${icon('team')}<span>Folha de Campo</span></a>` : ''}
         ${state.meta?.can.suppliers ? html`<a href="#/fornecedores" data-nav="/fornecedores">${icon('users')}<span>Fornecedores</span></a>` : ''}
+        ${state.meta?.can.stock ? html`<a href="#/almoxarifado" data-nav="/almoxarifado">${icon('box')}<span>Almoxarifado e Ferramentaria</span></a>` : ''}
         <div class="sidebar-tag sidebar-group">Gestão da Empresa</div>
         ${state.meta?.can.sales ? html`<a href="#/vendas" data-nav="/vendas">${icon('sales')}<span>Vendas e Prospecção</span></a>` : ''}
         ${state.meta?.can.contracts ? html`<a href="#/contratos" data-nav="/contratos">${icon('contract')}<span>Contratos</span></a>` : ''}

@@ -185,8 +185,9 @@ const ALL_NAV = [
   ['/empresa', 'Visão da empresa', 'dashboard', 'dashboard'],
   ['/projetos', 'Projetos', 'projects', 'projetos'],
   ['/tarefas', 'Tarefas', 'tasks', 'tarefas'],
-  ['/relatorios', 'Relatórios', 'reports', 'relatorios'],
 ];
+// Relatórios fica no fim do menu, junto de Auditoria e Configurações
+const reportsOk = () => sec('relatorios');
 const USERS_NAV = ['/usuarios', 'Usuários', 'users', 'usuarios|cadastro_usuarios'];
 // Com a Gestão da Equipe liberada, as pessoas são acessadas pelo Cadastro da Equipe (Usuários sai do menu)
 const showUsersNav = () => false;
@@ -269,6 +270,7 @@ function mobileNav() {
     ...(sec('ferramentas') ? [['/ferramentas', 'Ferramentas de Gestão', 'spark']] : []),
     ...(sec('equipe') ? [['/equipe/organograma', 'Organograma', 'team'], ['/equipe/ferias', 'Férias', 'calendar']] : []),
     ...(rosterOk() ? [['/equipe/cadastro', 'Cadastro da Equipe', 'user']] : []),
+    ...(reportsOk() ? [['/relatorios', 'Relatórios', 'reports']] : []),
     ...(c.view_audit ? [['/auditoria', 'Auditoria', 'shield']] : []),
     ...(c.manage_settings ? [['/configuracoes', 'Configurações', 'settings']] : [])];
   return all.length <= 5 ? { bar: all, more: [] } : { bar: all.slice(0, 4), more: all.slice(4) };
@@ -312,8 +314,9 @@ function shell() {
           ${sec('equipe') ? html`<a href="#/equipe/organograma" data-nav="/equipe/organograma">${icon('team')}<span>Organograma</span></a>
           <a href="#/equipe/ferias" data-nav="/equipe/ferias">${icon('calendar')}<span>Férias</span></a>` : ''}
           <a href="#/equipe/cadastro" data-nav="/equipe/cadastro">${icon('user')}<span>Cadastro da Equipe</span></a>` : ''}
-        ${showUsersNav() || state.meta?.can.view_audit || state.meta?.can.manage_settings ? html`<hr class="sidebar-sep">` : ''}
+        ${showUsersNav() || reportsOk() || state.meta?.can.view_audit || state.meta?.can.manage_settings ? html`<hr class="sidebar-sep">` : ''}
         ${showUsersNav() ? html`<a href="#/usuarios" data-nav="/usuarios">${icon('users')}<span>Usuários</span></a>` : ''}
+        ${reportsOk() ? html`<a href="#/relatorios" data-nav="/relatorios">${icon('reports')}<span>Relatórios</span></a>` : ''}
         ${state.meta?.can.view_audit ? html`<a href="#/auditoria" data-nav="/auditoria">${icon('shield')}<span>Auditoria</span></a>` : ''}
         ${state.meta?.can.manage_settings ? html`<a href="#/configuracoes" data-nav="/configuracoes">${icon('settings')}<span>Configurações</span></a>` : ''}
       </nav>

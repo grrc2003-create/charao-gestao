@@ -63,7 +63,8 @@ export function distBar(s, link = null, distBy = null) {
 }
 
 // Evolução mensal (mês do prazo original): % que atrasou e % repactuada
-export function trendChart(trend, link = null) {
+// goal: meta de "Ficaram atrasadas" ({ v: 10 }): linha laranja nas barras e o valor escrito na legenda
+export function trendChart(trend, link = null, goal = null) {
   if (!trend?.some(m => m.total)) return html`<div class="muted" style="font-size:13px">Sem tarefas com prazo nos últimos meses.</div>`;
   const lab = m => `${MONTHS[Number(m.slice(5, 7)) - 1]}/${m.slice(2, 4)}`;
   // Barra com tarefas abre a lista delas; sem tarefas, não há o que abrir
@@ -78,9 +79,10 @@ export function trendChart(trend, link = null) {
   };
   return html`<div class="dl-trend">
     <div class="sub-label">Evolução mensal (pelo mês do prazo original)</div>
-    <div class="dl-legend"><span><i style="background:${STATUS_COLOR.atrasada}"></i>Ficaram atrasadas</span><span><i style="background:${RESCHED_SERIES}"></i>Repactuadas</span></div>
+    <div class="dl-legend"><span><i style="background:${STATUS_COLOR.atrasada}"></i>Ficaram atrasadas</span><span><i style="background:${RESCHED_SERIES}"></i>Repactuadas</span>${goal ? html`<span class="dl-goal-l"><i></i>Meta das atrasadas: até ${String(goal.v).replace('.', ',')}%</span>` : ''}</div>
     <div class="dl-months">${trend.map(m => html`<div class="dl-month">
       <div class="dl-bars">
+        ${goal ? html`<i class="dl-goal" style="bottom:${goal.v}%" aria-hidden="true"></i>` : ''}
         ${bar(m, 'atrasadas', m.late_rate, m.ever_late, STATUS_COLOR.atrasada)}
         ${bar(m, 'repactuadas', m.reschedule_rate, m.rescheduled, RESCHED_SERIES)}
       </div>

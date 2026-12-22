@@ -28,6 +28,7 @@ let chosen = 'on_time'; // vale enquanto o sistema estiver aberto
 const monthLabel = ym => `${MONTH[Number(ym.slice(5, 7)) - 1]}/${ym.slice(2, 4)}`;
 
 // tools: algo a mais no cabeçalho (ex.: o botão "Sem terceirizados"); internal: tira os terceirizados da corrida
+// As metas vêm com os dados (/api/evolution → goals) e viram uma linha laranja escrita "Meta ≥ 90%"
 export const evolutionSection = ({ scope, id = null, sub = 'mês a mês, acumulado até o fim de cada mês', internal = false, tools = '' }) => html`<section class="card section ev-card" data-ev-scope="${scope}" data-ev-id="${id ?? ''}" data-ev-internal="${internal ? '1' : ''}">
   <div class="card-head"><h2>${icon('team')}Corrida dos indicadores</h2><span class="sub">${sub}</span>${tools}</div>
   <div class="card-body" data-ev-body>Carregando…</div></section>`;
@@ -43,6 +44,8 @@ function niceMax(v) {
 function chart(card, d) {
   const body = card.querySelector('[data-ev-body]');
   const scope = d.scope;
+  const goals = d.goals || {}; // metas da empresa (Configurações → Metas)
+  const goalTxt = (i, g) => `Meta ${g.dir === 'min' ? '≥' : '≤'} ${i.fmt(g.v)}${g.per ? ' por mês' : ''}${i.count ? ' por pessoa' : ''}`;
   // Quem não enxerga a empresa toda compara com o que pode ver: o subtítulo acompanha
   if (scope === 'usuario' && d.overall.label !== 'Empresa') {
     const sub = card.querySelector('.card-head .sub');
@@ -56,6 +59,7 @@ function chart(card, d) {
 
   body.innerHTML = html`
     <div class="ev-inds" role="group" aria-label="Escolha o indicador do gráfico"></div>
+    <div class="ev-goal" data-ev-goal hidden></div>
     <div class="ev-note"><span><span data-ev-help></span>${scope === 'usuario' ? '' : html`<span class="no-print"> Toque em um nome para ligar ou desligar.</span>`}</span>
       <button type="button" class="btn btn-ghost btn-sm no-print" data-ev-play>${icon('history')}Correr de novo</button></div>
     <div class="ev-body">
@@ -64,7 +68,7 @@ function chart(card, d) {
     </div>`.toString();
 
   const inds = body.querySelector('.ev-inds'), plot = body.querySelector('.ev-plot'), box = plot.querySelector('svg'),
-    monthTag = plot.querySelector('.ev-month'), legend = body.querySelector('.ev-legend'), help = body.querySelector('[data-ev-help]');
+    monthTag = plot.querySelector('.ev-month'), legend = body.querySelector('.ev-legend'), help = body.querySelector('[data-ev-help]'), goalBox = body.querySelector('[data-ev-goal]');
   const ind = () => INDICATORS.find(i => i.key === chosen);
 
   // Referência: na empresa e no projeto só nos percentuais e médias (a soma de todos não cabe na mesma escala das pessoas);
@@ -102,7 +106,13 @@ function chart(card, d) {
     const shown = runners.filter(r => r.on);
     const rs = refSeries(i);
     const top = Math.max(0, ...shown.flatMap(r => r.series[i.key].filter(v => v !== null)), ...(rs || []).filter(v => v !== null));
-    yMax = i.max || niceMax(top);
+    const g = goals[i.key];
+    // Contagem acumulada: a meta é por mês; na tela de uma pessoa vira uma reta que sobe a partir do primeiro mês dela
+    const solo = scope === 'usuario' && shown.length === 1;
+    const startV = solo ? shown[0].series[i.key].find(v => v !== null) ?? 0 : 0;
+    const gAt = m => (g.per ? startV + g.v * m : g.v);
+    const gTop = !g ? 0 : g.per ? (solo ? gAt(last) : 0) : g.v * 1.15; // a linha da meta sempre cabe no gráfico
+    yMax = i.max || niceMax(Math.max(top, gTop));
     box.textContent = '';
     box.setAttribute('viewBox', `0 0 ${W} ${H}`);
     const nTicks = 4;
@@ -112,6 +122,20 @@ function chart(card, d) {
       const tx = el('text', { x: pad.left - 8, y: Y(v) + 4, 'text-anchor': 'end' });
       tx.textContent = i.max ? `${v}%` : num(Math.round(v * 10) / 10);
     }
+    // Meta da empresa do indicador escolhido: linha laranja com o valor escrito
+    // Linha laranja da meta (a meta também fica escrita em destaque acima do gráfico)
+    if (g && g.per && solo) {
+      el('line', { x1: X(0), x2: X(last), y1: Y(Math.min(yMax, gAt(0))), y2: Y(Math.min(yMax, gAt(last))), stroke: '#C9520F', 'stroke-width': 2, 'stroke-dasharray': '6 4' });
+    } else if (g && !g.per && g.v <= yMax) {
+      el('line', { x1: pad.left, x2: W - pad.right, y1: Y(g.v), y2: Y(g.v), stroke: '#C9520F', 'stroke-width': 2, 'stroke-dasharray': '6 4' });
+      const gt = el('text', { x: W - pad.right, y: Y(g.v) - 6, 'text-anchor': 'end', fill: '#C9520F', 'font-weight': 700, 'font-size': 11, stroke: '#fff', 'stroke-width': 3, 'paint-order': 'stroke' });
+      gt.textContent = 'meta';
+    }
+    goalBox.hidden = false;
+    goalBox.classList.toggle('is-none', !g);
+    goalBox.innerHTML = g
+      ? `<b>${goalTxt(i, g)}</b><span>${g.per ? (solo ? 'a linha laranja mostra o ritmo da meta a partir do primeiro mês' : `a linha de cada pessoa deve subir ${g.dir === 'min' ? 'ao menos' : 'no máximo'} ${i.fmt(g.v)} por mês`) : 'linha laranja tracejada'} · crítico ${g.dir === 'min' ? '<' : '>'} ${i.fmt(g.crit)}${g.per ? ' por mês' : ''}</span>`
+      : `<b>Sem meta</b><span>${i.neutral ? 'este indicador mostra o volume de trabalho' : 'nenhuma meta definida para este indicador'}</span>`;
     const every = Math.ceil(d.months.length / Math.max(2, Math.floor((W - pad.left - pad.right) / 46)));
     d.months.forEach((ym, m) => {
       if ((last - m) % every) return;
@@ -148,15 +172,15 @@ function chart(card, d) {
   // Valor da série no instante t (entre dois meses, interpolado); null antes de a pessoa ter dados
   const at = (s, t) => {
     const a = Math.floor(t), b = Math.min(last, a + 1);
-    if (s[a] === null) return s[b] !== null && t >= b ? s[b] : null;
-    if (s[b] === null) return s[a];
+    if (s[a] == null) return s[b] != null && t >= b ? s[b] : null; // null ou ausente: sem ponto
+    if (s[b] == null) return s[a];
     return s[a] + (s[b] - s[a]) * (t - a);
   };
   const pathOf = (s, t) => {
     let out = '';
-    for (let m = 0; m <= Math.floor(t); m++) if (s[m] !== null) out += `${out ? 'L' : 'M'}${X(m).toFixed(1)} ${Y(s[m]).toFixed(1)}`;
+    for (let m = 0; m <= Math.floor(t); m++) if (s[m] != null) out += `${out ? 'L' : 'M'}${X(m).toFixed(1)} ${Y(s[m]).toFixed(1)}`;
     const v = at(s, t);
-    if (v !== null && t > Math.floor(t)) out += `${out ? 'L' : 'M'}${X(t).toFixed(1)} ${Y(v).toFixed(1)}`;
+    if (v != null && Number.isFinite(v) && t > Math.floor(t)) out += `${out ? 'L' : 'M'}${X(t).toFixed(1)} ${Y(v).toFixed(1)}`;
     return out;
   };
 

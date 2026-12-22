@@ -4813,6 +4813,42 @@ async function main() {
     ok((await sA('POST', '/signatures/query', { items: [{ type: 'historia', key: '1' }] })).data.docs['historia:1'].slots.gestor, 'assinatura já aplicada continua depois de remover a salva');
   }
 
+  {
+    console.log('Metas dos indicadores');
+    const ka = await login('ana@charao.eng.br');
+    const kr = await login('ricardo@charao.eng.br');
+    const km = await login('marcos@charao.eng.br');
+    const all3 = (await ka('GET', '/kpis?periodo=3m')).data;
+    ok(all3.admin === true && Array.isArray(all3.people) && Array.isArray(all3.projects) && all3.board?.length === 5, 'administrador vê o quadro da empresa, pessoas e obras');
+    const g = Object.fromEntries(all3.goals.map(x => [x.key, x]));
+    ok(g.ontime.meta === 90 && g.ontime.crit === 70 && g.late.dir === 'max' && g.deliveries.meta === 8, 'metas padrão sugeridas');
+    const stOk = (gg, c) => c.status === (c.value === null ? 'sem_dados' : gg.dir === 'min' ? (c.value >= gg.meta ? 'meta' : c.value < gg.crit ? 'critico' : 'atencao') : (c.value <= gg.meta ? 'meta' : c.value > gg.crit ? 'critico' : 'atencao'));
+    ok([...all3.people, ...all3.projects].every(r => Object.entries(r.ind).every(([k, c]) => stOk(g[k], c))), 'situação segue a meta e o limite crítico');
+    ok(all3.people.every(r => Object.values(r.ind).every(c => c.base >= 3 || c.value === null)), 'com menos de 3 itens fica sem dados');
+    ok(all3.people.every(r => r.hits === Object.values(r.ind).filter(c => c.status === 'meta').length && r.of === Object.values(r.ind).filter(c => c.status !== 'sem_dados').length), 'metas atingidas: x de y');
+    ok(all3.people.every(r => !('progress' in r.ind)) && all3.projects.every(r => !('record' in r.ind) && 'progress' in r.ind), 'pessoas e obras têm os indicadores certos');
+    ok(all3.board.filter(b => b.key !== 'progress').every(b => b.history?.length === 6 && b.history.at(-1).month === new Date().toISOString().slice(0, 7))
+      && all3.me.history.ontime.length === 6, 'evolução dos últimos 6 meses em cada meta (empresa e pessoa)');
+    const evg = (await ka('GET', '/evolution?scope=empresa')).data.goals;
+    ok(evg.on_time.v === 90 && evg.real.v === 80 && evg.resched.dir === 'max' && evg.done.per === 'month' && evg.late.v === 2 && !evg.assigned, 'metas no gráfico Evolução');
+    ok((await ka('PUT', '/settings/general', { goal_resched_meta: 40, goal_resched_crit: 30 })).status === 400, 'metas do gráfico Evolução também validam o limite crítico');
+    const r = (await kr('GET', '/kpis?periodo=12m')).data;
+    ok(r.admin === false && !r.people && !r.projects && !r.board && r.me.name === 'Ricardo Menezes', 'gestor vê só as próprias metas');
+    const m = (await km('GET', '/kpis?periodo=mes')).data;
+    ok(!m.people && m.me.name === 'Marcos Silva' && m.start.endsWith('-01') && m.prev.end < m.start, 'colaborador vê só as próprias · mês atual com mês anterior para comparar');
+    ok((await km('GET', '/kpis?periodo=5anos')).status === 400, 'período inválido é recusado');
+    ok(!(await ka('GET', '/kpis?periodo=3m&so=eu')).data.people, 'Meu painel do administrador pede só as próprias');
+    const a12 = (await ka('GET', '/kpis?periodo=12m')).data;
+    const ricInAdmin = a12.people.find(p => p.id === r.me.id);
+    ok(!ricInAdmin || JSON.stringify(ricInAdmin.ind) === JSON.stringify(r.me.ind), 'os valores da pessoa são os mesmos na tela dela e na do administrador');
+    // Metas em Configurações: só o administrador; crítico do lado pior da meta
+    ok((await kr('PUT', '/settings/general', { goal_ontime_meta: 80 })).status === 403, 'só o administrador altera as metas');
+    ok((await ka('PUT', '/settings/general', { goal_ontime_meta: 60, goal_ontime_crit: 70 })).status === 400, 'crítico acima da meta (indicador de mínimo) é recusado');
+    ok((await ka('PUT', '/settings/general', { goal_late_meta: 40, goal_late_crit: 30 })).status === 400, 'crítico abaixo da meta (indicador de máximo) é recusado');
+    ok((await ka('PUT', '/settings/general', { goal_ontime_meta: 85, goal_ontime_crit: 60 })).status === 200
+      && (await ka('GET', '/kpis?periodo=3m&so=eu')).data.goals.find(x => x.key === 'ontime').meta === 85, 'administrador altera a meta e ela passa a valer');
+    await ka('PUT', '/settings/general', { goal_ontime_meta: 90, goal_ontime_crit: 70 });
+  }
 }
 
 main()

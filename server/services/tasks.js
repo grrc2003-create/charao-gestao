@@ -80,6 +80,10 @@ export function listVisible(ctx, where = '', ...params) {
   return listTasks(ctx, 't.cancelled_at IS NULL', where, params);
 }
 
+// Todas as tarefas ativas, sem o filtro de visibilidade: só para cálculos internos (notas dos KPIs), que mostram a cada
+// pessoa apenas o que ela pode ver
+export const listAllForIndicators = () => listTasks(null, 't.cancelled_at IS NULL', '', []);
+
 export function listCancelled(ctx, where = '', ...params) {
   return listTasks(ctx, 't.cancelled_at IS NOT NULL', where, params);
 }
@@ -88,7 +92,7 @@ function listTasks(ctx, base, where, params) {
   const ref = today();
   const chronicMin = getSetting('chronic_reschedule_threshold');
   const extra = where ? ` AND (${where.replace(/^\s*WHERE\s+/i, '')})` : '';
-  const rows = markNotStarted(attachCo(all(`${BASE_SQL} WHERE ${base}${extra} ORDER BY t.due_date IS NULL, t.due_date, t.id`, ...params)).filter(t => canSeeTask(ctx, t)));
+  const rows = markNotStarted(attachCo(all(`${BASE_SQL} WHERE ${base}${extra} ORDER BY t.due_date IS NULL, t.due_date, t.id`, ...params)).filter(t => !ctx || canSeeTask(ctx, t)));
   const rs = reschedulesByTask(rows.filter(t => t.reschedule_count).map(t => t.id));
   return rows.map(t => decorate(t, ref, rs.get(t.id) || [], chronicMin)).sort(byWorkOrder);
 }

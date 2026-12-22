@@ -1,6 +1,6 @@
 // Configurações gerais do sistema (Gestor e Administrador). Hoje: justificativas de reagendamento (válidas para todos os projetos).
 import { all, one, run, tx } from '../db.js';
-import { badRequest, intOrNull } from '../lib/http.js';
+import { badRequest, forbidden, intOrNull } from '../lib/http.js';
 import { requireSettingsManager } from '../lib/permissions.js';
 import { audit } from './audit.js';
 
@@ -168,7 +168,35 @@ const GENERAL = {
   health_slip_critical: { def: 15, min: 1, max: 365, label: 'Crítico: dias do fim previsto depois do prazo' },
   health_late_pct: { def: 15, min: 1, max: 99, label: 'Atenção: percentual de tarefas atrasadas' },
   health_idle_days: { def: 10, min: 1, max: 180, label: 'Atenção: dias sem atualização' },
+  // Metas dos indicadores (Visão da empresa): meta e limite crítico; entre os dois é Atenção. Só o administrador altera.
+  goal_ontime_meta: { def: 90, min: 1, max: 100, label: 'Meta: cumprimento do prazo (%)', admin: true },
+  goal_ontime_crit: { def: 70, min: 0, max: 99, label: 'Crítico: cumprimento do prazo (%)', admin: true },
+  goal_late_meta: { def: 10, min: 0, max: 99, label: 'Meta: tarefas que atrasaram (%)', admin: true },
+  goal_late_crit: { def: 30, min: 1, max: 100, label: 'Crítico: tarefas que atrasaram (%)', admin: true },
+  goal_record_meta: { def: 95, min: 1, max: 100, label: 'Meta: registro em dia (%)', admin: true },
+  goal_record_crit: { def: 80, min: 0, max: 99, label: 'Crítico: registro em dia (%)', admin: true },
+  goal_deliveries_meta: { def: 8, min: 1, max: 300, label: 'Meta: entregas por mês (por pessoa)', admin: true },
+  goal_deliveries_crit: { def: 3, min: 0, max: 299, label: 'Crítico: entregas por mês (por pessoa)', admin: true },
+  goal_progress_meta: { def: 100, min: 1, max: 150, label: 'Meta: avanço da obra × esperado (%)', admin: true },
+  goal_progress_crit: { def: 75, min: 0, max: 149, label: 'Crítico: avanço da obra × esperado (%)', admin: true },
+  // Metas usadas só no gráfico Evolução (Corrida dos indicadores)
+  goal_real_meta: { def: 80, min: 1, max: 100, label: 'Meta: pontualidade real (%)', admin: true },
+  goal_real_crit: { def: 60, min: 0, max: 99, label: 'Crítico: pontualidade real (%)', admin: true },
+  goal_resched_meta: { def: 15, min: 0, max: 99, label: 'Meta: repactuação (%)', admin: true },
+  goal_resched_crit: { def: 30, min: 1, max: 100, label: 'Crítico: repactuação (%)', admin: true },
+  goal_lateopen_meta: { def: 2, min: 0, max: 99, label: 'Meta: atrasadas em aberto (por pessoa)', admin: true },
+  goal_lateopen_crit: { def: 5, min: 1, max: 100, label: 'Crítico: atrasadas em aberto (por pessoa)', admin: true },
+  goal_early_meta: { def: 2, min: 1, max: 100, label: 'Meta: antecipadas por mês (por pessoa)', admin: true },
+  goal_early_crit: { def: 1, min: 0, max: 99, label: 'Crítico: antecipadas por mês (por pessoa)', admin: true },
+  goal_filling_meta: { def: 1, min: 0, max: 99, label: 'Meta: atrasos de preenchimento por mês (por pessoa)', admin: true },
+  goal_filling_crit: { def: 3, min: 1, max: 100, label: 'Crítico: atrasos de preenchimento por mês (por pessoa)', admin: true },
 };
+// Sentido de cada meta: 'min' = quanto maior melhor (crítico abaixo da meta); 'max' = quanto menor melhor (crítico acima)
+export const GOAL_DIRS = { ontime: 'min', late: 'max', record: 'min', deliveries: 'min', progress: 'min', real: 'min', resched: 'max', lateopen: 'max', early: 'min', filling: 'max' };
+
+// Metas no gráfico Evolução, pela chave do indicador do gráfico. per: 'month' = contagem acumulada (a meta é por mês, por pessoa)
+const EVO_GOALS = { on_time: ['ontime'], real: ['real'], resched: ['resched'], done: ['deliveries', 'month'], late: ['lateopen'], early: ['early', 'month'], filling: ['filling', 'month'] };
+export const evolutionGoals = () => Object.fromEntries(Object.entries(EVO_GOALS).map(([k, [g, per]]) => [k, { v: getSetting(`goal_${g}_meta`), crit: getSetting(`goal_${g}_crit`), dir: GOAL_DIRS[g], per: per || null }]));
 
 export function getSetting(key) {
   const r = one('SELECT value FROM app_settings WHERE key = ?', key);
@@ -185,6 +213,12 @@ export function saveGeneral(ctx, body, ip) {
   const changes = {};
   const gapOf = k => Number(body?.[k] ?? getSetting(k));
   if (gapOf('health_gap_attention') >= gapOf('health_gap_critical')) throw badRequest('O limite de Atenção precisa ser menor que o de Crítico.');
+  // Metas: só o administrador; o limite crítico fica do lado "pior" da meta
+  if (Object.keys(body || {}).some(k => GENERAL[k]?.admin) && ctx.user.role !== 'admin') throw forbidden('Só o administrador altera as metas dos indicadores.');
+  for (const [g, dir] of Object.entries(GOAL_DIRS)) {
+    const meta = gapOf(`goal_${g}_meta`), crit = gapOf(`goal_${g}_crit`);
+    if (dir === 'min' ? crit >= meta : crit <= meta) throw badRequest(`${GENERAL[`goal_${g}_meta`].label.replace('Meta: ', '')}: o limite crítico precisa ficar ${dir === 'min' ? 'abaixo' : 'acima'} da meta.`);
+  }
   for (const [k, spec] of Object.entries(GENERAL)) {
     if (!(k in (body || {}))) continue;
     const v = Number(body[k]);

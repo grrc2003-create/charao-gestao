@@ -3,6 +3,7 @@
 import { today, localDate, countsInIndicators } from './metrics.js';
 import { actualOf } from './tasks.js';
 import { responsiblesOf } from '../lib/responsibles.js';
+import { evolutionGoals } from './settings.js';
 
 const MAX_MONTHS = 12;
 const KEYS = ['on_time', 'real', 'resched', 'done', 'late', 'assigned', 'exec', 'early', 'filling'];
@@ -125,5 +126,5 @@ export function evolution({ tasks, people, overallTasks = tasks, overallLabel })
     for (const k of KEYS) overall.series[k].push(v[k]);
     for (const k of COUNTS) overall.per_person[k].push(active.size ? round1(v[k] / active.size) : 0);
   }
-  return { months, overall, people: [...byId.values()] };
+  return { months, overall, people: [...byId.values()], goals: evolutionGoals() };
 }

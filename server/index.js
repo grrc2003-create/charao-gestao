@@ -32,6 +32,7 @@ import * as Calendar from './services/calendar.js';
 import * as Deps from './services/dependencies.js';
 import * as Recurrences from './services/recurrences.js';
 import * as Checklist from './services/checklist.js';
+import * as Kpis from './services/kpis.js';
 import * as ChecklistPlan from './services/checklist-plan.js';
 import * as Records from './services/records.js';
 import { projectHistory } from './services/history.js';
@@ -246,6 +247,8 @@ api.get('/api/evolution', (req, res, { ctx, query }) => {
   send(res, 200, { scope, ...evolution({ tasks: units, people, overallLabel: companyLabel }) });
 });
 
+// Indicadores (KPIs): o administrador vê projetos e colaboradores; os demais, só a própria nota
+api.get('/api/kpis', (req, res, { ctx, query }) => send(res, 200, Kpis.kpis(ctx, { period: query.get('periodo') || '3m', empresa: intOrNull(query.get('empresa')), onlyMe: query.get('so') === 'eu' })));
 api.get('/api/dashboard', (req, res, { ctx, query }) => {
   requireSection(ctx.user, 'dashboard');
   // Filtro por empresa (empresa do projeto)

@@ -79,7 +79,7 @@ export function kpiBlock(s, { linkBase, extra = [], alerts = null, waiting = tru
     ${kpi({ label: 'Em andamento', value: s.in_progress, href: link('em_andamento'), color: STATUS_COLOR.em_andamento, foot: `${s.open} abertas` })}
     ${kpi({ alert: worst(alerts, 'em_conferencia'), label: 'Em conferência', value: s.review, href: link('aguardando_conferencia'), color: STATUS_COLOR.aguardando_conferencia, foot: 'aguardando aprovação' })}
     ${kpi({ alert: worst(alerts, 'atrasadas', 'atraso_medio'), label: 'Atrasadas', value: s.late, href: link('atrasada'), color: STATUS_COLOR.atrasada, foot: s.avg_delay_days ? `atraso médio ${String(s.avg_delay_days).replace('.', ',')} d` : 'sem atrasos ativos' })}
-    ${kpi({ alert: worst(alerts, 'no_prazo'), label: 'Entregas no prazo', value: fmtPct(s.on_time_pct), color: STATUS_COLOR.concluida, foot: `${s.on_time} de ${s.delivered} entregas` })}
+    ${kpi({ alert: worst(alerts, 'no_prazo'), label: 'Entregas feitas no prazo', value: fmtPct(s.on_time_pct), color: STATUS_COLOR.concluida, foot: `${s.on_time} de ${s.delivered} entregas` })}
     ${extra}
   </div>${uncountedNote(s, { waiting })}`;
 }

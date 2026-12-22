@@ -6,7 +6,7 @@ import { pageHead } from './shared.js';
 import { storageCard, bindStorage } from './storage-ui.js';
 // Menu das configurações: uma seção por vez (sem precisar rolar a tela). Grupos e nomes curtos por seção.
 const CFG_MENU = [
-  ['Sistema', [['storage-card', 'Espaço e uso'], ['general-card', 'Indicadores de prazo'], ['health-card', 'Situação dos projetos'], ['cal-card', 'Calendário de trabalho'], ['reasons-card', 'Justificativas de reagendamento']]],
+  ['Sistema', [['storage-card', 'Espaço e uso'], ['general-card', 'Indicadores de prazo'], ['health-card', 'Situação dos projetos'], ['goals-card', 'Metas dos indicadores'], ['cal-card', 'Calendário de trabalho'], ['reasons-card', 'Justificativas de reagendamento']]],
   ['Empresas e projetos', [['co-card', 'Empresas'], ['types-card', 'Tipos de projeto'], ['ml-types-card', 'Lista Mestra'], ['rtypes-card', 'Tipos de registro'],
     ['stage-tpl-card', 'Modelos de classificação'], ['specs-card', 'Especialidades do check-list']]],
   ['Contratos', [['ctypes-card', 'Tipos de contrato']]],
@@ -151,6 +151,23 @@ export async function view({ state, reloadMeta, query }) {
           <div class="form-actions" style="justify-content:flex-start"><button type="submit" class="btn btn-primary">${icon('check')}Salvar</button></div>
         </form>
       </section>
+      ${state.user.role === 'admin' ? html`<section class="card" id="goals-card" style="max-width:900px;margin-bottom:16px">
+        <div class="card-head"><h2>${icon('spark')}Metas dos indicadores</h2><span class="sub">usadas na Visão da empresa e no Meu painel</span></div>
+        <form class="card-body form" id="goals-form" novalidate>
+          <table class="gl-table gl-cfg"><thead><tr><th>Indicador</th><th>Meta</th><th>Crítico</th></tr></thead><tbody>
+            ${[['ontime', 'Cumprimento do prazo', '%', 'min'], ['late', 'Tarefas que atrasaram', '%', 'max'], ['record', 'Registro em dia', '%', 'min'],
+              ['deliveries', 'Entregas por mês (por pessoa)', 'entregas', 'min'], ['progress', 'Avanço da obra × esperado', '%', 'min'],
+              ['real', 'Pontualidade real', '%', 'min', 1], ['resched', 'Repactuação', '%', 'max', 1], ['lateopen', 'Atrasadas em aberto (por pessoa)', 'tarefas', 'max', 1],
+              ['early', 'Antecipadas por mês (por pessoa)', 'tarefas', 'min', 1], ['filling', 'Atrasos de preenchimento por mês (por pessoa)', 'registros', 'max', 1]].map(([k, l, u, dir, evo], n) => html`${evo && n === 5 ? html`<tr class="gl-cfg-sep"><th colspan="3">Só no gráfico Evolução (Corrida dos indicadores)<small>"Concluídas" usa a meta de entregas por mês; "No prazo" usa a de cumprimento do prazo</small></th></tr>` : ''}<tr>
+              <th scope="row">${l}<small>${dir === 'min' ? 'quanto maior, melhor' : 'quanto menor, melhor'}</small></th>
+              <td><label class="gl-in"><span>${dir === 'min' ? '≥' : '≤'}</span><input name="goal_${k}_meta" type="number" min="0" max="300" step="1" inputmode="numeric" value="${general[`goal_${k}_meta`]}" aria-label="Meta: ${l}"><span>${u}</span></label></td>
+              <td><label class="gl-in"><span>${dir === 'min' ? '<' : '>'}</span><input name="goal_${k}_crit" type="number" min="0" max="300" step="1" inputmode="numeric" value="${general[`goal_${k}_crit`]}" aria-label="Crítico: ${l}"><span>${u}</span></label></td></tr>`)}
+          </tbody></table>
+          <span class="hint">Entre a meta e o limite crítico, o indicador fica em <b>Atenção</b>. Valem para a empresa, para cada pessoa e para cada obra.</span>
+          <div class="form-error" hidden></div>
+          <div class="form-actions" style="justify-content:flex-start"><button type="submit" class="btn btn-primary">${icon('check')}Salvar metas</button></div>
+        </form>
+      </section>` : ''}
       ${companies ? html`<section class="card" id="co-card" style="max-width:900px;margin-bottom:16px">
         <div class="card-head"><h2>${icon('team')}Empresas</h2><span class="sub">${companies.filter(c => c.active).length} ativa(s)</span></div>
         <form class="card-body form" id="co-form" novalidate>
@@ -486,6 +503,15 @@ export async function view({ state, reloadMeta, query }) {
           toast('Limites da situação dos projetos salvos.');
           await reloadMeta?.();
         } catch (ex) { herr.textContent = ex.message; herr.hidden = false; }
+      });
+      root.querySelector('#goals-form')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const gf2 = e.currentTarget, err2 = gf2.querySelector('.form-error');
+        err2.hidden = true;
+        try {
+          await api('/settings/general', { method: 'PUT', body: Object.fromEntries([...gf2.querySelectorAll('input')].map(i => [i.name, Number(i.value)])) });
+          toast('Metas dos indicadores salvas.');
+        } catch (ex) { err2.textContent = ex.message; err2.hidden = false; }
       });
       const f = root.querySelector('#reasons-form');
       const list = root.querySelector('#reason-list');

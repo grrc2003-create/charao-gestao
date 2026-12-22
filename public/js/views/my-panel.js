@@ -14,12 +14,14 @@ import { evolutionSection, bindEvolution } from './evolution.js';
 import { myReceiptsCard, receiptsSummary, pendingSignAlert } from './my-receipts.js';
 import { loadSigRequests, sigRequestsCard, bindSigRequests } from './sig-requests-ui.js';
 import { pendingInvoiceAlert, bindInvoiceAlert } from './invoice-ui.js';
+import { myGoals, loadKpis, bindKpis, savedPeriod } from './kpis.js';
 
 const dec = v => String(v ?? '—').replace('.', ',');
 
 export async function view({ state, query, setQuery, render }) {
   const me = state.user;
-  const [myRc, sigReqs, myNf] = await Promise.all([api('/me/receipts').catch(() => ({ items: [] })), loadSigRequests(me), api('/me/invoices').catch(() => [])]);
+  const kPeriod = savedPeriod(query.get('periodo'));
+  const [myRc, sigReqs, myNf, kd] = await Promise.all([api('/me/receipts').catch(() => ({ items: [] })), loadSigRequests(me), api('/me/invoices').catch(() => []), loadKpis(kPeriod, '', { onlyMe: true }).catch(() => null)]);
   const [d, vac, reimb, rq, abs] = await Promise.all([api(`/users/${me.id}`), api('/vacations/me').catch(() => null), api('/reimbursements/me').catch(() => null), api('/review-queue').catch(() => []), me.is_external ? null : api('/absences/me').catch(() => null)]);
   const s = d.stats;
   const reviewN = Array.isArray(rq) ? rq.length : 0;
@@ -97,7 +99,7 @@ export async function view({ state, query, setQuery, render }) {
       ${kpi({ label: 'Tarefas da equipe', value: ts.total, color: '#2A3D50', foot: `${ts.open + ts.in_progress + ts.late} em aberto` })}
       ${kpi({ label: 'Atrasadas', value: ts.late, color: STATUS_COLOR.atrasada, foot: ts.late ? `${teamLate.length} tarefa(s) para cobrar` : 'nenhuma atrasada' })}
       ${kpi({ label: 'Em conferência', value: ts.review, color: STATUS_COLOR.aguardando_conferencia, foot: 'aguardando aprovação' })}
-      ${kpi({ label: 'Entregas no prazo', value: fmtPct(ts.on_time_pct), color: STATUS_COLOR.concluida, foot: `${ts.on_time} de ${ts.delivered} entregas` })}
+      ${kpi({ label: 'Entregas feitas no prazo', value: fmtPct(ts.on_time_pct), color: STATUS_COLOR.concluida, foot: `${ts.on_time} de ${ts.delivered} entregas` })}
       ${kpi({ label: 'Média de execução', value: dec(ts.exec_days_avg), unit: ts.exec_days_avg !== null ? ' dias' : '', color: '#707E8B', foot: `${ts.early || 0} antecipada(s) · ${ts.filling_delays || 0} atraso(s) de preenchimento` })}
     </div>
     ${fold('carga', nOf(team.length, 'integrante', 'integrantes'), team.filter(m => m.stats.late).length ? nOf(team.filter(m => m.stats.late).length, 'integrante com atraso', 'integrantes com atraso') : '', html`<section class="card section"><div class="card-head"><h2>Carga e situação por integrante</h2><span class="sub">barra = tarefas por situação · ordenado por atrasadas</span></div>
@@ -130,11 +132,12 @@ export async function view({ state, query, setQuery, render }) {
         ${kpi({ label: 'Atrasadas', value: late.length, color: STATUS_COLOR.atrasada, foot: late.length && s.avg_delay_days ? `atraso médio ${dec(s.avg_delay_days)} dia(s)` : '' })}
         ${kpi({ label: 'Vencem em 7 dias', value: soon.length, color: '#C99100' })}
         ${kpi({ label: 'Em conferência', value: review.length, color: STATUS_COLOR.aguardando_conferencia })}
-        ${kpi({ label: 'Pontualidade', value: fmtPct(s.on_time_pct), color: STATUS_COLOR.concluida, foot: `${s.on_time} de ${s.delivered} entregas` })}
+        ${kpi({ label: 'Entregas feitas no prazo', value: fmtPct(s.on_time_pct), color: STATUS_COLOR.concluida, foot: `${s.on_time} de ${s.delivered} entregas` })}
         ${kpi({ label: 'Concluídas', value: s.done, color: '#707E8B', foot: `${s.assigned} atribuídas` })}
       </div>
       ${uncountedNote(s)}
       ${execKpis(s)}
+      ${kd ? fold('meus-kpis', kd.me.of ? `${kd.me.hits} de ${kd.me.of} meta(s) · ${kd.period_label.toLowerCase()}` : `sem dados · ${kd.period_label.toLowerCase()}`, '', html`<section class="card section"><div class="card-head"><h2>${icon('spark')}Minhas metas</h2><span class="sub">metas da empresa em cada indicador</span></div><div class="card-body">${myGoals(kd.me, kd)}</div></section>`) : ''}
       ${reviewSection}
       ${weekPlanSection(d, { week, canPlan: (d.plan_projects || []).length > 0, firstName: first })}
       <div class="grid grid-dash section">
@@ -162,6 +165,7 @@ export async function view({ state, query, setQuery, render }) {
       bindEvolution(root);
       bindChecklistCards(root);
       bindFolds(root, 'painel');
+      bindKpis(root, p => { setQuery({ semana: week, periodo: p }); render(); });
       if (vac) bindMyVacationCard(root, vac, render);
       if (abs) bindAbsenceCard(root, abs, vac?.summary?.mode, render);
       if (reimb) bindMyReimbCard(root, render);

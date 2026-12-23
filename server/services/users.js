@@ -2,7 +2,7 @@
 import { all, one, run, tx } from '../db.js';
 import { impactOfAssignee } from './dependencies.js';
 import { badRequest, forbidden, notFound, str, oneOf, intOrNull } from '../lib/http.js';
-import { companyRestriction, visibleCompanies, sameCompanyOk, canSeeUser, canSeePersonalData, requireAdmin, teamIds, isAdmin, canCreateTaskIn, canAccessProject, chosenCompanies, userHasProjectAccess, SECTIONS, sectionsOf, requireSection } from '../lib/permissions.js';
+import { companyRestriction, visibleCompanies, sameCompanyOk, canSeeUser, canSeePersonalData, requireAdmin, teamIds, isAdmin, canCreateTaskIn, canAccessProject, chosenCompanies, accessibleProjectIds, userHasProjectAccess, SECTIONS, sectionsOf, requireSection } from '../lib/permissions.js';
 import { hashPassword, verifyPassword, validatePasswordStrength, destroyUserSessions } from '../lib/auth.js';
 import { userStats, summarize, monthlyTrend, rescheduleContributors } from './metrics.js';
 import { listVisible, execWorkDays } from './tasks.js';
@@ -81,6 +81,7 @@ export function getUser(ctx, id) {
     team: teamMembers,
     team_summary: team.size ? summarize(teamTasks) : null,
     team_tasks: teamTasks,
+    can_login: canManageLogin(ctx, one('SELECT * FROM users WHERE id = ?', id)),
     can_edit: sectionsOf(ctx.user).has('cadastro_usuarios') && (isAdmin(ctx.user) || u.role !== 'admin'),
     // Planejamento da semana: projetos em que quem está vendo pode criar tarefas e que a pessoa da tela pode receber
     plan_projects: u.active ? all(`SELECT id, code, name FROM projects WHERE status NOT IN ('concluido','cancelado') ORDER BY kind = 'interno', code`)
@@ -171,6 +172,22 @@ function requireCadastro(ctx, target = null, body = {}) {
     const extra = body.sections.filter(s => !mine.has(s) && !(target && sectionsOf(target).has(s)));
     if (extra.length) throw forbidden('Você só pode liberar as seções que você mesmo tem.');
   }
+}
+
+// Senha e e-mail de login dão o controle da conta: quem não é administrador só mexe na conta de quem tem
+// acesso igual ou menor que o dele (perfil, alcance, seções, projetos e empresas).
+const ROLE_RANK = { colaborador: 0, gestor: 1, coordenador: 1, admin: 2 };
+export function canManageLogin(ctx, target) {
+  const me = ctx.user;
+  if (isAdmin(me) || target.id === me.id) return true;
+  const within = (theirs, mine) => mine === null || (theirs !== null && [...theirs].every(x => mine.has(x)));
+  return ROLE_RANK[target.role] <= ROLE_RANK[me.role] && SCOPE_RANK[target.access_scope] <= SCOPE_RANK[me.access_scope]
+    && within(sectionsOf(target), sectionsOf(me))
+    && within(accessibleProjectIds(target), accessibleProjectIds(me))
+    && within(visibleCompanies({ user: target }), visibleCompanies({ user: me }));
+}
+function requireLoginControl(ctx, target) {
+  if (!canManageLogin(ctx, target)) throw forbidden('Esta pessoa tem um acesso maior que o seu: somente um administrador altera a senha ou o e-mail de login dela.');
 }
 
 // Quem não é administrador só libera até o acesso que ele mesmo tem, e não muda o próprio acesso.
@@ -273,6 +290,7 @@ export function updateUser(ctx, id, body, ip) {
     if (isPlaceholderEmail(d.email)) throw badRequest('Informe o e-mail (login) para liberar o acesso.');
     validatePasswordStrength(body.password);
   }
+  if (grant || (u.login_enabled && d.email !== u.email)) requireLoginControl(ctx, u);
   const dup = one('SELECT id FROM users WHERE email = ? AND id <> ?', d.email, id);
   if (dup) throw badRequest('Já existe um usuário com este e-mail.');
   assertNoManagerCycle(id, d.manager_id);
@@ -344,8 +362,9 @@ function ensureAnotherAdmin(exceptId) {
 
 export function resetPassword(ctx, id, body, ip) {
   requireCadastro(ctx, one('SELECT * FROM users WHERE id = ?', id));
-  const target = one('SELECT id, login_enabled FROM users WHERE id = ?', id);
+  const target = one('SELECT * FROM users WHERE id = ?', id);
   if (!target) throw notFound();
+  requireLoginControl(ctx, target);
   if (!target.login_enabled) throw badRequest('Esta pessoa não tem acesso ao sistema.');
   validatePasswordStrength(body.password);
   run(`UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = datetime('now') WHERE id = ?`, hashPassword(body.password), id);
@@ -370,6 +389,7 @@ function updateExternal(ctx, u, body, ip) {
   const dup = one('SELECT id FROM users WHERE email = ? AND id <> ?', d.email, u.id);
   if (dup) throw badRequest('Já existe um usuário com este e-mail.');
   const enabling = d.login_enabled && !u.login_enabled;
+  if (enabling || (u.login_enabled && d.email !== u.email)) requireLoginControl(ctx, u);
   if (enabling) validatePasswordStrength(body.password);
   const active = body.active === undefined ? u.active : body.active ? 1 : 0;
   tx(() => {

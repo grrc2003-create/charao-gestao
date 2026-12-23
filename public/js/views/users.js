@@ -70,6 +70,8 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
   const mySecs = new Set(state.meta.can.sections || []);
   const isAdminMe = state.user.role === 'admin';
   // Quem não é administrador não muda o próprio acesso nem libera mais do que tem (o servidor confere)
+  // Senha e e-mail de login: só de quem tem acesso igual ou menor (administradores: todos)
+  const loginLock = editing && detail.can_login === false;
   const lockOwn = editing && !isAdminMe && u.id === state.user.id;
   const RANK = { proprias: 0, projetos: 1, total: 2 };
   const scopeOff = k => !isAdminMe && u.access_scope !== k && (lockOwn || RANK[k] > Math.max(RANK[state.user.access_scope] ?? 2, editing ? RANK[u.access_scope] : 0));
@@ -101,17 +103,18 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
         <fieldset class="fieldset form"><legend>Dados do usuário</legend>
           <div class="form-row">
             <div class="field"><label class="req" for="name">Nome completo</label><input id="name" name="name" type="text" maxlength="120" required value="${u.name || ''}"></div>
-            <div class="field"><label for="email" id="email-label">E-mail (login)</label><input id="email" name="email" type="email" maxlength="160" value="${u.email || ''}" autocomplete="off"></div>
+            <div class="field"><label for="email" id="email-label">E-mail (login)</label><input id="email" name="email" type="email" maxlength="160" value="${u.email || ''}" autocomplete="off" ${loginLock && u.login_enabled ? 'readonly' : ''}></div>
           </div>
+          ${loginLock ? html`<div class="notice">${icon('key')}<span>Esta pessoa tem um acesso maior que o seu: a senha e o e-mail de login só mudam por um <b>administrador</b>.</span></div>` : ''}
           <div class="field"><label for="company_id">Empresa</label><select id="company_id" name="company_id">${companyOptions(state.meta, u.company_id ?? (ext ? '' : (state.meta.my_company || (state.meta.companies || []).find(c => c.is_default)?.id)), { empty: ext ? 'Não informada' : '' })}</select>
             <span class="hint">Empresa à qual a pessoa pertence. Não muda o acesso; quem é de empresa de fora do grupo vê só as pessoas da própria empresa (dá para mudar em <b>Empresas que pode ver</b>). Cadastre empresas em <b>Configurações → Empresas</b>.</span></div>
           <div class="form-row">
             <div class="field"><label for="job_title">Cargo / função</label><input id="job_title" name="job_title" type="text" maxlength="120" value="${u.job_title || ''}"></div>
             <div class="field"><label for="phone">Telefone</label><input id="phone" name="phone" type="tel" maxlength="40" value="${u.phone || ''}"></div>
           </div>
-          <label class="switch ext-only" ${ext ? '' : 'hidden'}><input type="checkbox" name="login_enabled" id="login_enabled" ${hadLogin ? 'checked' : ''}>Dar acesso ao sistema (login) — passa a seguir as regras de Colaborador</label>
-          ${editing && !ext && !hadLogin ? html`<div class="notice">${icon('key')}<span>Esta pessoa ainda <b>não tem acesso ao sistema</b> (cadastrada na Gestão da Equipe). Para liberar, informe o e-mail (login) e uma senha provisória.</span></div>` : ''}
-          ${!editing || !hadLogin ? html`<div class="field" id="pw-field"><label class="${editing && !ext ? '' : 'req'}" for="password">Senha provisória</label><input id="password" name="password" type="password" minlength="8" autocomplete="new-password">
+          <label class="switch ext-only" ${ext ? '' : 'hidden'}><input type="checkbox" name="login_enabled" id="login_enabled" ${hadLogin ? 'checked' : ''} ${loginLock && !hadLogin ? 'disabled' : ''}>Dar acesso ao sistema (login) — passa a seguir as regras de Colaborador</label>
+          ${editing && !ext && !hadLogin && !loginLock ? html`<div class="notice">${icon('key')}<span>Esta pessoa ainda <b>não tem acesso ao sistema</b> (cadastrada na Gestão da Equipe). Para liberar, informe o e-mail (login) e uma senha provisória.</span></div>` : ''}
+          ${!loginLock && (!editing || !hadLogin) ? html`<div class="field" id="pw-field"><label class="${editing && !ext ? '' : 'req'}" for="password">Senha provisória</label><input id="password" name="password" type="password" minlength="8" autocomplete="new-password">
             <span class="hint">Mínimo de 8 caracteres com letras e números. O usuário deverá trocá-la no primeiro acesso.</span></div>` : ''}
         </fieldset>
 
@@ -164,7 +167,7 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
 
         ${editing ? html`<fieldset class="fieldset form"><legend>Situação</legend>
           <label class="switch"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}>Usuário ativo (pode fazer login)</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap" ${!hadLogin ? 'hidden' : ''}><button type="button" class="btn btn-ghost btn-sm" id="reset-pw">${icon('key')}Redefinir senha</button></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap" ${!hadLogin || loginLock ? 'hidden' : ''}><button type="button" class="btn btn-ghost btn-sm" id="reset-pw">${icon('key')}Redefinir senha</button></div>
           <span class="hint">Alterar permissões ou desativar encerra as sessões ativas do usuário. Último acesso: ${fmtDateTime(u.last_login_at)}</span>
         </fieldset>` : ''}
 

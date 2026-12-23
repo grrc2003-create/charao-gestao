@@ -1728,6 +1728,17 @@ async function main() {
     ok(await st(alvo, { project_ids: [pj[0]] }) === 200 && [...(await see(alvo)).project_ids].sort().join() === [pj[0], pj[1]].sort().join(), 'libera projeto que acessa e mantém o que a pessoa já tinha');
     ok(await st(alvo, { project_ids: [] }) === 200 && (await see(alvo)).project_ids.join() === String(pj[1]), 'retira só os projetos que enxerga');
     ok(await st(tot, { phone: '51 1111-1111' }) === 200 && (await see(tot)).access_scope === 'total', 'quem já tinha acesso total continua com ele');
+    // Senha e e-mail de login: só de quem tem acesso igual ou menor
+    const pw = async id => (await lc('POST', `/users/${id}/password`, { password: 'Outra!2026x' })).status;
+    ok(await pw(tot) === 403 && await st(tot, { email: 'trocado.limite@teste.com' }) === 403 && (await see(tot)).email === 'total.limite@teste.com', 'não troca senha nem e-mail de quem tem acesso maior');
+    ok(await pw(alvo) === 403 && (await lc('GET', `/users/${alvo}`)).data.can_login === false, 'projeto que ele não acessa também conta como acesso maior');
+    await cuAna('PUT', `/users/${alvo}`, { project_ids: [pj[0]] });
+    ok(await pw(alvo) === 200 && await st(alvo, { email: 'alvo2.limite@teste.com' }) === 200 && (await lc('GET', `/users/${alvo}`)).data.can_login === true, 'troca senha e e-mail de quem tem acesso igual ou menor');
+    await cuAna('PUT', `/users/${alvo}`, { sections: ['tarefas', 'financeiro'] });
+    ok(await pw(alvo) === 403, 'seção que ele não tem (Financeiro) bloqueia a troca de senha');
+    const semLogin = (await cuAna('POST', '/users', { name: 'Terc Limite', role: 'terceirizado', manager_id: 1, project_ids: [pj[1]] })).data.id;
+    ok(await st(semLogin, { login_enabled: 1, email: 'terc.limite@teste.com', password: 'Outra!2026x' }) === 403, 'não liga o login de quem acessa projeto que ele não acessa');
+    ok((await cuAna('POST', `/users/${tot}/password`, { password: 'Outra!2026x' })).status === 200 && (await cuAna('DELETE', `/users/${semLogin}`)).status === 200, 'administrador continua podendo');
     ok((await lc('POST', '/users', { name: 'Z', email: 'z.limite@teste.com', role: 'colaborador', access_scope: 'total', password: 'Senha!2026x', sections: ['tarefas'] })).status === 403
       && (await lc('POST', '/users', { name: 'Z', email: 'z.limite@teste.com', role: 'colaborador', can_finance: 1, password: 'Senha!2026x' })).status === 403
       && (await lc('POST', '/users', { name: 'Z', email: 'z.limite@teste.com', role: 'terceirizado', manager_id: lcId, project_ids: [pj[1]] })).status === 403, 'cadastro novo segue os mesmos limites');

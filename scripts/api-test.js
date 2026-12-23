@@ -4059,6 +4059,33 @@ async function main() {
     ok((await cA('POST', `/vacations/collective/${made.data.id}/cancel`, { note: 'Teste' })).status === 200, 'coletiva cancelada antes de começar');
     ok((await cA('GET', `/vacations/user/${pA}`)).data.summary.available === 20 && !JSON.stringify((await cA('GET', `/projects/${proj}/calendar?year=${Y}`)).data).includes('Férias coletivas'), 'cancelar devolve o saldo e tira os dias do calendário');
     ok(!(await cA('GET', '/vacations/collective')).data.some(c => c.id === made.data.id), 'cancelada sai da lista');
+    // Recesso: sem mínimo de dias, desconta das férias
+    const plus = (d, n) => ymd(new Date(Date.parse(d) + n * 86400e3));
+    const pR = await team('Recesso Veterano', { admission_date: ago(500) });
+    const rec = (s, n, users = [pR], extra = {}) => ({ kind: 'recesso', start_date: s, end_date: plus(s, n - 1), user_ids: users, ...extra });
+    const avail = async id => (await cA('GET', `/vacations/user/${id}`)).data.summary.available;
+    const s0 = P1.s;
+    ok((await cM('POST', '/vacations/collective/preview', rec(s0, 3))).status === 403, 'colaborador não lança recesso');
+    ok((await cA('POST', '/vacations/collective/preview', { ...rec(s0, 3), kind: 'outro' })).status === 400, 'tipo desconhecido é recusado');
+    const rs = await cA('POST', '/vacations/collective/preview', rec(plus(s0, -2), 3));
+    ok(rs.status === 200 && rs.data.people[0].vacation_days === 3 && rs.data.warnings.some(w => /5 dias/.test(w)), 'recesso de 3 dias começando no sábado é aceito, com aviso sobre a regra das férias');
+    const r1 = await cA('POST', '/vacations/collective', rec(s0, 1, [pR, pB], { project_ids: [proj] }));
+    ok(r1.status === 201 && r1.data.kind === 'recesso' && await avail(pR) === 29, 'recesso de 1 dia desconta 1 dia das férias');
+    ok(JSON.stringify((await cA('GET', `/projects/${proj}/calendar?year=${Y}`)).data).includes('Recesso'), 'dia do recesso parado no calendário da obra');
+    const r2 = await cA('POST', '/vacations/collective', rec(plus(s0, 7), 2));
+    const r3 = await cA('POST', '/vacations/collective', rec(plus(s0, 14), 3));
+    ok(r2.status === 201 && r3.status === 201 && await avail(pR) === 24, 'vários recessos no ano, sem limite');
+    ok((await cA('GET', `/vacations/user/${pR}`)).data.requests.every(v => v.collective_kind === 'recesso'), 'histórico da pessoa identifica o recesso');
+    ok(!(await cA('POST', '/vacations/collective/preview', { start_date: P2.s, end_date: P2.e, user_ids: [pR] })).data.people[0].skip, 'recessos não contam no limite de 2 férias coletivas por ano');
+    const vp = (s, days) => cA('POST', '/vacations/preview', { user_id: pR, start_date: s, days });
+    ok((await vp(P2.s, 14)).data.ok === true, 'recessos não gastam as 3 partes das férias');
+    ok((await vp(P2.s, 4)).data.ok === false, 'férias comuns continuam com o mínimo de 5 dias');
+    ok((await cA('POST', '/vacations/collective', rec(plus(s0, 21), 21))).status === 201 && await avail(pR) === 3, 'recesso maior deixa 3 dias de saldo');
+    ok((await vp(P2.s, 3)).data.ok === true && (await vp(P2.s, 2)).data.ok === false, 'sobra menor que 5 dias pode ser tirada inteira');
+    const over = (await cA('POST', '/vacations/collective/preview', rec(plus(s0, 60), 5))).data.people[0];
+    ok(over.vacation_days + over.paid_leave === 5 && over.vacation_days >= 3, 'o que passa do saldo vira licença remunerada');
+    ok((await cA('GET', '/vacations/collective')).data.some(c => c.id === r1.data.id && c.kind === 'recesso' && c.people === 2), 'recesso aparece na lista');
+    ok((await cA('POST', `/vacations/collective/${r1.data.id}/cancel`, {})).status === 200 && await avail(pR) === 4, 'cancelar o recesso devolve o dia ao saldo');
   }
 
   // ---------- Vínculo (Efetivo, PJ, Estagiário): férias por vínculo e ausência combinada ----------

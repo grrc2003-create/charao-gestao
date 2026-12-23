@@ -139,7 +139,9 @@ function check(target, startIn, daysIn, { allowPast = false, excludeId = null } 
   if (!start) throw badRequest('Informe o início das férias.');
   if (modeOf(target) !== 'clt') return checkFlex(target, start, daysIn, { allowPast, excludeId });
   const days = Number(daysIn);
-  if (!Number.isInteger(days) || days < 5 || days > DIREITO) throw badRequest('Cada período de férias deve ter entre 5 e 30 dias.');
+  // Sobra menor que 5 dias (ex.: depois de um recesso): pode ser tirada, desde que inteira
+  const leftover = Number.isInteger(days) && days >= 1 && days < 5 && (excludeId || periodsOf(target).some(p => p.acquired && p.status !== 'quitado' && p.balance === days));
+  if (!Number.isInteger(days) || (days < 5 && !leftover) || days > DIREITO) throw badRequest('Cada período de férias deve ter entre 5 e 30 dias.');
   const ref = today();
   if (!allowPast && start < ref) throw badRequest('O início das férias não pode ser no passado.');
   const end = addDays(start, days - 1);
@@ -158,18 +160,21 @@ function check(target, startIn, daysIn, { allowPast = false, excludeId = null } 
   const ps = periodsOf(target, ref).filter(p => p.acquired && p.status !== 'quitado' && start > p.end);
   let firstErr = null;
   for (const p of ps) {
-    const list = all(`SELECT days FROM vacations WHERE user_id = ? AND period_start = ? AND ${LIVE} AND id <> ?`, target.id, p.start, excludeId || 0);
+    const list = all(`SELECT v.days, c.kind FROM vacations v LEFT JOIN collective_vacations c ON c.id = v.collective_id
+      WHERE v.user_id = ? AND v.period_start = ? AND v.${LIVE} AND v.id <> ?`, target.id, p.start, excludeId || 0);
     const balance = DIREITO - list.reduce((n, v) => n + v.days, 0);
     if (balance <= 0) continue;
+    const parts = list.filter(v => v.kind !== 'recesso').length; // recesso desconta do saldo, mas não gasta uma das 3 partes
     let err = null;
     if (days > balance) err = `O período aquisitivo ${fmtD(p.start)}–${fmtD(p.end)} tem saldo de ${balance} dia(s).`;
-    else if (list.length >= 3) err = `O período aquisitivo ${fmtD(p.start)}–${fmtD(p.end)} já foi dividido em 3 partes (limite de 3 partes).`;
+    else if (days < 5 && days !== balance) err = 'Cada parte das férias deve ter ao menos 5 dias.';
+    else if (parts >= 3) err = `O período aquisitivo ${fmtD(p.start)}–${fmtD(p.end)} já foi dividido em 3 partes (limite de 3 partes).`;
     else {
       const remaining = balance - days;
       const hasBig = list.some(v => v.days >= 14) || days >= 14;
       if (remaining > 0 && remaining < 5) err = `Sobrariam ${remaining} dia(s) no período ${fmtD(p.start)}–${fmtD(p.end)}; cada parte deve ter ao menos 5 dias.`;
-      else if (!hasBig && (remaining < 14 || list.length + 1 >= 3)) err = 'Uma das partes das férias precisa ter ao menos 14 dias. Aumente este período ou reserve 14 dias para outra parte.';
-      else if (remaining > 0 && list.length + 1 >= 3) err = `Este seria o 3º período: use todo o saldo restante (${balance} dia(s)).`;
+      else if (!hasBig && balance >= 14 && (remaining < 14 || parts + 1 >= 3)) err = 'Uma das partes das férias precisa ter ao menos 14 dias. Aumente este período ou reserve 14 dias para outra parte.';
+      else if (remaining > 0 && parts + 1 >= 3) err = `Este seria o 3º período: use todo o saldo restante (${balance} dia(s)).`;
     }
     if (!err) {
       const warnings = [];
@@ -379,7 +384,7 @@ function withProposals(rows) {
   }
   return rows;
 }
-const REQ_SQL = `SELECT v.*, u.name AS user_name, u.job_title, u.manager_id, rb.name AS requested_by_name, db.name AS decided_by_name
+const REQ_SQL = `SELECT v.*, (SELECT kind FROM collective_vacations c WHERE c.id = v.collective_id) AS collective_kind, u.name AS user_name, u.job_title, u.manager_id, rb.name AS requested_by_name, db.name AS decided_by_name
   FROM vacations v JOIN users u ON u.id = v.user_id LEFT JOIN users rb ON rb.id = v.requested_by LEFT JOIN users db ON db.id = v.decided_by`;
 
 // Férias de uma pessoa (a própria, quem aprova ou a Gestão da Equipe)

@@ -21,7 +21,7 @@ export async function view({ query, setQuery, render, state }) {
     const a = pct(doy(v.start_date < `${year}-01-01` ? `${year}-01-01` : v.start_date, year));
     const b = pct(doy(v.end_date > `${year}-12-31` ? `${year}-12-31` : v.end_date, year) + 1);
     return html`<span class="vac-bar ${v.status === 'solicitada' ? 'is-req' : ''}" style="left:${a.toFixed(2)}%;width:${Math.max(0.8, b - a).toFixed(2)}%"
-      title="${fmtDate(v.start_date)} a ${fmtDate(v.end_date)} · ${v.days} dias · ${v.status === 'solicitada' ? 'aguardando aprovação' : 'aprovada'}"></span>`;
+      title="${fmtDate(v.start_date)} a ${fmtDate(v.end_date)} · ${v.collective_kind === 'recesso' ? 'recesso · ' : ''}${v.days} ${v.days === 1 ? 'dia' : 'dias'} · ${v.status === 'solicitada' ? 'aguardando aprovação' : 'aprovada'}"></span>`;
   };
   const grid = html`${MONTHS.map((m, i) => html`<i class="vac-m" style="left:${pct(doy(`${year}-${String(i + 1).padStart(2, '0')}-01`, year)).toFixed(2)}%"></i>`)}${todayPct !== null ? html`<i class="vac-today" style="left:${todayPct.toFixed(2)}%"></i>` : ''}`;
   return {
@@ -30,7 +30,7 @@ export async function view({ query, setQuery, render, state }) {
       ${pageHead({
         eyebrow: 'Gestão da Equipe', title: 'Férias',
         sub: '30 dias por período aquisitivo, gozados no período concessivo, em até 3 partes.',
-        actions: html`<button type="button" class="btn btn-ghost" data-collective>${icon('team')}Férias coletivas</button><button type="button" class="btn btn-primary" data-launch>${icon('plus')}Lançar férias</button>`,
+        actions: html`<button type="button" class="btn btn-ghost" data-collective>${icon('team')}Férias coletivas / recesso</button><button type="button" class="btn btn-primary" data-launch>${icon('plus')}Lançar férias</button>`,
       })}
       <div class="kpis kpis-5">
         ${kpi({ label: 'De férias hoje', value: k.on_vacation, color: '#1F6B41' })}

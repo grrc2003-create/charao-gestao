@@ -16,6 +16,10 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 export const db = new DatabaseSync(path.join(DATA_DIR, 'charao.db'));
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 
+// Maiúsculas com acentos (o UPPER do SQLite só converte de A a Z) e sem espaços sobrando: padrão do nome dos fornecedores
+export const upperName = v => String(v ?? '').replace(/\s+/g, ' ').trim().toLocaleUpperCase('pt-BR');
+db.function('upper_name', { deterministic: true }, v => (v === null ? null : upperName(v)));
+
 export function migrate() {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     version TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))`);

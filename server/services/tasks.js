@@ -654,6 +654,24 @@ export function updateTask(ctx, id, body, { trusted = false } = {}) {
   });
 }
 
+// Datas de uma ocorrência ainda não iniciada acompanhando a nova frequência da série: não é reagendamento e fica no histórico.
+// As subtarefas andam junto e as sucessoras são empurradas, como em qualquer mudança de prazo.
+export function setRecurrenceDates(ctx, id, start, due, why) {
+  const t = rawTask(id);
+  if ((t.start_date ?? null) === (start ?? null) && t.due_date === due) return false;
+  const endBefore = projectEndOf(t.project_id);
+  const days = t.due_date ? Math.round((Date.parse(due) - Date.parse(t.due_date)) / 86400e3) : 0;
+  run('UPDATE tasks SET start_date = ?, due_date = ?, updated_at = ? WHERE id = ?', start ?? null, due, nowIso(), id);
+  const show = d => (d ? fmtDate(d) : '—');
+  taskHistory(id, ctx.user.id, 'Datas ajustadas pela recorrência', `${(t.start_date ?? null) !== (start ?? null) ? `início ${show(t.start_date)} → ${show(start)} · ` : ''}prazo ${show(t.due_date)} → ${show(due)} · ${why} · não conta como reagendamento`);
+  if (hasDatedSubtasks(id)) moveSubtasks(id, days, ctx.user.id, 'mudança na recorrência');
+  if (t.due_date && due > t.due_date) {
+    applyShift({ userId: ctx.user.id, projectId: t.project_id, cause: { taskId: id, code: t.code, title: t.title }, kind: 'reagendamento',
+      causeOldDue: t.due_date, causeNewDue: due, sources: [{ key: `t:${id}`, finish: due }], projectEndBefore: endBefore });
+  }
+  return true;
+}
+
 // Correção de datas pelo Administrador (erros de implantação): não conta como reagendamento, não pede justificativa e não
 // mexe nas sucessoras; fica no histórico. Tarefa da qual o administrador é o responsável só outro administrador corrige.
 function canCorrectDates(ctx, t) {

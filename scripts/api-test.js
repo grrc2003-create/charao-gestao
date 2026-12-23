@@ -727,6 +727,73 @@ async function main() {
   const ended = (await ricardo('POST', `/recurrences/${recE.id}/end`, { reason: 'Vistorias passaram a ser semanais', cancel_future: true })).data;
   ok(!ended.active && ended.cancelled === 4 && ended.tasks.every(t => t.cancelled_at), 'encerrar cancela as ocorrências futuras não iniciadas');
   ok((await ana('GET', '/audit')).data.some(a => a.action === 'Recorrência encerrada'), 'criação e encerramento registrados na auditoria');
+  // Trocar a frequência, aplicar às já criadas, reabrir e editar em lote
+  {
+    const rget = async id => (await ricardo('GET', `/recurrences/${id}`)).data;
+    const mk = async b => (await ricardo('POST', '/recurrences', { project_id: npR, description: 'x', assignee_id: 2, end_type: 'nunca', ...b })).data.id;
+    const dues = r => r.tasks.filter(t => !t.cancelled_at).map(t => t.due_date);
+    const uniq = a => new Set(a).size === a.length;
+    // Diária (4 criadas) → semanal, mantendo as já criadas
+    const f1 = await mk({ title: 'Freq 1', freq: 'diaria', start_date: plus(1), lead_days: 4 });
+    const was = dues(await rget(f1));
+    const c1 = (await ricardo('PUT', `/recurrences/${f1}`, { freq: 'semanal', weekdays: [wd(plus(2))], start_from: plus(1) })).data;
+    ok(was.length === 4 && c1.applied === 0 && was.every((d, i) => dues(c1)[i] === d) && c1.freq === 'semanal', 'mudar a frequência sem aplicar: as já criadas não mudam');
+    ok(c1.next_dates[0] === plus(9) && c1.next_dates[1] === plus(16) && c1.generated_count === 4, 'a nova frequência continua depois da última já criada, sem repetir data');
+    // Semanal → outro dia da semana, aplicando às já criadas
+    const f2 = await mk({ title: 'Freq 2', freq: 'semanal', weekdays: [wd(plus(3))], start_date: plus(3), lead_days: 12 });
+    const c2 = (await ricardo('PUT', `/recurrences/${f2}`, { weekdays: [wd(plus(5))], start_from: plus(1), apply_open: true, priority: 'urgente' })).data;
+    ok(c2.applied === 2 && dues(c2).join() === [plus(5), plus(12)].join() && c2.tasks.every(t => t.priority === 'urgente') && c2.next_dates[0] === plus(19), 'aplicando: as não iniciadas vão para as novas datas e a série segue delas', JSON.stringify([c2.applied, dues(c2), c2.next_dates]));
+    const h2 = (await ricardo('GET', `/tasks/${c2.tasks[0].id}`)).data;
+    ok(h2.history.some(h => h.action === 'Datas ajustadas pela recorrência') && !(h2.reschedules || []).length, 'mudança de data pela recorrência fica no histórico e não conta como reagendamento');
+    // Iniciada não muda
+    const f3 = await mk({ title: 'Freq 3', freq: 'semanal', weekdays: [wd(plus(3))], start_date: plus(3), lead_days: 12 });
+    const t3 = (await rget(f3)).tasks;
+    await ricardo('POST', `/tasks/${t3[0].id}/actions/start`, {});
+    const st3 = (await ana('GET', `/tasks/${t3[0].id}`)).data.status;
+    const c3 = (await ricardo('PUT', `/recurrences/${f3}`, { title: 'Freq 3 nova', weekdays: [wd(plus(5))], start_from: plus(1), apply_open: true })).data;
+    ok(st3 === 'aberta' || (c3.tasks[0].title === 'Freq 3' && c3.tasks[0].due_date === plus(3) && c3.applied === 1), 'tarefa iniciada não muda ao aplicar', st3);
+    ok(st3 !== 'aberta', 'a tarefa do teste foi mesmo iniciada', st3);
+    // Diária → mensal com período, e volta para prazo
+    const f4 = await mk({ title: 'Freq 4', freq: 'diaria', start_date: plus(1), lead_days: 0 });
+    const c4 = (await ricardo('PUT', `/recurrences/${f4}`, { freq: 'mensal', month_day: 10, period_mode: 'inicio', period_days: 5, period_day_type: 'corridos', start_from: plus(1) })).data;
+    ok(c4.has_period && c4.next_dates[0].slice(8) === '10' && c4.next_dates[0] > TODAY, 'diária vira mensal com período');
+    const c4b = (await ricardo('PUT', `/recurrences/${f4}`, { period_mode: 'prazo', start_from: plus(1) })).data;
+    ok(!c4b.has_period && c4b.freq === 'mensal' && c4b.next_dates[0] === c4.next_dates[0], 'período pode sair da regra quando o modo é informado');
+    // Trimestral: mudar só o dia não pula nem repete o ciclo
+    const m0 = plus(32).slice(0, 8);
+    const f5 = await mk({ title: 'Freq 5', freq: 'mensal', interval: 3, month_day: 10, start_date: `${m0}01`, lead_days: 0 });
+    const c5 = (await ricardo('PUT', `/recurrences/${f5}`, { month_day: 5 })).data;
+    ok(c5.next_dates[0] === `${m0}05` && c5.rule.interval === 3, 'trimestral: mudar o dia mantém o mesmo mês', c5.next_dates[0]);
+    ok((await ricardo('PUT', `/recurrences/${f5}`, { month_day: 6, start_from: plus(-1) })).status === 400, 'nova frequência a partir do passado é recusada');
+    // Término menor que as já criadas, ao aplicar
+    ok((await ricardo('PUT', `/recurrences/${f2}`, { freq: 'mensal', month_day: Number(plus(5).slice(8)), start_from: plus(1), end_type: 'data', end_date: plus(6), apply_open: true })).status === 400
+      && dues(await rget(f2)).join() === [plus(5), plus(12)].join(), 'nova frequência sem datas para as já criadas é recusada e nada muda');
+    // Total de ocorrências conta as anteriores à troca
+    const f6 = await mk({ title: 'Freq 6', freq: 'diaria', start_date: plus(1), lead_days: 2, end_type: 'ocorrencias', end_count: 5 });
+    const c6 = (await ricardo('PUT', `/recurrences/${f6}`, { freq: 'semanal', weekdays: [1], lead_days: 60 })).data;
+    ok(c6.tasks.length === 5 && !c6.active && uniq(dues(c6)) && c6.total_planned === 5, 'total de ocorrências inclui as criadas antes da troca', JSON.stringify([c6.tasks.length, c6.total_planned]));
+    // Reabrir
+    ok((await ricardo('PUT', `/recurrences/${f6}`, { title: 'X' })).status === 400, 'encerrada só é editada ao reabrir');
+    ok((await ricardo('PUT', `/recurrences/${f6}`, { reopen: true })).status === 400, 'reabrir exige um término maior que o já criado');
+    const c7 = (await ricardo('PUT', `/recurrences/${f6}`, { reopen: true, end_count: 6, lead_days: 0 })).data;
+    ok(c7.active && !c7.end_reason && c7.tasks.length === 5 && c7.next_dates.length === 1 && c7.next_dates[0] > dues(c7).at(-1), 'reabrir volta a criar só a partir da próxima data');
+    const f8 = await mk({ title: 'Freq 8', freq: 'diaria', start_date: plus(1), lead_days: 0 });
+    await ricardo('POST', `/recurrences/${f8}/end`, { reason: 'pausa' });
+    const c8 = (await ricardo('PUT', `/recurrences/${f8}`, { reopen: true, start_from: plus(20), lead_days: 0 })).data;
+    ok(c8.active && c8.tasks.length === 0 && c8.next_dates[0] === plus(20), 'reabrir em data futura não cria as datas do período parado');
+    // Lote
+    ok((await ricardo('POST', '/recurrences/bulk', { op: 'editar', ids: [f1] })).status === 400, 'lote sem mudança é recusado');
+    const b1 = (await ricardo('POST', '/recurrences/bulk', { op: 'editar', ids: [f1, f2, recE.id], priority: 'baixa', lead_days: 3 })).data;
+    ok(b1.done === 2 && b1.applied === 0 && b1.blocked.length === 1 && b1.blocked[0].id === recE.id && (await rget(f1)).priority === 'baixa' && (await rget(f2)).tasks[0].priority === 'urgente', 'lote altera as marcadas e informa a que não mudou');
+    const b2 = (await ricardo('POST', '/recurrences/bulk', { op: 'editar', ids: [f1, f2], assignee_id: null, apply_open: true })).data;
+    ok(b2.applied === 6 && (await rget(f2)).tasks.every(t => !t.assignee_id), 'lote aplicado às já criadas', JSON.stringify(b2));
+    ok((await camila('POST', '/recurrences/bulk', { op: 'encerrar', ids: [f1], reason: 'x' })).data.blocked?.length === 1 && (await rget(f1)).active, 'lote respeita o acesso de cada um');
+    const mb = (await marcos('POST', '/recurrences/bulk', { op: 'editar', ids: [recW.data.id, recMarcos.id], lead_days: 2 })).data;
+    ok(mb.done === 1 && mb.blocked.length === 1, 'colaborador só altera em lote as recorrências dele');
+    ok((await ricardo('POST', '/recurrences/bulk', { op: 'encerrar', ids: [f1] })).status === 400, 'encerrar em lote exige motivo');
+    const b3 = (await ricardo('POST', '/recurrences/bulk', { op: 'encerrar', ids: [f1, f2, f3, f4, f5, f6, f8], reason: 'fim do teste', cancel_future: true })).data;
+    ok(b3.done === 7 && b3.cancelled >= 6 && !(await rget(f4)).active, 'encerrar em lote', JSON.stringify(b3));
+  }
 
   console.log('Áreas internas da empresa');
   const intArea = (await ana('GET', '/projects')).data.find(p => p.kind === 'interno');
@@ -4211,6 +4278,8 @@ async function main() {
     const qS2 = (await qA('POST', '/suppliers', { name: 'Fornecedor Fictício Beta' })).data;
     const qS3 = (await qA('POST', '/suppliers', { name: 'Fornecedor Fictício Gama' })).data;
     ok(qS1.id && qS1.disciplines.length === 2, 'fornecedor cadastrado com disciplinas');
+    ok(qS1.name === 'FORNECEDOR FICTÍCIO ALFA', 'nome do fornecedor gravado em maiúsculas, com acentos');
+    ok((await qA('GET', '/suppliers')).data.every(x => x.name === x.name.toLocaleUpperCase('pt-BR')), 'todos os fornecedores em maiúsculas');
     ok((await qA('POST', '/suppliers', { name: 'Duplicado', cnpj: '00.000.000/0001-01' })).status === 400, 'CNPJ não se repete no cadastro');
     const qI1 = (await qA('POST', `/projects/${qP}/quotes/items`, { discipline: 'Climatização', description: 'Sistema fictício de água gelada', qty: '1', unit: 'vb', abc: 'a' })).data.id;
     const qI2 = (await qA('POST', `/projects/${qP}/quotes/items`, { discipline: 'Climatização', description: 'Dutos fictícios', qty: '120,5', unit: 'm' })).data.id;
@@ -4242,8 +4311,8 @@ async function main() {
       const hs = (await qA('GET', `/suppliers/${qS1.id}/history`)).data;
       ok(hs.supplier.id === qS1.id && hs.rows.length === 2 && hs.rows.every(x => x.project_code && x.price !== null), 'histórico do fornecedor: itens cotados com projeto e preço');
       const ed = await qA('PUT', `/suppliers/${qS2.id}`, { name: 'Fornecedor Fictício Beta Ltda', contact: 'Contato Fictício', disciplines: 'Climatização', active: true });
-      ok(ed.status === 200 && ed.data.name === 'Fornecedor Fictício Beta Ltda' && ed.data.contact === 'Contato Fictício' && ed.data.disciplines[0] === 'Climatização', 'fornecedor editado depois de cadastrado');
-      ok((await qA('GET', `/projects/${qP}/quotes`)).data.items.find(i => i.id === qI1).offers.some(o => o.supplier_name === 'Fornecedor Fictício Beta Ltda'), 'o mapa de cotação mostra o nome novo');
+      ok(ed.status === 200 && ed.data.name === 'FORNECEDOR FICTÍCIO BETA LTDA' && ed.data.contact === 'Contato Fictício' && ed.data.disciplines[0] === 'Climatização', 'fornecedor editado depois de cadastrado');
+      ok((await qA('GET', `/projects/${qP}/quotes`)).data.items.find(i => i.id === qI1).offers.some(o => o.supplier_name === 'FORNECEDOR FICTÍCIO BETA LTDA'), 'o mapa de cotação mostra o nome novo');
       ok((await qA('PUT', '/suppliers/999999', { name: 'X' })).status === 404 && (await qA('GET', '/suppliers/999999/history')).status === 404, 'fornecedor inexistente');
       await qA('PUT', `/suppliers/${qS2.id}`, { name: 'Fornecedor Fictício Beta', active: true });
       // Fornecedores é uma seção liberável no Cadastro da Equipe (teste com o gestor fictício Ricardo)
@@ -4378,8 +4447,8 @@ async function main() {
     const qAxOne = qAx.annexes.find(a => a.original === 'proposta-r2.png');
     const qAxOffer = qAx.disciplines.flatMap(x => x.items).flatMap(i => i.offers).find(o => o.file.includes(qAxOne?.name || '§'));
     ok(qAxOne && qAx.annexes.every((a, i) => a.no === i + 1) && !qAx.annexes.some(a => a.original === 'proposta.png') && qAxOne.revision === 'R02' && qAxOne.items >= 1 && qAxOne.disciplines.length >= 1, 'anexos numerados na ordem do mapa, só com a revisão vigente da proposta');
-    ok(new RegExp(`^${qMap.project.code}-[A-Za-z0-9_+]+-Fornecedor_Ficticio_Alfa-${String(qAxOne.file_id).padStart(4, '0')}\.png$`).test(qAxOne.name), `proposta renomeada Projeto-Disciplina-Fornecedor-ID → ${qAxOne.name}`);
-    ok(qAxOffer.file.startsWith(qAxOne.name) && !/Anexo/.test(qAxOffer.file) && /-Fornecedor_Ficticio_Alfa-\d{4}\.png \(R00 substituída\)/.test(qAxOffer.file), 'NOME DO ARQUIVO traz o nome padrão e cita a revisão substituída');
+    ok(new RegExp(`^${qMap.project.code}-[A-Za-z0-9_+]+-FORNECEDOR_FICTICIO_ALFA-${String(qAxOne.file_id).padStart(4, '0')}\.png$`).test(qAxOne.name), `proposta renomeada Projeto-Disciplina-Fornecedor-ID → ${qAxOne.name}`);
+    ok(qAxOffer.file.startsWith(qAxOne.name) && !/Anexo/.test(qAxOffer.file) && /-FORNECEDOR_FICTICIO_ALFA-\d{4}\.png \(R00 substituída\)/.test(qAxOffer.file), 'NOME DO ARQUIVO traz o nome padrão e cita a revisão substituída');
     ok((await qA('GET', `/projects/${qP}/quotes`)).data.requests.some(r => r.files.some(f => f.id === qAxOne.file_id && f.original_name === 'proposta-r2.png')), 'o nome do arquivo enviado continua guardado (o nome padrão é calculado)');
     const qAxXls = readXlsxSheets(Buffer.from(await (await fetch(`${BASE}/api/projects/${qP}/quotes/export.xlsx`, { headers: { cookie: await cookieOf('ana@charao.eng.br') } })).arrayBuffer()));
     ok(qAxXls.some(x => x.rows.some(r => r && r.some(c => String(c ?? '').startsWith(qAxOne.name)))), 'o Excel traz o mesmo nome do arquivo');

@@ -4,9 +4,9 @@ import { all, one, run, tx } from '../db.js';
 import { badRequest, forbidden, notFound, str, oneOf, date, intOrNull } from '../lib/http.js';
 import { isAdmin, canAccessProject, canCreateTaskIn, userHasProjectAccess, isManagerRole } from '../lib/permissions.js';
 import { today, addDays } from './metrics.js';
-import { FREQS, END_TYPES, occurrenceDates, describeRule, hasPeriod } from './recurrence-rules.js';
+import { FREQS, END_TYPES, weekday, occurrenceDates, describeRule, hasPeriod } from './recurrence-rules.js';
 import { addWorkingDays, nextWorkingDay } from './calendar.js';
-import { insertTask, validateAssignee, readCoAssignees, arrangeResponsibles, listVisible, listCancelled, PRIORITIES, PROOF_TYPES } from './tasks.js';
+import { insertTask, updateTask, setRecurrenceDates, validateAssignee, readCoAssignees, arrangeResponsibles, listVisible, listCancelled, PRIORITIES, PROOF_TYPES } from './tasks.js';
 import { resolveStage } from './stages.js';
 import { saveImageFromDataUrl, cleanFileName, isPdf } from './files.js';
 import { taskHistory, audit } from './audit.js';
@@ -15,7 +15,8 @@ const nowIso = () => new Date().toISOString();
 const BASE = `SELECT r.*, p.code AS project_code, p.name AS project_name, p.status AS project_status,
     a.name AS assignee_name, c.name AS creator_name, e.name AS ended_by_name, s.name AS stage_name,
     (SELECT COUNT(*) FROM tasks t WHERE t.recurrence_id = r.id) AS task_count,
-    (SELECT COUNT(*) FROM tasks t WHERE t.recurrence_id = r.id AND t.status = 'concluida' AND t.cancelled_at IS NULL) AS done_count
+    (SELECT COUNT(*) FROM tasks t WHERE t.recurrence_id = r.id AND t.status = 'concluida' AND t.cancelled_at IS NULL) AS done_count,
+    (SELECT COUNT(*) FROM tasks t WHERE t.recurrence_id = r.id AND t.status = 'aberta' AND t.started_at IS NULL AND t.cancelled_at IS NULL) AS open_count
   FROM recurrences r JOIN projects p ON p.id = r.project_id
   LEFT JOIN users a ON a.id = r.assignee_id LEFT JOIN users c ON c.id = r.created_by
   LEFT JOIN users e ON e.id = r.ended_by LEFT JOIN project_stages s ON s.id = r.stage_id`;
@@ -27,6 +28,9 @@ export const ruleOf = r => ({
   workdays_only: !!r.workdays_only, start_date: r.start_date,
   end_type: r.end_type, end_date: r.end_date, end_count: r.end_count,
 });
+// Regra para gerar datas: conta só as ocorrências da regra atual (as criadas antes de uma troca de frequência ficam em seq_base)
+const engineOf = r => ({ ...ruleOf(r), end_count: r.end_count === null ? null : r.end_count - r.seq_base });
+const upcoming = (r, n) => { const done = r.generated_count - r.seq_base; return [...occurrenceDates(engineOf(r), { limit: done + n })].slice(done); };
 
 function readRule(body, { creating, current } = {}) {
   const freq = oneOf(body.freq, FREQS, 'Frequência');
@@ -141,7 +145,8 @@ export function generateFor(recId, ref = today()) {
   const rule = ruleOf(r);
   const horizon = addDays(ref, r.lead_days);
   // Com período, as datas da regra são os inícios: a ocorrência é criada N dias antes do início
-  const dates = [...occurrenceDates(rule, { until: horizon, limit: r.generated_count + 200 })].slice(r.generated_count);
+  const done = r.generated_count - r.seq_base;
+  const dates = [...occurrenceDates(engineOf(r), { until: horizon, limit: done + 200 })].slice(done);
   const files = all('SELECT stored_name, mime, caption, original_name FROM recurrence_files WHERE recurrence_id = ?', r.id);
   const created = [];
   tx(() => {
@@ -167,7 +172,7 @@ export function generateFor(recId, ref = today()) {
     const last = dates.at(-1) || r.last_generated_date;
     run('UPDATE recurrences SET generated_count = ?, last_generated_date = ?, updated_at = ? WHERE id = ?', seq, last, nowIso(), r.id);
     // Fim natural: não há mais datas na regra
-    const remaining = [...occurrenceDates(rule, { limit: seq + 1 })].length > seq;
+    const remaining = upcoming({ ...r, generated_count: seq }, 1).length > 0;
     if (!remaining) endInternal({ ...r, generated_count: seq }, null, 'Término da recorrência atingido');
   });
   return created;
@@ -227,7 +232,7 @@ export function listRecurrences(ctx, { project } = {}) {
 
 function decorate(ctx, r) {
   const rule = ruleOf(r);
-  const next = r.active ? [...occurrenceDates(rule, { limit: r.generated_count + 3 })].slice(r.generated_count) : [];
+  const next = r.active ? upcoming(r, 3) : [];
   const co = coOfRec(r);
   return { ...r, co_assignees: co, assignee_names: [r.assignee_name, ...co.map(u => u.name)].filter(Boolean).join(', ') || null, rule, rule_text: describeRule(rule), next_dates: next, has_period: hasPeriod(rule), can_manage: canManage(ctx, r) };
 }
@@ -236,36 +241,145 @@ export function getRecurrence(ctx, id) {
   const r = load(ctx, id);
   const d = decorate(ctx, r);
   const rule = ruleOf(r);
-  d.next_dates = r.active ? [...occurrenceDates(rule, { limit: r.generated_count + 6 })].slice(r.generated_count) : [];
+  d.next_dates = r.active ? upcoming(r, 6) : [];
   d.next_periods = d.has_period ? d.next_dates.map(x => periodOf(rule, x, r.project_id, r.assignee_id)) : null;
-  d.total_planned = r.end_type === 'nunca' ? null : [...occurrenceDates(rule, { limit: 501 })].length;
+  d.total_planned = r.end_type === 'nunca' ? null : r.seq_base + [...occurrenceDates(engineOf(r), { limit: 501 })].length;
+  d.open_late = openTasks(id).filter(t => t.due_date && t.due_date < today()).length;
+  d.change_from = changeFrom(r);
+  d.can_reopen = d.can_manage && !r.active && !['concluido', 'cancelado'].includes(r.project_status);
   d.files = all('SELECT id, mime, caption, original_name FROM recurrence_files WHERE recurrence_id = ? ORDER BY id', id);
   d.tasks = [...listVisible(ctx, 'WHERE t.recurrence_id = ?', id), ...listCancelled(ctx, 'WHERE t.recurrence_id = ?', id)]
     .sort((a, b) => (a.recurrence_seq || 0) - (b.recurrence_seq || 0));
   return d;
 }
 
+// ---------- Edição ----------
+// Tarefas já criadas e ainda não iniciadas (as únicas que uma edição pode ajustar, e só com o Sim de quem edita)
+const openTasks = id => all(`SELECT id, start_date, due_date, recurrence_seq FROM tasks WHERE recurrence_id = ? AND status = 'aberta' AND started_at IS NULL AND cancelled_at IS NULL ORDER BY recurrence_seq`, id);
+const isFuture = t => t.due_date && t.due_date >= today();
+const later = (a, b) => (a > b ? a : b);
+const fmt = d => d.split('-').reverse().join('/');
+// O que define a frequência (término, antecedência e duração ficam de fora)
+const ruleSig = r => JSON.stringify([r.freq, r.interval, r.freq === 'semanal' ? (r.weekdays.length ? [...r.weekdays] : [weekday(r.start_date)]).sort() : null,
+  r.month_day, r.year_month, !!r.workdays_only, hasPeriod(r)]);
+const firstDate = (rule, from) => {
+  for (const d of occurrenceDates({ ...rule, end_type: 'nunca' }, { limit: 20000 })) if (d >= from) return d;
+  return null;
+};
+// Próxima data que a regra atual criaria (ignora o término)
+const nextDate = r => (r.last_generated_date ? firstDate(ruleOf(r), addDays(r.last_generated_date, 1)) : r.start_date) || today();
+// Início da semana, do mês ou do ano da data: mudar só o dia não pula nem repete um ciclo
+const cycleStart = (freq, d) => (freq === 'semanal' ? addDays(d, -((weekday(d) + 6) % 7)) : freq === 'mensal' ? `${d.slice(0, 8)}01` : freq === 'anual' ? `${d.slice(0, 4)}-01-01` : d);
+// Sugestão de "vale a partir de" para uma nova frequência
+function changeFrom(r) {
+  const first = r.active ? openTasks(r.id).find(isFuture) : null;
+  return later(today(), cycleStart(r.freq, first ? (hasPeriod(ruleOf(r)) && first.start_date) || first.due_date : nextDate(r)));
+}
+
+const CONTENT = ['title', 'description', 'field_summary', 'notes', 'priority', 'proof_type'];
+
+/**
+ * Edita a série. Sem apply_open, as tarefas já criadas não mudam. Com apply_open === true, as não iniciadas recebem só o que mudou;
+ * a data só muda nas que ainda não venceram (atraso não é apagado). reopen === true reabre uma série encerrada, sem criar as datas passadas.
+ */
 export function updateRecurrence(ctx, id, body, ip) {
   const r = load(ctx, id);
   if (!canManage(ctx, r)) throw forbidden('Você não pode editar esta recorrência.');
-  if (!r.active) throw badRequest('Recorrência encerrada não pode ser editada.');
+  const reopening = !r.active;
+  if (reopening && body.reopen !== true) throw badRequest('Recorrência encerrada não pode ser editada.');
+  if (reopening && ['concluido', 'cancelado'].includes(r.project_status)) throw badRequest('O projeto está encerrado; não é possível reabrir a recorrência.');
   const curCo = coOfRec(r).map(u => u.id);
   const t = readTemplate({ ...r, co_assignee_ids: curCo, ...body }, r.project_id, curCo);
-  // Frequência e 1ª ocorrência são fixas; término, antecedência e duração podem mudar
-  // Com período: dá para mudar a quantidade e o tipo de dias, mas não tirar o período (a data da regra é o início)
-  const hadPeriod = hasPeriod(ruleOf(r));
-  const rule = readRule({ ...ruleOf(r), interval: r.interval_n, weekdays: ruleOf(r).weekdays, ...pick(body, ['end_type', 'end_date', 'end_count', ...(hadPeriod ? ['period_days', 'period_day_type'] : [])]) }, { current: r });
-  if (hadPeriod && !hasPeriod(rule)) throw badRequest('Informe a quantidade de dias do período.');
   const opt = readOptions({ lead_days: body.lead_days ?? r.lead_days, duration_days: body.duration_days ?? r.duration_days });
+  const cur = ruleOf(r);
+  const hadPeriod = hasPeriod(cur);
+  // Período: só entra ou sai da regra quando o formulário diz o modo (pelo prazo ou início + dias)
+  const period = body.period_mode === 'prazo' ? { period_days: null, period_day_type: null }
+    : body.period_mode === 'inicio' || hadPeriod ? pick(body, ['period_days', 'period_day_type']) : {};
+  const wanted = { ...cur, ...pick(body, ['freq', 'interval', 'weekdays', 'month_day', 'year_month', 'workdays_only', 'end_type', 'end_date', 'end_count']), ...period };
+  const probe = readRule({ ...wanted, start_date: cur.start_date, end_type: 'nunca' });
+  if (body.period_mode !== 'prazo' && (hadPeriod || body.period_mode === 'inicio') && ['mensal', 'anual'].includes(probe.freq) && !hasPeriod(probe)) throw badRequest('Informe a quantidade de dias do período.');
+  const changed = ruleSig(probe) !== ruleSig(cur);
+
+  const open = body.apply_open === true ? openTasks(id) : [];
+  const future = open.filter(isFuture);
+  const redate = changed && future.length > 0;
+  let start = cur.start_date, base = r.seq_base;
+  if (changed || reopening) {
+    const asked = date(body.start_from, 'Data de início da nova frequência');
+    if (asked && asked < today()) throw badRequest('A nova frequência deve valer a partir de hoje ou de uma data futura.');
+    let from = asked || changeFrom(r);
+    // As tarefas já criadas ficam como estão: a regra continua depois da última
+    if (!redate && r.last_generated_date) {
+      from = later(from, addDays(r.last_generated_date, 1));
+      if (changed && probe.freq === cur.freq) from = later(from, cycleStart(cur.freq, nextDate(r)));
+    }
+    start = (changed ? firstDate({ ...probe, start_date: from }, from) : firstDate(cur, from)) || from;
+    base = r.generated_count - (redate ? future.length : 0);
+    if (wanted.end_type === 'data' && wanted.end_date && wanted.end_date < start) throw badRequest(`A próxima data da recorrência é ${fmt(start)}. Escolha um término igual ou posterior.`);
+    if (wanted.end_type === 'ocorrencias' && !redate && Number(wanted.end_count) <= r.generated_count) throw badRequest(`Já foram criadas ${r.generated_count} ocorrência(s). Informe um total maior para a recorrência continuar.`);
+  }
+  const rule = readRule({ ...wanted, start_date: start }, { current: redate ? { generated_count: r.generated_count } : r });
+  const engine = { ...rule, end_count: rule.end_count === null ? null : rule.end_count - base };
+  const newDates = redate ? [...occurrenceDates(engine, { limit: future.length })] : [];
+  if (redate && newDates.length < future.length) throw badRequest(`A nova frequência só tem ${newDates.length} data(s) até o término, e há ${future.length} tarefa(s) já criada(s). Escolha um término maior ou mantenha as já criadas como estão.`);
+
+  // Só o que mudou na série vai para as tarefas já criadas (ajustes feitos em uma tarefa não são desfeitos)
+  const patch = Object.fromEntries(CONTENT.filter(k => (t[k] ?? null) !== (r[k] ?? null)).map(k => [k, t[k]]));
+  if (t.stage_id !== resolveStage(r.project_id, r.stage_id)) patch.stage_id = t.stage_id;
+  if (t.assignee_id !== r.assignee_id || t.co_ids.length !== curCo.length || t.co_ids.some(x => !curCo.includes(x))) Object.assign(patch, { assignee_id: t.assignee_id, co_assignee_ids: t.co_ids });
+  const spanChanged = hasPeriod(rule) ? rule.period_days !== cur.period_days || rule.period_day_type !== cur.period_day_type : opt.duration_days !== r.duration_days;
+  const span = d => (hasPeriod(rule) ? periodOf(rule, d, r.project_id, t.assignee_id) : { due: d, start: opt.duration_days > 1 ? addDays(d, -(opt.duration_days - 1)) : null });
+
+  const touched = new Set();
   tx(() => {
     run(`UPDATE recurrences SET title=?, description=?, field_summary=?, notes=?, assignee_id=?, stage_id=?, priority=?, proof_type=?,
-        duration_days=?, lead_days=?, end_type=?, end_date=?, end_count=?, period_days=?, period_day_type=?, updated_at=? WHERE id=?`,
+        duration_days=?, lead_days=?, freq=?, interval_n=?, weekdays=?, month_day=?, year_month=?, workdays_only=?, start_date=?, seq_base=?, last_generated_date=?,
+        end_type=?, end_date=?, end_count=?, period_days=?, period_day_type=?, active=1, ended_at=NULL, ended_by=NULL, end_reason=NULL, updated_at=? WHERE id=?`,
       t.title, t.description, t.field_summary, t.notes, t.assignee_id, t.stage_id, t.priority, t.proof_type,
-      opt.duration_days, opt.lead_days, rule.end_type, rule.end_date, rule.end_count, rule.period_days, rule.period_day_type, nowIso(), id);
+      opt.duration_days, opt.lead_days, rule.freq, rule.interval, rule.weekdays.join(',') || null, rule.month_day, rule.year_month, rule.workdays_only ? 1 : 0, start, base,
+      redate ? newDates.at(-1) : r.last_generated_date,
+      rule.end_type, rule.end_date, rule.end_count, rule.period_days, rule.period_day_type, nowIso(), id);
     saveCo(id, t.co_ids);
-    audit(ctx.user.id, 'recurrence', id, 'Recorrência alterada (vale para as próximas ocorrências)', { titulo: t.title, regra: describeRule(rule), antecedencia: opt.lead_days }, ip);
+    if (Object.keys(patch).length) for (const k of open) { updateTask(ctx, k.id, patch, { trusted: true }); touched.add(k.id); }
+    if (redate || spanChanged) {
+      future.forEach((k, i) => {
+        const d = redate ? newDates[i] : hasPeriod(rule) ? k.start_date || k.due_date : k.due_date;
+        const n = span(d);
+        if (setRecurrenceDates(ctx, k.id, n.start, n.due, describeRule(rule))) touched.add(k.id);
+      });
+    }
+    audit(ctx.user.id, 'recurrence', id, reopening ? 'Recorrência reaberta' : touched.size ? 'Recorrência alterada (com as tarefas não iniciadas)' : 'Recorrência alterada (vale para as próximas ocorrências)',
+      { titulo: t.title, regra: describeRule(rule), ...(changed ? { regra_anterior: describeRule(cur) } : {}), antecedencia: opt.lead_days, ...(touched.size ? { tarefas_ajustadas: touched.size } : {}) }, ip);
   });
-  generateFor(id);
+  const created = generateFor(id);
+  return { applied: touched.size, generated: created.length };
+}
+
+/** Edição em lote: a mesma mudança (ou o encerramento) em várias séries. O que não puder ser alterado volta com o motivo. */
+export function bulkRecurrences(ctx, body, ip) {
+  const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(intOrNull).filter(Boolean))];
+  if (!ids.length) throw badRequest('Marque ao menos uma recorrência.');
+  if (ids.length > 300) throw badRequest('Marque no máximo 300 recorrências por vez.');
+  const op = oneOf(body.op, ['editar', 'encerrar'], 'Operação');
+  const changes = pick(body, ['assignee_id', 'priority', 'lead_days', 'end_type', 'end_date']);
+  if (op === 'editar' && !Object.keys(changes).length) throw badRequest('Escolha ao menos uma mudança.');
+  if (op === 'encerrar') str(body.reason, { max: 1000, required: true, label: 'Motivo do encerramento' });
+  const out = { done: 0, applied: 0, cancelled: 0, blocked: [] };
+  for (const id of ids) {
+    try {
+      const r = op === 'encerrar' ? endRecurrence(ctx, id, { reason: body.reason, cancel_future: body.cancel_future === true }, ip)
+        : updateRecurrence(ctx, id, { ...changes, apply_open: body.apply_open === true }, ip);
+      out.done++;
+      out.applied += r.applied || 0;
+      out.cancelled += r.cancelled || 0;
+    } catch (e) {
+      if (!e.status || e.status >= 500) throw e;
+      const x = e.status === 404 ? null : one('SELECT r.title, p.code FROM recurrences r JOIN projects p ON p.id = r.project_id WHERE r.id = ?', id);
+      out.blocked.push({ id, title: x?.title || `Recorrência ${id}`, code: x?.code || '', reason: e.message });
+    }
+  }
+  return out;
 }
 
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => k in o).map(k => [k, o[k]]));

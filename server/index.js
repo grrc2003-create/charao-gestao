@@ -886,10 +886,11 @@ api.get('/api/audit', (req, res, { user }) => {
 api.get('/api/recurrences', (req, res, { ctx, query }) => send(res, 200, Recurrences.listRecurrences(ctx, { project: query.get('project') })));
 api.post('/api/recurrences/preview', (req, res, { body }) => send(res, 200, Recurrences.previewRule(body)));
 api.post('/api/recurrences', (req, res, { ctx, body }) => send(res, 201, Recurrences.createRecurrence(ctx, body, clientIp(req))));
+api.post('/api/recurrences/bulk', (req, res, { ctx, body }) => send(res, 200, Recurrences.bulkRecurrences(ctx, body, clientIp(req))));
 api.get('/api/recurrences/:id', (req, res, { ctx, params }) => send(res, 200, Recurrences.getRecurrence(ctx, intOrNull(params.id))));
 api.put('/api/recurrences/:id', (req, res, { ctx, params, body }) => {
-  Recurrences.updateRecurrence(ctx, intOrNull(params.id), body, clientIp(req));
-  send(res, 200, Recurrences.getRecurrence(ctx, intOrNull(params.id)));
+  const r = Recurrences.updateRecurrence(ctx, intOrNull(params.id), body, clientIp(req));
+  send(res, 200, { ...Recurrences.getRecurrence(ctx, intOrNull(params.id)), ...r });
 });
 api.post('/api/recurrences/:id/end', (req, res, { ctx, params, body }) => {
   const r = Recurrences.endRecurrence(ctx, intOrNull(params.id), body, clientIp(req));

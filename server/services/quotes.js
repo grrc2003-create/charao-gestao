@@ -1,6 +1,6 @@
 // Cotações do projeto: itens a cotar por disciplina, fornecedores (cadastro único), solicitações de proposta com
 // evidência do envio, cobranças e propostas recebidas (preço por item, revisões e arquivo). Meta: 3 propostas por item.
-import { all, one, run, tx } from '../db.js';
+import { all, one, run, tx, upperName } from '../db.js';
 import { badRequest, forbidden, notFound, str, date, intOrNull } from '../lib/http.js';
 import { canAccessProject, usersWithProjectAccess, userHasProjectAccess, isAdmin, hasSection } from '../lib/permissions.js';
 import { audit, taskHistory } from './audit.js';
@@ -65,7 +65,7 @@ export function listSuppliers(ctx) {
 }
 function readSupplier(b) {
   const d = {
-    name: str(b.name, { max: 160, required: true, label: 'Nome do fornecedor' }),
+    name: upperName(str(b.name, { max: 160, required: true, label: 'Nome do fornecedor' })), // sempre em maiúsculas
     cnpj: str(b.cnpj, { max: 30, label: 'CNPJ' }),
     phone: str(b.phone, { max: 80, label: 'Telefone' }),
     email: str(b.email, { max: 160, label: 'E-mail' }),
@@ -817,9 +817,9 @@ export function importApply(ctx, projectId, body, ip) {
     const supplierFor = o => {
       const key = norm(o.cnpj || o.name);
       if (supCache.has(key)) return supCache.get(key);
-      let s = (o.cnpj && one('SELECT id FROM suppliers WHERE cnpj = ?', o.cnpj)) || (o.name && one('SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE', o.name));
+      let s = (o.cnpj && one('SELECT id FROM suppliers WHERE cnpj = ?', o.cnpj)) || (o.name && one('SELECT id FROM suppliers WHERE name = ?', upperName(o.name)));
       if (!s) {
-        s = { id: Number(run('INSERT INTO suppliers (name, cnpj, phone, address, created_by) VALUES (?,?,?,?,?)', o.name || 'Fornecedor sem nome', o.cnpj || null, o.phone || null, o.address || null, ctx.user.id).lastInsertRowid) };
+        s = { id: Number(run('INSERT INTO suppliers (name, cnpj, phone, address, created_by) VALUES (?,?,?,?,?)', upperName(o.name || 'Fornecedor sem nome'), o.cnpj || null, o.phone || null, o.address || null, ctx.user.id).lastInsertRowid) };
         stats.suppliers++;
       }
       supCache.set(key, s.id);

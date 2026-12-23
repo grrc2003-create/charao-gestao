@@ -5636,3 +5636,29 @@ button.kpx-sum:hover { border-color: var(--line); background: var(--bg-soft, #F4
   #access-card .tm-pills { order: 3; flex: 1 0 100%; justify-content: flex-start; padding-left: 40px; }
 }
 .segmented label:has(input:disabled:not(:checked)) { opacity: .5; cursor: not-allowed; }
+
+/* Tarefas recorrentes: lista com filtros e edição em lote */
+#rc-filters .search input[type=search] { border: 0; box-shadow: none; background: transparent; padding: 0; min-height: 0; height: 100%; }
+.rc-selects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.bulk-bar.rc-bar { background: var(--navy-50); border-color: var(--navy-100); }
+.rc-bar .bulk-acts { align-items: center; }
+.rc-n { font-size: 13px; font-weight: 650; }
+.rc-row { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
+.rc-row.is-sel { background: var(--navy-50); }
+.rc-row.rc-ended .rc-main { opacity: .72; }
+.rc-check { flex: none; width: 24px; min-height: 40px; display: grid; place-items: center; cursor: pointer; }
+.rc-check input { width: 18px; height: 18px; }
+.rc-main { flex: 1; min-width: 0; color: inherit; display: block; }
+.rc-main:hover { text-decoration: none; }
+.rc-main > span { display: flex; }
+.rc-main .row-title { flex-wrap: wrap; }
+.rc-edit { flex: none; }
+.rc-names { max-height: 22vh; }
+@media (max-width: 599px) {
+  .rc-row { flex-wrap: wrap; padding: 12px; }
+  .rc-main { flex: 1 1 calc(100% - 40px); }
+  .rc-edit { margin-left: 34px; }
+}
+
+/* Nome do fornecedor: sempre em maiúsculas (o servidor grava assim) */
+.in-upper { text-transform: uppercase; }

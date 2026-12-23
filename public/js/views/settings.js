@@ -6,7 +6,7 @@ import { pageHead } from './shared.js';
 import { storageCard, bindStorage } from './storage-ui.js';
 // Menu das configurações: uma seção por vez (sem precisar rolar a tela). Grupos e nomes curtos por seção.
 const CFG_MENU = [
-  ['Sistema', [['storage-card', 'Espaço e uso'], ['general-card', 'Indicadores de prazo'], ['health-card', 'Situação dos projetos'], ['goals-card', 'Metas dos indicadores'], ['cal-card', 'Calendário de trabalho'], ['reasons-card', 'Justificativas de reagendamento']]],
+  ['Sistema', [['storage-card', 'Espaço e uso'], ['general-card', 'Indicadores de prazo'], ['health-card', 'Situação dos projetos'], ['goals-card', 'Metas dos indicadores'], ['weekly-card', 'Resumo semanal'], ['cal-card', 'Calendário de trabalho'], ['reasons-card', 'Justificativas de reagendamento']]],
   ['Empresas e projetos', [['co-card', 'Empresas'], ['types-card', 'Tipos de projeto'], ['ml-types-card', 'Lista Mestra'], ['rtypes-card', 'Tipos de registro'],
     ['stage-tpl-card', 'Modelos de classificação'], ['specs-card', 'Especialidades do check-list']]],
   ['Contratos', [['ctypes-card', 'Tipos de contrato']]],
@@ -166,6 +166,15 @@ export async function view({ state, reloadMeta, query }) {
           <span class="hint">Entre a meta e o limite crítico, o indicador fica em <b>Atenção</b>. Valem para a empresa, para cada pessoa e para cada obra.</span>
           <div class="form-error" hidden></div>
           <div class="form-actions" style="justify-content:flex-start"><button type="submit" class="btn btn-primary">${icon('check')}Salvar metas</button></div>
+        </form>
+      </section>
+      <section class="card" id="weekly-card" style="max-width:900px;margin-bottom:16px">
+        <div class="card-head"><h2>${icon('calendar')}Resumo semanal</h2><span class="sub">aberto pelo Charão para cada pessoa</span></div>
+        <form class="card-body form" id="weekly-form" novalidate>
+          <label class="field"><span>Dia em que o resumo abre</span><select name="weekly_day">${['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo'].map((d, i) => html`<option value="${i + 1}" ${general.weekly_day === i + 1 ? 'selected' : ''}>${d}</option>`)}</select></label>
+          <span class="hint">Nesse dia, o Charão abre uma vez, para cada pessoa, o resumo da <b>semana passada</b> (segunda a domingo): indicadores, falhas e melhoras. Cada um vê só o próprio. Nos outros dias, basta tocar no Charão.</span>
+          <div class="form-error" hidden></div>
+          <div class="form-actions" style="justify-content:flex-start"><button type="submit" class="btn btn-primary">${icon('check')}Salvar</button></div>
         </form>
       </section>` : ''}
       ${companies ? html`<section class="card" id="co-card" style="max-width:900px;margin-bottom:16px">
@@ -503,6 +512,15 @@ export async function view({ state, reloadMeta, query }) {
           toast('Limites da situação dos projetos salvos.');
           await reloadMeta?.();
         } catch (ex) { herr.textContent = ex.message; herr.hidden = false; }
+      });
+      root.querySelector('#weekly-form')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const wf = e.currentTarget, werr = wf.querySelector('.form-error');
+        werr.hidden = true;
+        try {
+          await api('/settings/general', { method: 'PUT', body: { weekly_day: Number(wf.weekly_day.value) } });
+          toast(`Resumo semanal: abre na ${wf.weekly_day.selectedOptions[0].text.toLowerCase()}.`.replace('na sábado', 'no sábado').replace('na domingo', 'no domingo'));
+        } catch (ex) { werr.textContent = ex.message; werr.hidden = false; }
       });
       root.querySelector('#goals-form')?.addEventListener('submit', async e => {
         e.preventDefault();

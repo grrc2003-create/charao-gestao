@@ -4984,6 +4984,24 @@ async function main() {
       && (await ka('GET', '/kpis?periodo=3m&so=eu')).data.goals.find(x => x.key === 'ontime').meta === 85, 'administrador altera a meta e ela passa a valer');
     await ka('PUT', '/settings/general', { goal_ontime_meta: 90, goal_ontime_crit: 70 });
   }
+
+  {
+    console.log('Resumo semanal do Charão');
+    const ka = await login('ana@charao.eng.br');
+    const kr = await login('ricardo@charao.eng.br');
+    const km = await login('marcos@charao.eng.br');
+    const iso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+    const wd = ((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
+    ok((await ka('GET', '/settings/general')).data.weekly_day === 1, 'resumo semanal abre na segunda-feira por padrão');
+    ok((await kr('PUT', '/settings/general', { weekly_day: 2 })).status === 403 && (await km('PUT', '/settings/general', { weekly_day: 2 })).status === 403, 'só o administrador muda o dia do resumo');
+    ok((await ka('PUT', '/settings/general', { weekly_day: 8 })).status === 400, 'dia inválido é recusado');
+    ok((await ka('PUT', '/settings/general', { weekly_day: wd })).data.weekly_day === wd && (await km('GET', '/me/weekly/status')).data.due === true, 'no dia definido o resumo abre');
+    const w = await km('GET', '/me/weekly');
+    ok(w.status === 200 && w.data.name === 'Marcos Silva' && w.data.metrics.length === 4 && w.data.history.length === 6, 'a pessoa recebe o próprio resumo');
+    ok((await km('POST', '/me/weekly/seen')).status === 200 && (await km('GET', '/me/weekly/status')).data.due === false && (await kr('GET', '/me/weekly/status')).data.due === true, 'visto por um, não abre de novo para ele e continua para os outros');
+    ok((await fetch(BASE + '/api/me/weekly', { headers: { 'X-Requested-With': 'charao-app' } })).status === 401, 'sem login não há resumo');
+    await ka('PUT', '/settings/general', { weekly_day: 1 });
+  }
 }
 
 main()

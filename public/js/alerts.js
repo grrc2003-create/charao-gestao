@@ -4,6 +4,7 @@
 // Com "reduzir movimento" no aparelho, usa as poses paradas.
 import { api, html, icon, fmtDateTime } from './core.js';
 import { toast } from './ui.js';
+import { openWeekly, checkWeekly, resetWeekly } from './weekly.js';
 
 const BASE = '/assets/mascote/';
 const STATES = { espera: 2400, parabens: 1600, atencao: 1600, insatisfacao: 1600 };
@@ -129,6 +130,7 @@ function setOpen(open) {
 export async function refreshAlerts() {
   const root = document.getElementById('charao');
   if (!root) return;
+  checkWeekly(); // resumo da semana passada, no dia definido pelo administrador
   let data;
   try { data = await api('/alerts'); } catch { return; }
   const fresh = data.filter(a => !known?.has(a.id) || known === null);
@@ -170,12 +172,14 @@ export function startAlerts() {
   const root = document.getElementById('charao');
   if (!root) return;
   known = null;
+  resetWeekly();
   root.innerHTML = html`
     <div class="ch-panel" hidden role="dialog" aria-label="Avisos do Charão">
       <header class="ch-head"><img src="${BASE}espera.png" alt="" width="34" height="34"><div><b>Charão</b><small class="ch-count muted"></small></div>
         <button type="button" class="btn btn-ghost btn-sm" data-seen-all hidden>${icon('check')}Ciente em todos</button>
         <button type="button" class="icon-btn" data-ch-close aria-label="Fechar avisos">✕</button></header>
       <div class="ch-list"></div>
+      <button type="button" class="ch-week" data-ch-week>${icon('calendar')}Ver meu resumo da semana passada</button>
       <button type="button" class="ch-hide" data-ch-hide>Esconder o Charão até o próximo aviso</button>
     </div>
     <div class="ch-bubble" hidden aria-live="polite"></div>
@@ -183,6 +187,7 @@ export function startAlerts() {
   root.addEventListener('click', async e => {
     if (e.target.closest('.ch-btn') || e.target.closest('.ch-bubble')) return setOpen(root.querySelector('.ch-panel').hidden);
     if (e.target.closest('[data-ch-close]') || e.target.closest('[data-open-task]')) return setOpen(false);
+    if (e.target.closest('[data-ch-week]')) { setOpen(false); return openWeekly(); }
     const pt = e.target.closest('[data-pt]');
     if (pt) return goPoint(Number(pt.dataset.pt));
     if (e.target.closest('[data-ch-hide]')) {

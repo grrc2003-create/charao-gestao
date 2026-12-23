@@ -3,7 +3,7 @@
 import { html, api, icon, statusBadge, dueInfo, fmtPct, fmtDate } from '../core.js';
 import { moodSummary } from '../mood.js';
 import { toast, sheet, lightbox } from '../ui.js';
-import { fold, bindFolds, nOf, checklistFold, pageHead, uncountedNote, kpi, execKpis, stackBar, bindCommon, STATUS_COLOR } from './shared.js';
+import { fold, bindFolds, nOf, checklistFold, pageHead, uncountedNote, kpi, stackBar, bindCommon, STATUS_COLOR } from './shared.js';
 import { deadlineTable } from './deadlines.js';
 import { checklistSection, bindChecklistCards } from './checklist-cards.js';
 import { weekPlanSection, bindWeekPlan } from './week-plan.js';
@@ -111,6 +111,26 @@ export async function view({ state, query, setQuery, render }) {
     ${team.some(m => m.stats.with_due) ? fold('prazos', nOf(team.filter(m => m.stats.with_due).length, 'integrante com prazos', 'integrantes com prazos'), '', html`<section class="card section"><div class="card-head"><h2>Prazos e repactuações da equipe</h2></div><div class="card-body">
       ${deadlineTable(team.filter(m => m.stats.with_due).map(m => ({ label: m.name, s: m.stats, href: `#/usuarios/${m.id}` })), 'Integrante')}</div></section>`) : ''}` : '';
 
+  // ---------- Meus números: lista discreta ao lado das metas (abaixo delas no celular) ----------
+  const num = (label, value, foot = '', color = '#707E8B', unit = '') => html`<li style="--c:${color}"><span class="mp-l">${label}${foot ? html`<small>${foot}</small>` : ''}</span><b>${value}${unit ? html`<small>${unit}</small>` : ''}</b></li>`;
+  const execAvg = s.exec_work_days_avg ?? s.exec_days_avg;
+  const filling = [s.filling_own ? `${s.filling_own} registrada(s) depois do dia real · média ${dec(s.filling_delay_days_avg)} dia(s)` : '', s.review_delays ? `${s.review_delays} conferência(s) acima de 36 h · média ${s.review_delay_hours_avg} h` : ''].filter(Boolean).join(' · ');
+  const numbersList = html`<aside class="card mp-nums" aria-label="Meus números">
+    <div class="card-head"><h2>${icon('checklist')}Meus números</h2></div>
+    <div class="mp-group"><div class="sub-label">Agora</div><ul>
+      ${num('Em aberto', open.length, `${s.in_progress} em andamento`, '#2A3D50')}
+      ${num('Atrasadas', late.length, late.length && s.avg_delay_days ? `atraso médio ${dec(s.avg_delay_days)} dia(s)` : '', STATUS_COLOR.atrasada)}
+      ${num('Vencem em 7 dias', soon.length, '', '#C99100')}
+      ${num('Em conferência', review.length, '', STATUS_COLOR.aguardando_conferencia)}</ul></div>
+    <div class="mp-group"><div class="sub-label">Todo o histórico</div><ul>
+      ${num('Entregas feitas no prazo', fmtPct(s.on_time_pct), `${s.on_time} de ${s.delivered} entregas`, STATUS_COLOR.concluida)}
+      ${num('Concluídas', s.done, `${s.assigned} atribuídas`)}
+      ${num('Média de execução', execAvg !== null && execAvg !== undefined ? dec(execAvg) : '—', s.exec_count ? `${dec(s.exec_days_avg)} dias corridos · do início à conclusão real · ${s.exec_count} entrega(s)` : 'sem entregas ainda', '#2A3D50', s.exec_count ? (s.exec_work_days_avg !== null && s.exec_work_days_avg !== undefined ? ' dias úteis' : ' dias') : '')}
+      ${num('Tarefas antecipadas', s.early ?? 0, s.early ? `${fmtPct(s.early_pct)} das entregas · em média ${dec(s.early_days_avg)} dia(s) antes do prazo` : 'nenhuma entrega antes do prazo', STATUS_COLOR.concluida)}
+      ${num('Atraso de preenchimento', s.filling_delays ?? 0, s.filling_delays ? filling : 'registros e conferências em dia', '#B7791F')}</ul></div>
+    ${uncountedNote(s)}
+  </aside>`;
+
   return {
     mood,
     title: 'Meu painel',
@@ -125,17 +145,10 @@ export async function view({ state, query, setQuery, render }) {
       ${pendingInvoiceAlert(myNf)}
       ${pendingSignAlert(myRc.items)}
       ${sigRequestsCard(sigReqs)}
-      <div class="kpis kpis-6">
-        ${kpi({ label: 'Em aberto', value: open.length, color: '#2A3D50', foot: `${s.in_progress} em andamento` })}
-        ${kpi({ label: 'Atrasadas', value: late.length, color: STATUS_COLOR.atrasada, foot: late.length && s.avg_delay_days ? `atraso médio ${dec(s.avg_delay_days)} dia(s)` : '' })}
-        ${kpi({ label: 'Vencem em 7 dias', value: soon.length, color: '#C99100' })}
-        ${kpi({ label: 'Em conferência', value: review.length, color: STATUS_COLOR.aguardando_conferencia })}
-        ${kpi({ label: 'Entregas feitas no prazo', value: fmtPct(s.on_time_pct), color: STATUS_COLOR.concluida, foot: `${s.on_time} de ${s.delivered} entregas` })}
-        ${kpi({ label: 'Concluídas', value: s.done, color: '#707E8B', foot: `${s.assigned} atribuídas` })}
+      <div class="mp-top ${kd ? '' : 'is-solo'}">
+        ${kd ? html`<div class="mp-goals"><section class="card"><div class="card-head"><h2>${icon('spark')}Minhas metas</h2><span class="sub">metas da empresa em cada indicador</span></div><div class="card-body">${myGoals(kd.me, kd)}</div></section></div>` : ''}
+        ${numbersList}
       </div>
-      ${uncountedNote(s)}
-      ${execKpis(s)}
-      ${kd ? fold('meus-kpis', kd.me.of ? `${kd.me.hits} de ${kd.me.of} meta(s) · ${kd.period_label.toLowerCase()}` : `sem dados · ${kd.period_label.toLowerCase()}`, '', html`<section class="card section"><div class="card-head"><h2>${icon('spark')}Minhas metas</h2><span class="sub">metas da empresa em cada indicador</span></div><div class="card-body">${myGoals(kd.me, kd)}</div></section>`) : ''}
       ${reviewSection}
       ${weekPlanSection(d, { week, canPlan: (d.plan_projects || []).length > 0, firstName: first })}
       <div class="grid grid-dash section">

@@ -190,7 +190,11 @@ const GENERAL = {
   goal_early_crit: { def: 1, min: 0, max: 99, label: 'Crítico: antecipadas por mês (por pessoa)', admin: true },
   goal_filling_meta: { def: 1, min: 0, max: 99, label: 'Meta: atrasos de preenchimento por mês (por pessoa)', admin: true },
   goal_filling_crit: { def: 3, min: 1, max: 100, label: 'Crítico: atrasos de preenchimento por mês (por pessoa)', admin: true },
+  // Resumo semanal do Charão: dia em que abre sozinho (1 = segunda ... 7 = domingo)
+  weekly_day: { def: 1, min: 1, max: 7, label: 'Resumo semanal: dia em que abre', admin: true, fmt: v => WEEKDAY_NAMES[v] },
 };
+// Dias da semana do resumo do Charão (1 = segunda)
+const WEEKDAY_NAMES = [null, 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
 // Sentido de cada meta: 'min' = quanto maior melhor (crítico abaixo da meta); 'max' = quanto menor melhor (crítico acima)
 export const GOAL_DIRS = { ontime: 'min', late: 'max', record: 'min', deliveries: 'min', progress: 'min', real: 'min', resched: 'max', lateopen: 'max', early: 'min', filling: 'max' };
 
@@ -214,7 +218,7 @@ export function saveGeneral(ctx, body, ip) {
   const gapOf = k => Number(body?.[k] ?? getSetting(k));
   if (gapOf('health_gap_attention') >= gapOf('health_gap_critical')) throw badRequest('O limite de Atenção precisa ser menor que o de Crítico.');
   // Metas: só o administrador; o limite crítico fica do lado "pior" da meta
-  if (Object.keys(body || {}).some(k => GENERAL[k]?.admin) && ctx.user.role !== 'admin') throw forbidden('Só o administrador altera as metas dos indicadores.');
+  if (Object.keys(body || {}).some(k => GENERAL[k]?.admin) && ctx.user.role !== 'admin') throw forbidden('weekly_day' in body ? 'Só o administrador altera o dia do resumo semanal.' : 'Só o administrador altera as metas dos indicadores.');
   for (const [g, dir] of Object.entries(GOAL_DIRS)) {
     const meta = gapOf(`goal_${g}_meta`), crit = gapOf(`goal_${g}_crit`);
     if (dir === 'min' ? crit >= meta : crit <= meta) throw badRequest(`${GENERAL[`goal_${g}_meta`].label.replace('Meta: ', '')}: o limite crítico precisa ficar ${dir === 'min' ? 'abaixo' : 'acima'} da meta.`);
@@ -227,7 +231,7 @@ export function saveGeneral(ctx, body, ip) {
     if (old !== v) {
       run(`INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, k, String(v));
-      changes[spec.label] = `${old} → ${v}`;
+      changes[spec.label] = spec.fmt ? `${spec.fmt(old)} → ${spec.fmt(v)}` : `${old} → ${v}`;
     }
   }
   if (Object.keys(changes).length) audit(ctx.user.id, 'settings', null, 'Configurações gerais alteradas', changes, ip);

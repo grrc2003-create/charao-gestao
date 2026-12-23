@@ -33,6 +33,7 @@ import * as Deps from './services/dependencies.js';
 import * as Recurrences from './services/recurrences.js';
 import * as Checklist from './services/checklist.js';
 import * as Kpis from './services/kpis.js';
+import * as Weekly from './services/weekly-summary.js';
 import * as ChecklistPlan from './services/checklist-plan.js';
 import * as Records from './services/records.js';
 import { projectHistory } from './services/history.js';
@@ -477,6 +478,10 @@ api.post('/api/signatures', (req, res, { ctx, body }) => send(res, 201, Signatur
 api.post('/api/signatures/:id/remove', (req, res, { ctx, params, body }) => send(res, 200, Signatures.removeSignature(ctx, intOrNull(params.id), body, clientIp(req))));
 api.get('/api/signatures/:id/image', (req, res, { ctx, params }) => sendFile(req, res, Signatures.signatureImage(ctx, intOrNull(params.id))));
 api.get('/api/me/signature', (req, res, { ctx }) => send(res, 200, Signatures.mySignature(ctx)));
+// Resumo semanal do Charão (sempre o da própria pessoa)
+api.get('/api/me/weekly', (req, res, { ctx }) => send(res, 200, Weekly.weeklySummary(ctx)));
+api.get('/api/me/weekly/status', (req, res, { ctx }) => send(res, 200, Weekly.weeklyStatus(ctx)));
+api.post('/api/me/weekly/seen', (req, res, { ctx }) => send(res, 200, Weekly.markWeeklySeen(ctx)));
 // Preferências pessoais: reações do Charão às telas (os avisos de tarefas continuam)
 api.put('/api/me/prefs', (req, res, { ctx, body }) => {
   if (!('charao_reactions' in body)) throw badRequest('Nada para salvar.');

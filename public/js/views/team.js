@@ -6,6 +6,7 @@ import { deleteButton, bindDeleteButton } from './user-delete.js';
 import { toast, sheet, confirmSheet } from '../ui.js';
 import { pageHead, kpi, companyOptions, companiesIn } from './shared.js';
 import { vacPill } from './vacation-ui.js';
+import { accessCard, bindAccess } from './access-ui.js';
 
 const ROLE_COLOR = { admin: '#C9520F', gestor: '#2A3D50', coordenador: '#1F6FB2', colaborador: '#5B6B7A' };
 const roleOf = p => (p.is_external ? 'Terceirizado' : ROLE[p.role] || '');
@@ -247,7 +248,23 @@ export async function org({ state, render }) {
 
 // ---------- Cadastro da Equipe ----------
 const FILTERS = [['', 'Todos'], ['pendentes', 'Função não detalhada'], ['sem_acesso', 'Sem acesso ao sistema'], ['terceirizados', 'Terceirizados'], ['sem_admissao', 'Sem data de admissão'], ['inativos', 'Inativos']];
+// Abas: Pessoas (função, setor, admissão) e Acessos e Permissões (só para quem libera acessos)
+const rosterTabs = (state, tab) => (state.meta.can.manage_users ? html`<div class="tabs section no-print" role="tablist">${[['', 'Pessoas'], ['acessos', 'Acessos e Permissões']]
+  .map(([k, l]) => html`<button type="button" role="tab" data-aba="${k}" aria-selected="${tab === k}">${l}</button>`)}</div>` : '');
+const bindRosterTabs = (root, ctx) => root.querySelectorAll('[data-aba]').forEach(b => b.addEventListener('click', () => ctx.navigate(`/equipe/cadastro${b.dataset.aba ? `?aba=${b.dataset.aba}` : ''}`)));
+async function accessTab(state) {
+  const users = await api('/users');
+  return {
+    title: 'Acessos e Permissões',
+    html: html`
+      ${pageHead({ eyebrow: 'Gestão da Equipe', title: 'Cadastro da Equipe', sub: 'Quem acessa o sistema, com que perfil e o que cada pessoa pode abrir.' })}
+      ${rosterTabs(state, 'acessos')}
+      ${accessCard(users, state)}`,
+    mount(root, ctx) { bindRosterTabs(root, ctx); bindAccess(root); },
+  };
+}
 export async function list({ query, setQuery, state }) {
+  if (query.get('aba') === 'acessos' && state.meta.can.manage_users) return accessTab(state);
   const data = await api('/team');
   const f = query.get('f') || '';
   // Filtro por empresa (só aparece quando há pessoas de mais de uma empresa)
@@ -275,6 +292,7 @@ export async function list({ query, setQuery, state }) {
             <a class="btn btn-ghost" href="#/usuarios/novo">${icon('key')}Novo usuário (com acesso)</a>` : ''}
           <a class="btn btn-primary" href="#/equipe/cadastro/novo">${icon('plus')}Nova pessoa (sem acesso)</a>`,
       })}
+      ${rosterTabs(state, '')}
       <div class="kpis kpis-4">
         ${kpi({ label: 'Pessoas ativas', value: act.length, color: '#2A3D50', foot: `${act.filter(p => p.is_external).length} terceirizado(s)` })}
         ${kpi({ label: 'Função não detalhada', value: act.filter(p => p.missing_function).length, color: '#C0392B', foot: 'obrigatório completar' })}
@@ -294,6 +312,7 @@ export async function list({ query, setQuery, state }) {
           <span class="chev">${icon('chevron')}</span></a></li>`)}</ul></section>`)}
       ${!shown.length ? html`<p class="muted">Ninguém neste filtro.</p>` : ''}`,
     mount(root, ctx) {
+      bindRosterTabs(root, ctx);
       root.querySelectorAll('[data-f]').forEach(b => b.addEventListener('click', () => { setQuery({ f: b.dataset.f, empresa: co || '' }); ctx.render(); }));
       root.querySelector('#tm-co')?.addEventListener('change', e => { setQuery({ f, empresa: e.target.value }); ctx.render(); });
       root.querySelector('#tm-q').addEventListener('input', e => {

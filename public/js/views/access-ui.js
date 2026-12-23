@@ -1,5 +1,5 @@
-// Configurações → Acessos e Permissões: quem acessa o sistema, com que perfil e quem pode liberar acessos.
-// A edição é a mesma tela do Cadastro da Equipe (#/usuarios/:id/editar); ?de=config faz ela voltar para cá.
+// Cadastro da Equipe → aba Acessos e Permissões: quem acessa o sistema, com que perfil e quem pode liberar acessos.
+// A edição é a tela de sempre (#/usuarios/:id/editar); ?de=acessos faz ela voltar para cá.
 import { html, icon, avatar, roleLabel } from '../core.js';
 
 const canGrant = u => !!u.active && !!u.login_enabled && (u.section_list || []).includes('cadastro_usuarios');
@@ -18,10 +18,10 @@ export function accessCard(users, state) {
       <div class="tm-pills">${canGrant(u) ? html`<span class="org-tag ac-grant">Pode liberar acessos</span>` : ''}
         <span class="org-tag">${!u.active ? 'Inativo' : u.login_enabled ? roleLabel(u) : 'Sem acesso'}</span></div>`;
     return html`<li data-text="${`${u.name} ${u.job_title || ''} ${roleLabel(u)}`.toLowerCase()}" data-ac="${FILTERS.filter(([k, , fn]) => k && fn(u)).map(([k]) => k).join(' ')}">
-      ${editable ? html`<a class="row-link" href="#/usuarios/${u.id}/editar?de=config">${inner}<span class="chev">${icon('chevron')}</span></a>`
+      ${editable ? html`<a class="row-link" href="#/usuarios/${u.id}/editar?de=acessos">${inner}<span class="chev">${icon('chevron')}</span></a>`
         : html`<div class="row-link" title="Somente administradores alteram administradores">${inner}</div>`}</li>`;
   };
-  return html`<section class="card" id="access-card" style="max-width:900px;margin-bottom:16px">
+  return html`<section class="card" id="access-card">
     <div class="card-head"><h2>${icon('key')}Acessos e Permissões</h2></div>
     <div class="card-body form">
       <p class="muted" style="margin:0">Quem libera acessos: administradores e quem tiver a seção <b>Cadastro da Equipe</b> marcada. ${admin
@@ -29,7 +29,7 @@ export function accessCard(users, state) {
         : 'Você libera até o acesso que você mesmo tem (seções e projetos) e não altera administradores nem o próprio acesso.'}</p>
       <div class="chips" role="group" aria-label="Filtrar pessoas">${FILTERS.map(([k, l, fn]) => html`<button type="button" class="chip" data-acf="${k}" aria-pressed="${String(!k)}">${l} (${users.filter(fn).length})</button>`)}</div>
       <div class="ac-bar"><input type="search" id="ac-q" placeholder="Buscar por nome, função ou perfil…" aria-label="Buscar pessoa">
-        <a class="btn btn-primary no-print" href="#/usuarios/novo?de=config">${icon('plus')}Novo usuário</a></div>
+        <a class="btn btn-primary no-print" href="#/usuarios/novo?de=acessos">${icon('plus')}Novo usuário</a></div>
       <span class="hint">Toque na pessoa para ver e alterar o acesso dela.</span>
     </div>
     <ul class="rows">${users.map(row)}</ul>

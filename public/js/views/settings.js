@@ -4,10 +4,9 @@ import { REC_ICONS, recBadge } from './record-icons.js';
 import { toast } from '../ui.js';
 import { pageHead } from './shared.js';
 import { storageCard, bindStorage } from './storage-ui.js';
-import { accessCard, bindAccess } from './access-ui.js';
 // Menu das configurações: uma seção por vez (sem precisar rolar a tela). Grupos e nomes curtos por seção.
 const CFG_MENU = [
-  ['Sistema', [['storage-card', 'Espaço e uso'], ['access-card', 'Acessos e Permissões'], ['general-card', 'Indicadores de prazo'], ['health-card', 'Situação dos projetos'], ['goals-card', 'Metas dos indicadores'], ['cal-card', 'Calendário de trabalho'], ['reasons-card', 'Justificativas de reagendamento']]],
+  ['Sistema', [['storage-card', 'Espaço e uso'], ['general-card', 'Indicadores de prazo'], ['health-card', 'Situação dos projetos'], ['goals-card', 'Metas dos indicadores'], ['cal-card', 'Calendário de trabalho'], ['reasons-card', 'Justificativas de reagendamento']]],
   ['Empresas e projetos', [['co-card', 'Empresas'], ['types-card', 'Tipos de projeto'], ['ml-types-card', 'Lista Mestra'], ['rtypes-card', 'Tipos de registro'],
     ['stage-tpl-card', 'Modelos de classificação'], ['specs-card', 'Especialidades do check-list']]],
   ['Contratos', [['ctypes-card', 'Tipos de contrato']]],
@@ -101,8 +100,6 @@ export async function view({ state, reloadMeta, query }) {
     api('/settings/specialties'), api('/settings/stage-templates'), api('/settings/calendar'), api('/settings/project-types', { query: { all: '1' } })]);
   const recTypes = await api('/settings/record-types', { query: { all: '1' } });
   const companies = state.user.role === 'admin' ? await api('/settings/companies', { query: { all: '1' } }).catch(() => null) : null;
-  // Acessos e Permissões: só quem pode cadastrar e liberar pessoas
-  const accessUsers = state.meta.can.manage_users ? await api('/users').catch(() => null) : null;
   const CO_KIND = { grupo: 'Do grupo', parceira: 'Outra empresa', terceirizada: 'Terceirizada' };
   const coItem = c => html`<li class="co-item ${c.active ? '' : 'is-inactive'}" data-id="${c.id || ''}" data-group="${c.group_key ? '1' : ''}">
     <span class="co-logo">${c.id && !c.is_default ? html`<button type="button" class="co-logo-btn" data-co-logo="${c.id}" title="${c.logo_url ? 'Trocar o logo' : 'Enviar o logo'}">${c.logo_url ? html`<img src="${c.logo_url}" alt="Logo ${c.name}">` : html`${icon('plus')}<small>Logo</small>`}</button>
@@ -130,7 +127,6 @@ export async function view({ state, reloadMeta, query }) {
         sub: 'Cadastros válidos para todos os projetos. As classificações (Grupo/Local/Etapa) de cada projeto ficam no cadastro dele — aqui você mantém modelos para aplicar.' })}
       <div class="cfg-layout"><nav class="cfg-menu" aria-label="Seções das configurações"></nav><div class="cfg-panels">
       ${storageCard(storage)}
-      ${accessCard(accessUsers, state)}
       <section class="card" id="general-card" style="max-width:900px;margin-bottom:16px">
         <div class="card-head"><h2>${icon('alert')}Indicadores de prazo</h2></div>
         <form class="card-body form" id="general-form" novalidate>
@@ -301,7 +297,6 @@ export async function view({ state, reloadMeta, query }) {
     mount(root, ctx) {
       bindCfgMenu(root, query);
       bindStorage(root);
-      bindAccess(root);
       // Modelos (especialidades do check-list e classificações): mesma edição, endpoints diferentes
       const bindTemplates = (formSel, listSel, addSel, kind, endpoint, okMsg) => {
         const sf = root.querySelector(formSel);

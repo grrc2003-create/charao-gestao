@@ -55,9 +55,9 @@ const SECTION_GROUPS = [
 export async function form({ params, query, state, navigate, reloadMeta }) {
   if (!state.meta.can.manage_users) throw new Error('A seção Cadastro da Equipe não está liberada para o seu usuário.');
   const editing = !!params.id;
-  // Aberto por Configurações → Acessos e Permissões: volta para lá
-  const fromCfg = query?.get('de') === 'config' && state.meta.can.manage_settings;
-  const CFG_BACK = '/configuracoes?secao=access-card';
+  // Aberto pela aba Acessos e Permissões do Cadastro da Equipe: volta para lá
+  const fromAcc = query?.get('de') === 'acessos';
+  const ACC_BACK = '/equipe/cadastro?aba=acessos';
   const [detail, users, projects] = await Promise.all([
     editing ? api(`/users/${params.id}`) : Promise.resolve(null),
     api('/users'),
@@ -91,7 +91,7 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
     title: editing ? `Editar ${u.name}` : ext ? 'Novo terceirizado' : 'Novo usuário',
     html: html`
       ${pageHead({
-        back: fromCfg ? { href: `#${CFG_BACK}`, label: 'Acessos e Permissões' } : (state.meta.can.sections || []).some(k => k === 'equipe' || k === 'cadastro_usuarios') ? { href: '#/equipe/cadastro', label: 'Cadastro da Equipe' } : { href: '#/usuarios', label: 'Usuários' },
+        back: fromAcc ? { href: `#${ACC_BACK}`, label: 'Acessos e Permissões' } : (state.meta.can.sections || []).some(k => k === 'equipe' || k === 'cadastro_usuarios') ? { href: '#/equipe/cadastro', label: 'Cadastro da Equipe' } : { href: '#/usuarios', label: 'Usuários' },
         eyebrow: 'Cadastro da Equipe',
         title: editing ? (ext ? 'Terceirizado: acesso e permissões' : 'Acesso e permissões') : ext ? 'Novo terceirizado' : 'Novo usuário (com acesso)',
         sub: editing ? u.name : '',
@@ -173,7 +173,7 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
 
         <div class="form-error" hidden></div>
         <div class="form-actions">
-          <a class="btn btn-ghost" href="${fromCfg ? `#${CFG_BACK}` : editing ? `#/usuarios/${u.id}` : '#/usuarios'}">Cancelar</a>
+          <a class="btn btn-ghost" href="${fromAcc ? `#${ACC_BACK}` : editing ? `#/usuarios/${u.id}` : '#/usuarios'}">Cancelar</a>
           <button class="btn btn-primary" type="submit">${icon('check')}${editing ? 'Salvar' : 'Criar usuário'}</button>
         </div>
       </form>`,
@@ -257,7 +257,7 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
           else id = (await api('/users', { method: 'POST', body: data })).id;
           await reloadMeta();
           toast(editing ? 'Usuário atualizado.' : 'Usuário criado.');
-          navigate(fromCfg && state.meta.can.manage_settings ? CFG_BACK : (state.meta.can.sections || []).some(k => k === 'equipe' || k === 'cadastro_usuarios') ? '/equipe/cadastro' : '/usuarios');
+          navigate(fromAcc && state.meta.can.manage_users ? ACC_BACK : (state.meta.can.sections || []).some(k => k === 'equipe' || k === 'cadastro_usuarios') ? '/equipe/cadastro' : '/usuarios');
         } catch (ex) {
           err.textContent = ex.message;
           err.hidden = false;

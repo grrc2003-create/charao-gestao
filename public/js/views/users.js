@@ -55,6 +55,9 @@ const SECTION_GROUPS = [
 export async function form({ params, query, state, navigate, reloadMeta }) {
   if (!state.meta.can.manage_users) throw new Error('A seção Cadastro da Equipe não está liberada para o seu usuário.');
   const editing = !!params.id;
+  // Aberto por Configurações → Acessos e Permissões: volta para lá
+  const fromCfg = query?.get('de') === 'config' && state.meta.can.manage_settings;
+  const CFG_BACK = '/configuracoes?secao=access-card';
   const [detail, users, projects] = await Promise.all([
     editing ? api(`/users/${params.id}`) : Promise.resolve(null),
     api('/users'),
@@ -66,6 +69,13 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
   // Quem não é administrador só libera as seções que ele mesmo tem
   const mySecs = new Set(state.meta.can.sections || []);
   const isAdminMe = state.user.role === 'admin';
+  // Quem não é administrador não muda o próprio acesso nem libera mais do que tem (o servidor confere)
+  const lockOwn = editing && !isAdminMe && u.id === state.user.id;
+  const RANK = { proprias: 0, projetos: 1, total: 2 };
+  const scopeOff = k => !isAdminMe && u.access_scope !== k && (lockOwn || RANK[k] > Math.max(RANK[state.user.access_scope] ?? 2, editing ? RANK[u.access_scope] : 0));
+  if (!editing && scopeOff(u.access_scope)) u.access_scope = state.user.access_scope;
+  const intOff = !isAdminMe && (lockOwn || !state.user.total_internal) && !(editing && !lockOwn && u.access_scope === 'total' && u.total_internal);
+  if (intOff && !lockOwn) u.total_internal = 0;
   const ext = !!u.is_external;
   const hadLogin = editing && !!u.login_enabled;
   // Líderes possíveis de terceirizado: qualquer usuário interno ativo
@@ -79,7 +89,7 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
     title: editing ? `Editar ${u.name}` : ext ? 'Novo terceirizado' : 'Novo usuário',
     html: html`
       ${pageHead({
-        back: (state.meta.can.sections || []).some(k => k === 'equipe' || k === 'cadastro_usuarios') ? { href: '#/equipe/cadastro', label: 'Cadastro da Equipe' } : { href: '#/usuarios', label: 'Usuários' },
+        back: fromCfg ? { href: `#${CFG_BACK}`, label: 'Acessos e Permissões' } : (state.meta.can.sections || []).some(k => k === 'equipe' || k === 'cadastro_usuarios') ? { href: '#/equipe/cadastro', label: 'Cadastro da Equipe' } : { href: '#/usuarios', label: 'Usuários' },
         eyebrow: 'Cadastro da Equipe',
         title: editing ? (ext ? 'Terceirizado: acesso e permissões' : 'Acesso e permissões') : ext ? 'Novo terceirizado' : 'Novo usuário (com acesso)',
         sub: editing ? u.name : '',
@@ -109,8 +119,9 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
           <div class="segmented ${editing && ext ? '' : 'seg-4'}">
             ${[['admin', 'Controle total, usuários e permissões'], ['gestor', 'Gerencia projetos e confere tarefas da equipe'], ['coordenador', 'Igual ao gestor e também aprova as próprias tarefas'], ['colaborador', 'Executa e cria tarefas nos projetos liberados'],
               ['terceirizado', 'Responsável por tarefas, com líder; login opcional']]
+              .filter(([k]) => isAdminMe || k !== 'admin')
               .filter(([k]) => !editing || (ext ? k === 'terceirizado' : k !== 'terceirizado'))
-              .map(([k, d]) => html`<label><input type="radio" name="role" value="${k}" ${(ext ? k === 'terceirizado' : u.role === k) ? 'checked' : ''}>${ROLE[k]}<small>${d}</small></label>`)}
+              .map(([k, d]) => html`<label><input type="radio" name="role" value="${k}" ${(ext ? k === 'terceirizado' : u.role === k) ? 'checked' : ''} ${lockOwn && u.role !== k ? 'disabled' : ''}>${ROLE[k]}<small>${d}</small></label>`)}
           </div>
           ${editing ? html`<span class="hint">${ext ? 'Um terceirizado continua terceirizado; o acesso ao sistema pode ser ligado ou desligado acima.' : 'Usuários internos não podem ser convertidos em terceirizados.'}</span>` : ''}
           <div class="field"><label for="manager_id" id="manager-label" class="${ext ? 'req' : ''}">${ext ? 'Líder (obrigatório)' : 'Gestor direto'}</label>
@@ -118,12 +129,14 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
             <span class="hint" id="manager-hint">${ext ? 'Colaborador, gestor ou administrador responsável pelo terceirizado.' : 'O gestor acompanha as tarefas e o desempenho deste usuário, mas não se torna responsável por elas.'}</span></div>
         </fieldset>
 
+        ${lockOwn ? html`<div class="notice">${icon('info')}<span>Este é o seu próprio acesso: perfil, projetos e seções só mudam por um <b>administrador</b>. Os dados pessoais você pode editar.</span></div>` : ''}
         <fieldset class="fieldset form" id="scope-fs"><legend>Acesso a dados</legend>
-          <div class="segmented seg-3" id="scope-seg">${Object.entries(SCOPE).map(([k, l]) => html`<label><input type="radio" name="access_scope" value="${k}" ${u.access_scope === k ? 'checked' : ''}>
+          ${!isAdminMe && !lockOwn ? html`<span class="hint">Você libera até o acesso que você mesmo tem. Projetos que você não acessa não aparecem aqui; se a pessoa já tiver algum, ele é mantido.</span>` : ''}
+          <div class="segmented seg-3" id="scope-seg">${Object.entries(SCOPE).map(([k, l]) => html`<label><input type="radio" name="access_scope" value="${k}" ${u.access_scope === k ? 'checked' : ''} ${scopeOff(k) ? 'disabled' : ''}>
             ${k === 'total' ? 'Total' : k === 'projetos' ? 'Por projeto' : 'Somente próprias'}<small>${l}</small></label>`)}</div>
-          <label class="switch" id="total-internal"><input type="checkbox" id="ti" ${u.total_internal === 0 ? '' : 'checked'}><span><b>Acessa os projetos internos da Charão</b><small class="muted" style="display:block">Desmarcado: vê todas as obras, mas nenhum projeto interno. Continua vendo as próprias tarefas, os internos que lidera e aqueles em que for marcado na equipe. Contratos e Financeiro seguem as seções liberadas abaixo.</small></span></label>
+          <label class="switch" id="total-internal"><input type="checkbox" id="ti" ${u.total_internal === 0 ? '' : 'checked'} ${intOff ? 'disabled' : ''}><span><b>Acessa os projetos internos da Charão</b><small class="muted" style="display:block">Desmarcado: vê todas as obras, mas nenhum projeto interno. Continua vendo as próprias tarefas, os internos que lidera e aqueles em que for marcado na equipe. Contratos e Financeiro seguem as seções liberadas abaixo.</small></span></label>
           <div class="field" id="proj-access"><span class="label">Projetos liberados</span>
-            <div class="checks">${projects.map(p => html`<label><input type="checkbox" name="project" value="${p.id}" ${projectSet.has(p.id) ? 'checked' : ''}><span class="mono muted">${p.code}</span>${p.name}</label>`)}</div>
+            <div class="checks">${projects.map(p => html`<label><input type="checkbox" name="project" value="${p.id}" ${projectSet.has(p.id) ? 'checked' : ''} ${lockOwn ? 'disabled' : ''}><span class="mono muted">${p.code}</span>${p.name}</label>`)}</div>
             <span class="hint" id="proj-hint"></span></div>
         </fieldset>
 
@@ -139,7 +152,7 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
         <fieldset class="fieldset form int-only" ${ext ? 'hidden' : ''} id="sec-fs"><legend>Seções liberadas</legend>
           <span class="hint">Marque as seções que esta pessoa pode abrir. O que não estiver marcado some do menu e fica bloqueado. A própria tela do usuário (com o Planejamento da semana) e as tarefas atribuídas a ela sempre abrem.</span>
           ${SECTION_GROUPS.map(([g, list]) => html`<div class="sec-group"><div class="sub-label">${g}</div>
-            <div class="checks sec-checks">${list.map(([k, l, hint]) => html`<label><input type="checkbox" name="section" value="${k}" ${secSet.has(k) ? 'checked' : ''} ${!isAdminMe && !mySecs.has(k) && !secSet.has(k) ? 'disabled' : ''}>${l}<span class="muted" style="font-size:12px">${hint}</span></label>`)}</div></div>`)}
+            <div class="checks sec-checks">${list.map(([k, l, hint]) => html`<label><input type="checkbox" name="section" value="${k}" ${secSet.has(k) ? 'checked' : ''} ${lockOwn || (!isAdminMe && !mySecs.has(k) && !secSet.has(k)) ? 'disabled' : ''}>${l}<span class="muted" style="font-size:12px">${hint}</span></label>`)}</div></div>`)}
           <span class="hint">Contratos e Financeiro também liberam as tarefas das áreas restritas correspondentes — inclusive para administradores. Administradores mantêm sempre o Cadastro da Equipe.</span>
           <div class="field" style="max-width:420px"><label for="home">Tela de entrada</label>
             <select id="home" name="home">
@@ -157,7 +170,7 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
 
         <div class="form-error" hidden></div>
         <div class="form-actions">
-          <a class="btn btn-ghost" href="${editing ? `#/usuarios/${u.id}` : '#/usuarios'}">Cancelar</a>
+          <a class="btn btn-ghost" href="${fromCfg ? `#${CFG_BACK}` : editing ? `#/usuarios/${u.id}` : '#/usuarios'}">Cancelar</a>
           <button class="btn btn-primary" type="submit">${icon('check')}${editing ? 'Salvar' : 'Criar usuário'}</button>
         </div>
       </form>`,
@@ -241,7 +254,7 @@ export async function form({ params, query, state, navigate, reloadMeta }) {
           else id = (await api('/users', { method: 'POST', body: data })).id;
           await reloadMeta();
           toast(editing ? 'Usuário atualizado.' : 'Usuário criado.');
-          navigate((state.meta.can.sections || []).some(k => k === 'equipe' || k === 'cadastro_usuarios') ? '/equipe/cadastro' : '/usuarios');
+          navigate(fromCfg && state.meta.can.manage_settings ? CFG_BACK : (state.meta.can.sections || []).some(k => k === 'equipe' || k === 'cadastro_usuarios') ? '/equipe/cadastro' : '/usuarios');
         } catch (ex) {
           err.textContent = ex.message;
           err.hidden = false;

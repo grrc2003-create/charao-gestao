@@ -2,7 +2,7 @@
 import { all, one, run, tx } from '../db.js';
 import { impactOfAssignee } from './dependencies.js';
 import { badRequest, forbidden, notFound, str, oneOf, intOrNull } from '../lib/http.js';
-import { companyRestriction, visibleCompanies, sameCompanyOk, canSeeUser, canSeePersonalData, requireAdmin, teamIds, isAdmin, canCreateTaskIn, userHasProjectAccess, SECTIONS, sectionsOf, requireSection } from '../lib/permissions.js';
+import { companyRestriction, visibleCompanies, sameCompanyOk, canSeeUser, canSeePersonalData, requireAdmin, teamIds, isAdmin, canCreateTaskIn, canAccessProject, chosenCompanies, userHasProjectAccess, SECTIONS, sectionsOf, requireSection } from '../lib/permissions.js';
 import { hashPassword, verifyPassword, validatePasswordStrength, destroyUserSessions } from '../lib/auth.js';
 import { userStats, summarize, monthlyTrend, rescheduleContributors } from './metrics.js';
 import { listVisible, execWorkDays } from './tasks.js';
@@ -173,8 +173,55 @@ function requireCadastro(ctx, target = null, body = {}) {
   }
 }
 
+// Quem não é administrador só libera até o acesso que ele mesmo tem, e não muda o próprio acesso.
+// O que a pessoa já tinha é mantido. Devolve o corpo com os projetos que quem edita não enxerga preservados.
+const SCOPE_RANK = { proprias: 0, projetos: 1, total: 2 };
+const truthy = v => [true, 1, '1', 'on', 'true'].includes(v);
+function limitGrant(ctx, target, body) {
+  const me = ctx.user;
+  if (isAdmin(me)) return body;
+  const out = { ...body };
+  const had = new Set(target ? all('SELECT project_id FROM user_project_access WHERE user_id = ?', target.id).map(r => r.project_id) : []);
+  const sees = p => canAccessProject(me, p, ctx.projects);
+  if (body.project_ids !== undefined) {
+    const asked = (Array.isArray(body.project_ids) ? body.project_ids : []).map(intOrNull).filter(Boolean);
+    if (asked.some(p => !had.has(p) && !sees(p))) throw forbidden('Você só pode liberar projetos que você mesmo acessa.');
+    out.project_ids = [...new Set([...asked, ...[...had].filter(p => !sees(p))])];
+  }
+  const scope = body.access_scope || target?.access_scope || 'projetos';
+  const internal = !!readTotalInternal(body, target?.total_internal);
+  // Próprio acesso: só um administrador muda (os dados pessoais continuam editáveis)
+  if (target?.id === me.id) {
+    const secs = [...sectionsOf(target)].sort().join();
+    const changed = (body.role && body.role !== target.role) || scope !== target.access_scope || internal !== !!target.total_internal
+      || (Array.isArray(body.sections) && [...new Set(body.sections)].sort().join() !== secs)
+      || ['can_contracts', 'can_finance'].some(k => body[k] !== undefined && truthy(body[k]) !== !!target[k])
+      || (body.project_ids !== undefined && [...out.project_ids].sort().join() !== [...had].sort().join());
+    if (changed) throw forbidden('Somente um administrador altera o seu próprio acesso.');
+    return out;
+  }
+  if (scope in SCOPE_RANK && scope !== target?.access_scope && SCOPE_RANK[scope] > (target ? SCOPE_RANK[target.access_scope] : -1)
+    && (SCOPE_RANK[scope] > SCOPE_RANK[me.access_scope] || (scope === 'total' && chosenCompanies(me)))) {
+    throw forbidden('Você não pode liberar um acesso maior que o seu.');
+  }
+  if (scope === 'total' && internal && !(target?.access_scope === 'total' && target.total_internal) && !me.total_internal) {
+    throw forbidden('Você não pode liberar os projetos internos: o seu acesso não inclui eles.');
+  }
+  // Contratos/Financeiro e seções que viriam junto com a troca de perfil
+  if (!Array.isArray(body.sections)) {
+    const mine = sectionsOf(me);
+    const flag = k => (body[k] === undefined ? target?.[k] : truthy(body[k]) ? 1 : 0);
+    const base = target || { role: body.role, sections: '[]', is_external: 0 };
+    const after = sectionsOf({ ...base, role: body.role && body.role !== 'terceirizado' ? body.role : base.role, can_contracts: flag('can_contracts'), can_finance: flag('can_finance') });
+    const before = target ? sectionsOf(target) : new Set();
+    if ([...after].some(s => !mine.has(s) && !before.has(s))) throw forbidden('Você só pode liberar as seções que você mesmo tem.');
+  }
+  return out;
+}
+
 export function createUser(ctx, body, ip) {
   requireCadastro(ctx, null, body);
+  body = limitGrant(ctx, null, body);
   if (body.role === 'terceirizado') {
     const { d, projectIds } = readExternalBody(body);
     if (d.login_enabled) validatePasswordStrength(body.password);
@@ -214,6 +261,7 @@ export function updateUser(ctx, id, body, ip) {
   requireCadastro(ctx, one('SELECT * FROM users WHERE id = ?', id), body);
   const u = one('SELECT * FROM users WHERE id = ?', id);
   if (!u) throw notFound('Usuário não encontrado.');
+  body = limitGrant(ctx, u, body);
   if (u.is_external) { const r = updateExternal(ctx, u, body, ip); applyUserCompany(u.id, body, { only: companyRestriction(ctx), allowed: visibleCompanies(ctx) }); applyVisibleCompanies(ctx, u.id, body, ip); return r; }
   if (body.role === 'terceirizado') throw badRequest('Um usuário interno não pode ser convertido em terceirizado. Cadastre um novo terceirizado.');
   if (body.manager_id && one('SELECT is_external FROM users WHERE id = ?', intOrNull(body.manager_id))?.is_external) throw badRequest('Um terceirizado não pode ser gestor de outro usuário.');
@@ -246,7 +294,9 @@ export function updateUser(ctx, id, body, ip) {
       audit(ctx.user.id, 'user', id, 'Acesso ao sistema liberado', { email: d.email }, ip);
     }
     const finChanged = !!u.can_finance !== !!newFin;
-    const secChanged = secGiven && (u.sections || JSON.stringify([...sectionsOf(u)])) !== newSec;
+    // Compara sem depender da ordem: salvar sem mudar as seções não encerra a sessão da pessoa
+    const secKey = list => [...new Set(list)].sort().join();
+    const secChanged = secGiven && secKey(sectionsOf(u)) !== secKey(sectionsOf({ ...u, role: d.role, sections: newSec, can_contracts: newCt, can_finance: newFin }));
     const ctChanged = finChanged || secChanged || !!u.can_contracts !== !!newCt;
     const before = all('SELECT project_id FROM user_project_access WHERE user_id = ?', id).map(r => r.project_id).sort();
     if (body.project_ids !== undefined) {

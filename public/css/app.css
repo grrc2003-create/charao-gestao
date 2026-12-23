@@ -5627,3 +5627,12 @@ button.kpx-sum:hover { border-color: var(--line); background: var(--bg-soft, #F4
 .ev-goal b { color: #A8430B; font-size: 13.5px; }
 .ev-goal.is-none { border-left-color: var(--line-strong); background: transparent; }
 .ev-goal.is-none b { color: var(--muted); }
+.org-tag.ac-grant { background: #FBEDE4; color: #A8430B; border-color: #F0CDB6; }
+.ac-bar { display: flex; gap: 10px; flex-wrap: wrap; }
+.ac-bar input { flex: 1 1 220px; min-width: 0; }
+@media (max-width: 640px) {
+  #access-card .row-link { flex-wrap: wrap; row-gap: 6px; }
+  #access-card .row-link .grow { flex: 1 1 60%; min-width: 0; }
+  #access-card .tm-pills { order: 3; flex: 1 0 100%; justify-content: flex-start; padding-left: 40px; }
+}
+.segmented label:has(input:disabled:not(:checked)) { opacity: .5; cursor: not-allowed; }

@@ -1708,6 +1708,34 @@ async function main() {
   ok((await cuRic('POST', '/users', { name: 'Adm', email: 'adm2@charao.eng.br', role: 'admin', password: 'Senha!2026x' })).status === 403, 'quem não é administrador não cria administrador');
   ok((await cuRic('POST', '/users', { name: 'Y', email: 'y2@charao.eng.br', role: 'colaborador', password: 'Senha!2026x', sections: ['auditoria'] })).status === 403, 'só libera seções que ele mesmo tem');
   ok((await cuRic('PUT', `/users/${kAnaId}`, { name: 'Ana' })).status === 403, 'quem não é administrador não edita administrador');
+  // Quem não é administrador libera só até o próprio acesso
+  {
+    const pj = (await cuAna('GET', '/projects')).data.map(p => p.id);
+    const mk = async (name, email, extra) => (await cuAna('POST', '/users', { name, email, password: 'Senha!2026x', ...extra })).data.id;
+    const secs = ['dashboard', 'projetos', 'tarefas', 'usuarios', 'cadastro_usuarios'];
+    const lcId = await mk('Coord Limite', 'coord.limite@teste.com', { role: 'coordenador', access_scope: 'projetos', project_ids: [pj[0]], sections: secs });
+    const alvo = await mk('Alvo Limite', 'alvo.limite@teste.com', { role: 'colaborador', access_scope: 'projetos', project_ids: [pj[1]], sections: ['tarefas'] });
+    const tot = await mk('Total Limite', 'total.limite@teste.com', { role: 'colaborador', access_scope: 'total', sections: ['tarefas'] });
+    const lc = await login('coord.limite@teste.com', 'Senha!2026x');
+    const st = async (id, b) => (await lc('PUT', `/users/${id}`, b)).status;
+    const see = async id => (await cuAna('GET', `/users/${id}`)).data.user;
+    ok(await st(lcId, { access_scope: 'total' }) === 403 && await st(lcId, { project_ids: [pj[0], pj[1]] }) === 403 && await st(lcId, { role: 'gestor' }) === 403
+      && await st(lcId, { sections: ['dashboard', 'cadastro_usuarios'] }) === 403 && await st(lcId, { can_finance: 1 }) === 403 && (await see(lcId)).access_scope === 'projetos', 'não altera o próprio acesso');
+    ok(await st(lcId, { ...(await lc('GET', `/users/${lcId}`)).data.user, sections: [...secs].reverse(), phone: '51 0000-0000' }) === 200 && (await see(lcId)).phone === '51 0000-0000' && (await lc('GET', '/meta')).status === 200, 'continua editando os próprios dados pessoais');
+    ok(await st(alvo, { access_scope: 'total' }) === 403, 'não dá acesso total sem ter');
+    ok(await st(alvo, { project_ids: [pj[2]] }) === 403, 'não libera projeto que não acessa');
+    ok(await st(alvo, { can_finance: 1 }) === 403 && await st(alvo, { can_contracts: true }) === 403, 'não libera Contratos/Financeiro por fora das seções');
+    ok(await st(alvo, { project_ids: [pj[0]] }) === 200 && [...(await see(alvo)).project_ids].sort().join() === [pj[0], pj[1]].sort().join(), 'libera projeto que acessa e mantém o que a pessoa já tinha');
+    ok(await st(alvo, { project_ids: [] }) === 200 && (await see(alvo)).project_ids.join() === String(pj[1]), 'retira só os projetos que enxerga');
+    ok(await st(tot, { phone: '51 1111-1111' }) === 200 && (await see(tot)).access_scope === 'total', 'quem já tinha acesso total continua com ele');
+    ok((await lc('POST', '/users', { name: 'Z', email: 'z.limite@teste.com', role: 'colaborador', access_scope: 'total', password: 'Senha!2026x', sections: ['tarefas'] })).status === 403
+      && (await lc('POST', '/users', { name: 'Z', email: 'z.limite@teste.com', role: 'colaborador', can_finance: 1, password: 'Senha!2026x' })).status === 403
+      && (await lc('POST', '/users', { name: 'Z', email: 'z.limite@teste.com', role: 'terceirizado', manager_id: lcId, project_ids: [pj[1]] })).status === 403, 'cadastro novo segue os mesmos limites');
+    await cuAna('PUT', `/users/${lcId}`, { access_scope: 'total', total_internal: 0 });
+    const lc2 = await login('coord.limite@teste.com', 'Senha!2026x');
+    ok((await lc2('PUT', `/users/${alvo}`, { access_scope: 'total', total_internal: 1 })).status === 403 && (await lc2('PUT', `/users/${alvo}`, { access_scope: 'total', total_internal: 0 })).status === 200, 'acesso total só sem os internos quando ele mesmo não tem os internos');
+    for (const id of [lcId, alvo, tot]) ok((await cuAna('DELETE', `/users/${id}`)).status === 200, 'pessoa de teste removida');
+  }
 
   // ---------- Registros do projeto ----------
   console.log('Registros do projeto');

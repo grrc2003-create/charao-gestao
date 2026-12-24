@@ -3203,6 +3203,8 @@ async function main() {
   const fcOvA = (await fcAna('GET', '/field/sheets?obra=2')).data.overview;
   ok(fcOvA.length === 1 && fcOvA[0].id === 2 && typeof fcOvA[0].total === 'number' && typeof fcOvA[0].pending === 'number', 'resumo da obra com valores para a seção Folha de Campo');
   const fcDays = { '2026-09-07': 1, '2026-09-08': 1, '2026-09-09': 1, '2026-09-10': 1, '2026-09-11': 1 };
+  const fcNew = (await fcJul('PUT', `/field/sheets/${fcS.id}`, { people: [{ worker_id: fcP.id, days: fcDays, service: 'Serviço digitado teste' }] })).data;
+  ok(fcNew.people[0].service === 'Serviço digitado teste' && fcNew.services.includes('Serviço digitado teste'), 'serviço digitado (fora da lista) é gravado e entra na lista da obra');
   const fcJs = (await fcJul('PUT', `/field/sheets/${fcS.id}`, { activities: 'Atividade teste', people: [
     { worker_id: fcP.id, days: fcDays, service: 'Alvenaria' },
     { worker_id: fcH.id, days: { ...fcDays, '2026-09-11': 0.5 }, service: 'Alvenaria', client_paid: 999 }],

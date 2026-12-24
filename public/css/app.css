@@ -5742,3 +5742,7 @@ button.kpx-sum:hover { border-color: var(--line); background: var(--bg-soft, #F4
 .wk-leg i { width: 10px; height: 10px; border-radius: 3px; }
 .wk-note { margin: 0; font-size: 12px; color: var(--muted); }
 @media (min-width: 720px) { .wk-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* Folha de campo: serviço escolhido na lista ou digitado */
+.fc-svc { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; align-items: start; min-width: 0; }
+.fc-svc label[hidden] { display: none; }

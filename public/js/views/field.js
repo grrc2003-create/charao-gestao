@@ -1035,7 +1035,6 @@ export async function view({ params, navigate, render }) {
         ${s.payment ? html`<p class="card-body fp-state">${icon('wallet')}No Financeiro: <b>${money(s.payment.amount)}</b> · vence ${fmtDate(s.payment.due_date)} · ${s.payment.status === 'paga' ? html`<span class="fc-pay fc-pay-ok">Pago</span>` : html`<span class="fc-pay">A pagar</span>`}</p>` : ''}
         <ul class="fp-list" id="fc-pay"></ul>${addBar}</section>` : ''}
       ${s.labor ? sheetLaborCard(s) : ''}
-      <datalist id="fc-services">${s.services.map(x => html`<option value="${x}">`)}</datalist>
       ${!mny ? html`<section class="card section">
         <div class="card-head"><h2>${icon('users')}Mão de obra própria</h2><span class="sub">${st.people.length}</span></div>
         ${st.people.length ? html`<ul class="fc-plist">${st.people.map(personRow)}</ul>` : html`<p class="muted card-body">Nenhuma pessoa nesta folha.</p>`}
@@ -1166,6 +1165,9 @@ export async function view({ params, navigate, render }) {
         const isNew = !cur;
         const e = cur ? { ...cur, days: { ...cur.days } } : { worker_id: workerId, name: base.name, role: base.role, rate: base.rate ?? base.daily_rate ?? 0, days: {}, service: '' };
         let remove = false;
+        // Serviço: escolhido na lista da obra ou digitado (o novo passa a aparecer na lista)
+        const NEW_SVC = '__novo__';
+        const svcList = [...new Set([...s.services, ...st.people.map(x => x.service), e.service].filter(Boolean))];
         const done = sheet({
           title: e.name,
           wide: true,
@@ -1173,7 +1175,9 @@ export async function view({ params, navigate, render }) {
             <div id="pd-days">${dayChips(e)}</div>
             ${edit ? html`<div class="fc-pd-acts"><button type="button" class="btn btn-ghost btn-sm" id="pd-wk">Marcar seg a sex</button><button type="button" class="btn btn-ghost btn-sm" id="pd-clr">Limpar dias</button></div>` : ''}
             <div class="fc-pf">
-              <label>Apropriar (serviço)<input type="text" list="fc-services" name="service" value="${e.service || ''}" ${dis} placeholder="Ex.: Demolição"></label>
+              <div class="fc-svc"><label>Apropriar (serviço)<select id="pd-svc" ${dis}><option value="">Sem apropriação</option>
+                ${svcList.map(x => html`<option value="${x}" ${x === e.service ? 'selected' : ''}>${x}</option>`)}<option value="${NEW_SVC}">+ Outro serviço (digitar)…</option></select></label>
+                <label id="pd-svc-new" hidden>Nome do serviço<input type="text" name="service_new" maxlength="120" autocomplete="off" placeholder="Ex.: Demolição"><small class="hint">Fica na lista desta obra para as próximas folhas.</small></label></div>
               ${mny ? html`<label>Pago pelo cliente<input type="number" step="0.01" min="0" name="client_paid" value="${e.client_paid || ''}" ${dis}></label>
                 <label>Ajuste (±)<input type="number" step="0.01" name="adjust" value="${e.adjust || ''}" ${dis} placeholder="desconto / adiantamento"></label>
                 <label>Motivo do ajuste<input type="text" name="adjust_note" value="${e.adjust_note || ''}" ${dis}></label>` : ''}
@@ -1183,7 +1187,12 @@ export async function view({ params, navigate, render }) {
           submitLabel: !edit ? 'Fechar' : isNew ? 'Incluir na folha' : 'Salvar',
           async onSubmit(f) {
             if (!edit) return true;
-            Object.assign(e, { service: f.service }, mny ? { client_paid: f.client_paid, adjust: f.adjust, adjust_note: f.adjust_note } : {});
+            const pick = document.getElementById('pd-svc').value;
+            const typed = (f.service_new || '').replace(/\s+/g, ' ').trim();
+            if (pick === NEW_SVC && !typed) throw new Error('Digite o nome do serviço ou escolha um da lista.');
+            // Já existe com outra grafia de maiúsculas: usa o da lista, para não separar o custo em dois
+            const service = pick === NEW_SVC ? svcList.find(x => x.toLowerCase() === typed.toLowerCase()) || typed : pick;
+            Object.assign(e, { service }, mny ? { client_paid: f.client_paid, adjust: f.adjust, adjust_note: f.adjust_note } : {});
             const b = body();
             const row = { worker_id: e.worker_id, days: e.days, service: e.service, client_paid: e.client_paid, adjust: e.adjust, adjust_note: e.adjust_note };
             b.people = isNew ? [...b.people, row] : b.people.map(x => (x.worker_id === e.worker_id ? row : x));
@@ -1193,6 +1202,11 @@ export async function view({ params, navigate, render }) {
         });
         const box = document.getElementById('pd-days');
         const form = box?.closest('form');
+        document.getElementById('pd-svc')?.addEventListener('change', ev => {
+          const nw = document.getElementById('pd-svc-new');
+          nw.hidden = ev.target.value !== NEW_SVC;
+          if (!nw.hidden) nw.querySelector('input').focus();
+        });
         const paint = () => {
           box.querySelectorAll('.fc-day').forEach(c => { const q = Number(e.days[c.dataset.day]) || 0; c.classList.toggle('q1', q === 1); c.classList.toggle('qh', q === 0.5); c.querySelector('b').textContent = qLabel(q); });
           document.getElementById('pd-calc').innerHTML = personCalc(e).toString();

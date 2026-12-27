@@ -4951,19 +4951,74 @@ async function main() {
   }
 
   {
+    console.log('Desvio pelo cliente');
+    const ka = await login('ana@charao.eng.br');
+    const kr = await login('ricardo@charao.eng.br');
+    const rs = (await ka('GET', '/settings/reasons?all=1')).data;
+    const cli = rs.find(r => r.by_client && r.active), own = rs.find(r => !r.by_client && r.active && !/outro/i.test(r.name));
+    ok(cli && /cliente/i.test(cli.name) && own, 'justificativa que cita o cliente já vem marcada');
+    const pid = (await kr('POST', '/projects', { name: 'Obra Cliente', status: 'em_andamento', client: 'Cliente Z' })).data.id;
+    const day = n => { const d = new Date(Date.now() + n * 86400e3); return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(d); };
+    const mk = async (title, due) => (await kr('POST', '/tasks', { project_id: pid, title, description: title, assignee_id: 2, due_date: due })).data.id;
+    const move = (id, due, r) => kr('POST', `/tasks/${id}/reschedule`, { due_date: due, reason_id: r.id, note: 'Teste' });
+    const get = async id => (await kr('GET', `/tasks/${id}`)).data;
+    // Vencida e adiada pelo cliente 4 vezes: neutra
+    const a = await mk('Cliente atrasou', day(-20));
+    for (const n of [3, 6, 9, 12]) await move(a, day(n), cli);
+    let t = await get(a);
+    ok(t.reschedules[0].kind === 'cliente' && !t.reschedules_corrective && !t.reschedules_preventive && t.late_episodes === 0 && !t.ever_late && !t.chronic && t.days_added === 0, 'adiada pelo cliente depois de vencida: sem atraso, corretiva nem crônica', t);
+    ok(t.reschedule_count === 4 && t.client_reschedules === 4 && t.client_days === 32 && t.original_due === day(-20) && t.base_due === day(12), 'fica no histórico, com os dias do cliente', t);
+    // Mista: a pessoa pediu 5 dias, o cliente 10; entregue no prazo vigente
+    const b = await mk('Mista', day(-14));
+    await move(b, day(-9), own); await move(b, day(1), cli);
+    t = await get(b);
+    ok(t.base_due === day(-4) && t.reschedules_corrective === 1 && t.client_days === 10 && t.days_added === 5, 'mista: só o que é da pessoa conta', t);
+    await kr('POST', `/tasks/${b}/actions/conclude`, SD);
+    // Só do cliente e entregue: no prazo também contra o original
+    const c = await mk('Entregue após cliente', day(-10));
+    await move(c, day(2), cli);
+    await kr('POST', `/tasks/${c}/actions/conclude`, SD);
+    t = await get(c);
+    ok(t.delivered && t.on_time === true && t.on_time_original === true, 'entregue no prazo dado pelo cliente: pontual também contra o original', t);
+    // Prazo do cliente vencido: aí o atraso é da pessoa
+    const e = await mk('Atrasou depois do cliente', day(-15));
+    await move(e, day(-3), cli);
+    t = await get(e);
+    ok(t.eff_status === 'atrasada' && t.late_episodes === 1 && t.days_late === 3, 'passou do prazo dado pelo cliente: conta o atraso', t);
+    const s = (await kr('GET', `/projects/${pid}`)).data.summary;
+    ok(s.with_due === 4 && s.client_tasks === 4 && s.client_days === 32 + 10 + 12 + 12 && s.rescheduled === 1 && s.reschedules === 1 && s.chronic === 0 && s.ever_late === 2, 'resumo da obra: desvio do cliente à parte', s);
+    const det = (await kr('GET', `/deadlines/tasks?scope=projeto&id=${pid}&ver=cliente`)).data;
+    ok(det.items.length === 4 && det.items.every(i => i.reasons.some(r => r.code === 'cliente')), 'lista das tarefas adiadas pelo cliente', det);
+    ok((await ka('GET', `/tasks?project=${pid}&due=cliente`)).data.length === 4, 'filtro "Adiadas pelo cliente"');
+    const k = (await ka('GET', '/kpis?periodo=mes')).data;
+    const ob = k.projects.find(p => p.id === pid);
+    ok(ob.ind.client.tasks === 4 && ob.ind.client.value === 100 && ob.ind.client.days === 66 && ob.ind.client.status === 'critico', 'obra: indicador com % e dias', ob.ind.client);
+    ok(k.board.find(x => x.key === 'client').tasks >= 4 && k.board.find(x => x.key === 'client').history.length === 6, 'empresa: indicador com evolução');
+    const rep = (await ka('GET', `/reports?type=projeto&id=${pid}&level=detalhado`)).data;
+    ok(rep.reschedules.tasks.find(x => x.id === a).entries.every(x => x.kind === 'cliente'), 'relatório identifica o adiamento do cliente');
+    const evo = (await ka('GET', `/evolution?scope=projeto&id=${pid}`)).data;
+    ok(evo.overall.series.resched.at(-1) === 25, 'gráfico Evolução: só a repactuação da pessoa', evo.overall?.series?.resched);
+    // Marca em Configurações: vale para os próximos; o que já foi registrado não muda
+    ok((await ka('PUT', '/settings/reasons', { reasons: rs.map(({ by_client, ...r }) => r) })).data.find(r => r.id === cli.id).by_client === 1, 'salvar sem informar a marca mantém como estava');
+    await ka('PUT', '/settings/reasons', { reasons: rs.map(r => (r.id === cli.id ? { ...r, by_client: false } : r)) });
+    ok((await get(a)).client_reschedules === 4 && (await ka('GET', '/settings/reasons')).data.find(r => r.id === cli.id).by_client === 0, 'desmarcar não altera o histórico');
+    await ka('PUT', '/settings/reasons', { reasons: rs });
+  }
+
+  {
     console.log('Metas dos indicadores');
     const ka = await login('ana@charao.eng.br');
     const kr = await login('ricardo@charao.eng.br');
     const km = await login('marcos@charao.eng.br');
     const all3 = (await ka('GET', '/kpis?periodo=3m')).data;
-    ok(all3.admin === true && Array.isArray(all3.people) && Array.isArray(all3.projects) && all3.board?.length === 5, 'administrador vê o quadro da empresa, pessoas e obras');
+    ok(all3.admin === true && Array.isArray(all3.people) && Array.isArray(all3.projects) && all3.board?.length === 6, 'administrador vê o quadro da empresa, pessoas e obras');
     const g = Object.fromEntries(all3.goals.map(x => [x.key, x]));
     ok(g.ontime.meta === 90 && g.ontime.crit === 70 && g.late.dir === 'max' && g.deliveries.meta === 8, 'metas padrão sugeridas');
     const stOk = (gg, c) => c.status === (c.value === null ? 'sem_dados' : gg.dir === 'min' ? (c.value >= gg.meta ? 'meta' : c.value < gg.crit ? 'critico' : 'atencao') : (c.value <= gg.meta ? 'meta' : c.value > gg.crit ? 'critico' : 'atencao'));
     ok([...all3.people, ...all3.projects].every(r => Object.entries(r.ind).every(([k, c]) => stOk(g[k], c))), 'situação segue a meta e o limite crítico');
     ok(all3.people.every(r => Object.values(r.ind).every(c => c.base >= 3 || c.value === null)), 'com menos de 3 itens fica sem dados');
     ok(all3.people.every(r => r.hits === Object.values(r.ind).filter(c => c.status === 'meta').length && r.of === Object.values(r.ind).filter(c => c.status !== 'sem_dados').length), 'metas atingidas: x de y');
-    ok(all3.people.every(r => !('progress' in r.ind)) && all3.projects.every(r => !('record' in r.ind) && 'progress' in r.ind), 'pessoas e obras têm os indicadores certos');
+    ok(all3.people.every(r => !('progress' in r.ind)) && all3.projects.every(r => !('record' in r.ind) && 'progress' in r.ind && 'client' in r.ind) && all3.people.every(r => !('client' in r.ind)) && !('client' in all3.me.ind), 'pessoas e obras têm os indicadores certos');
     ok(all3.board.filter(b => b.key !== 'progress').every(b => b.history?.length === 6 && b.history.at(-1).month === new Date().toISOString().slice(0, 7))
       && all3.me.history.ontime.length === 6, 'evolução dos últimos 6 meses em cada meta (empresa e pessoa)');
     const evg = (await ka('GET', '/evolution?scope=empresa')).data.goals;

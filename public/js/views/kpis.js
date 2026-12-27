@@ -66,6 +66,7 @@ function goalCard(g, c, { hist = null, prev, people = null, projects = null } = 
     <header class="gc-head"><span class="gc-title">${g.label}</span></header>
     <div class="gc-value"><b>${val(g, c?.value)}</b>${pill(st)}${prev !== undefined ? trend(g, c?.value, prev) : ''}</div>
     <div class="gc-meta">Meta ${metaTxt(g)} <span>· crítico ${critTxt(g)}</span></div>
+    ${g.key === 'client' && c?.value !== null && c?.value !== undefined ? html`<div class="gc-note">${c.hint}</div>` : ''}
     ${g.key === 'progress' ? html`<div class="gc-spark is-empty">${c?.hint || ''}</div>` : spark(g, hist)}
     ${people || projects ? html`<footer class="gc-foot">${inGoal(people, 'pessoas na meta')}${inGoal(projects, 'obras na meta')}</footer>` : ''}
   </article>`;
@@ -116,7 +117,7 @@ export function projectsMap(d) {
 
 export const method = d => html`<details class="kpx-method"><summary>${icon('info')} Como os indicadores são calculados</summary>
   <p>Entram as tarefas entregues no período (pela data de entrega) e as não entregues com prazo original no período; as atrasadas agora sempre entram. Tarefas sem prazo, de obras não iniciadas e canceladas ficam de fora. Cada item de check-list conta como uma subtarefa. Com menos de ${d.min_base} itens, o indicador fica "Sem dados".</p>
-  <p><b>Cumprimento do prazo:</b> entregas no prazo sobre (entregas + atrasadas em aberto) — por isso é diferente de "Entregas feitas no prazo", que olha só o que já foi entregue. <b>Tarefas que atrasaram:</b> % das tarefas com prazo que atrasaram ao menos uma vez. <b>Registro em dia:</b> % das conclusões registradas no dia em que aconteceram. <b>Entregas por mês:</b> média mensal (na empresa, por pessoa com tarefas no período). <b>Avanço da obra × esperado:</b> % concluído sobre o % esperado para hoje pelas datas da obra.</p>
+  <p><b>Cumprimento do prazo:</b> entregas no prazo sobre (entregas + atrasadas em aberto) — por isso é diferente de "Entregas feitas no prazo", que olha só o que já foi entregue. <b>Tarefas que atrasaram:</b> % das tarefas com prazo que atrasaram ao menos uma vez. <b>Registro em dia:</b> % das conclusões registradas no dia em que aconteceram. <b>Entregas por mês:</b> média mensal (na empresa, por pessoa com tarefas no período). <b>Avanço da obra × esperado:</b> % concluído sobre o % esperado para hoje pelas datas da obra. <b>Desvio pelo cliente:</b> % das tarefas que o cliente adiou no período (pelo dia do reagendamento) e quantos dias acrescentou. Essas mudanças não contam contra a pessoa: o prazo original dela anda junto.</p>
   <p>Na meta: atingiu a meta. Atenção: entre a meta e o limite crítico. Crítico: passou do limite. O administrador define as metas em Configurações → Metas. Salários, folha, férias e ausências não entram.</p></details>`;
 
 export const loadKpis = (period, empresa = '', { onlyMe = false } = {}) => api('/kpis', { query: { periodo: period, empresa, so: onlyMe ? 'eu' : '' } });

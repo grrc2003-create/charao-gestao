@@ -656,15 +656,18 @@ label.action-tile, label.add-thumb, label.attach-opt { cursor: pointer; -webkit-
 
 /* Configurações: justificativas de reagendamento */
 .reason-item { grid-template-columns: auto 1fr auto auto auto; }
+.reason-item:has(.reason-client) { grid-template-columns: auto 1fr auto auto auto auto; }
 .reason-item.is-inactive input[type=text] { color: var(--muted); background: var(--navy-50); text-decoration: line-through; }
 .reason-active { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
 .reason-active input { width: 17px; height: 17px; accent-color: var(--navy); }
 @media (max-width: 560px) {
   .reason-item { grid-template-columns: auto 1fr auto; grid-template-areas: "mv txt rm" "mv act cnt"; row-gap: 4px; }
+  .reason-item:has(.reason-client) { grid-template-columns: auto auto 1fr auto; grid-template-areas: "mv txt txt rm" "mv act cli cnt"; column-gap: 10px; }
   .reason-item .stage-move { grid-area: mv; }
   .reason-item input[type=text] { grid-area: txt; }
   .reason-item [data-rm] { grid-area: rm; }
   .reason-item .reason-active { grid-area: act; }
+  .reason-item .reason-client { grid-area: cli; }
   .reason-item .stage-count { grid-area: cnt; display: inline; }
 }
 
@@ -679,7 +682,8 @@ label.action-tile, label.add-thumb, label.attach-opt { cursor: pointer; -webkit-
 .resched-list .who { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
 /* Prazos e repactuação */
-@media (min-width: 1100px) { .kpis.kpis-dl { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .kpis.kpis-dl { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1360px) { .kpis.kpis-dl { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
 .kpi-label .signal { margin-left: auto; }
 .signal { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 700; padding: 0 6px; border-radius: 99px; white-space: nowrap; line-height: 1.6; }
 .signal i { font-style: normal; font-size: 9px; }
@@ -705,6 +709,10 @@ table.data.dl-table td.num, table.data.dl-table th.num { text-align: right; whit
 .kind-tag { font-size: 11px; font-weight: 700; border-radius: 5px; padding: 0 6px; white-space: nowrap; }
 .kind-preventiva { color: #1F6B41; background: var(--st-concluida-bg); border: 1px solid #B7DCC6; }
 .kind-corretiva { color: #9E2B20; background: var(--st-atrasada-bg); border: 1px solid #F0C3BD; }
+.kind-cliente { color: #1F4E79; background: #E6EFF7; border: 1px solid #B9D0E4; }
+.resched-client { display: block; margin-top: 6px; padding: 8px 10px; border-radius: 8px; font-size: 13px; line-height: 1.4; color: #1F4E79; background: #E6EFF7; border: 1px solid #B9D0E4; }
+.resched-client[hidden] { display: none; }
+.gc-note { font-size: 12px; line-height: 1.35; color: var(--ink-2); }
 .resched-badge.is-chronic { color: #fff; background: #A8430C; border-color: #A8430C; }
 .late-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 700; color: #9E2B20; background: var(--st-atrasada-bg);
   border: 1px solid #F0C3BD; border-radius: 5px; padding: 0 5px; white-space: nowrap; font-style: normal; }
@@ -4174,6 +4182,7 @@ a.qt-kpi:hover { transform: translateY(-1px); box-shadow: 0 0 0 2px var(--q) ins
 .kpis-dl .kpi-sig { position: absolute; top: 8px; right: 8px; line-height: 1; letter-spacing: 0; }
 .kpis-dl .kpi-sig .signal { font-size: 9.5px; padding: 0 5px; font-weight: 700; }
 .kpis-dl .kpi-foot { font-size: 11px; line-height: 1.35; margin-top: 1px; }
+@media (max-width: 640px) { .kpis-dl .kpi:last-child:nth-child(odd) { grid-column: 1 / -1; } }
 
 /* ---------- Lista Mestra de projetos ---------- */
 .ml-kpis { margin-bottom: 14px; }
@@ -5582,7 +5591,6 @@ button.kpx-sum:hover { border-color: var(--line); background: var(--bg-soft, #F4
 }
 @media (max-width: 380px) { .gc-grid { grid-template-columns: 1fr; } }
 @media (min-width: 900px) { .gc-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (min-width: 1400px) { .gc-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .gc-value { flex-wrap: wrap; row-gap: 4px; }
 .gc-value .gl-pill { align-self: center; }
 .gl-list .gl-who { display: grid; gap: 2px; color: inherit; text-decoration: none; }

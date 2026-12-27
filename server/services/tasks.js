@@ -65,8 +65,8 @@ function reschedulesByTask(taskIds) {
   const m = new Map();
   if (!taskIds.length) return m;
   const rows = taskIds.length > 500
-    ? all('SELECT task_id, old_due, new_due, created_at FROM task_reschedules ORDER BY id')
-    : all(`SELECT task_id, old_due, new_due, created_at FROM task_reschedules WHERE task_id IN (${taskIds.map(() => '?').join(',')}) ORDER BY id`, ...taskIds);
+    ? all('SELECT task_id, old_due, new_due, by_client, created_at FROM task_reschedules ORDER BY id')
+    : all(`SELECT task_id, old_due, new_due, by_client, created_at FROM task_reschedules WHERE task_id IN (${taskIds.map(() => '?').join(',')}) ORDER BY id`, ...taskIds);
   for (const r of rows) {
     if (!m.has(r.task_id)) m.set(r.task_id, []);
     m.get(r.task_id).push(r);
@@ -125,7 +125,7 @@ export const checklistMaxDue = taskId => one('SELECT MAX(due_date) AS d FROM che
 // (só as datas preenchidas das subtarefas não canceladas contam)
 export const subtasksMaxDue = taskId => one('SELECT MAX(due_date) AS d FROM tasks WHERE parent_id = ? AND cancelled_at IS NULL AND due_date IS NOT NULL', taskId)?.d || null;
 export const subtasksMinStart = taskId => one('SELECT MIN(start_date) AS d FROM tasks WHERE parent_id = ? AND cancelled_at IS NULL AND start_date IS NOT NULL', taskId)?.d || null;
-export function syncParentDue(parentId, userId, causeCode = null, { extendOnly = false, note = null } = {}) {
+export function syncParentDue(parentId, userId, causeCode = null, { extendOnly = false, note = null, byClient = false } = {}) {
   if (!parentId) return;
   const p = one('SELECT * FROM tasks WHERE id = ?', parentId);
   if (!p || p.cancelled_at || p.status === 'concluida') return;
@@ -144,7 +144,7 @@ export function syncParentDue(parentId, userId, causeCode = null, { extendOnly =
   // Término estendido: as sucessoras da tarefa principal são empurradas (sem penalizá-las)
   if (p.due_date && due > p.due_date) {
     applyShift({ userId, projectId: p.project_id, cause: { taskId: parentId, code: p.code, title: p.title }, kind: 'reagendamento',
-      causeOldDue: p.due_date, causeNewDue: due, sources: [{ key: `t:${parentId}`, finish: due }], projectEndBefore: endBefore });
+      causeOldDue: p.due_date, causeNewDue: due, sources: [{ key: `t:${parentId}`, finish: due }], projectEndBefore: endBefore, byClient });
   }
 }
 
@@ -347,7 +347,7 @@ export function getTask(ctx, id) {
   const subRs = reschedulesByTask(subRows.filter(s => s.reschedule_count).map(s => s.id));
   const subtasks = subRows.map(s => decorate(s, ref, subRs.get(s.id) || [], chronicMin));
   const parent = t.parent_id ? one(`${BASE_SQL} WHERE t.id = ?`, t.parent_id) : null;
-  const reschedules = all(`SELECT r.id, r.old_due, r.new_due, r.reason_name, r.note, r.created_at, u.name AS user_name
+  const reschedules = all(`SELECT r.id, r.old_due, r.new_due, r.reason_name, r.by_client, r.note, r.created_at, u.name AS user_name
     FROM task_reschedules r LEFT JOIN users u ON u.id = r.user_id WHERE r.task_id = ? ORDER BY r.id`, id);
   // Cada reagendamento marcado como preventivo ou corretivo
   const { reschedule_entries: entries, ...dec } = decorate(t, ref, reschedules, chronicMin);
@@ -624,16 +624,16 @@ export function updateTask(ctx, id, body, { trusted = false } = {}) {
     if (resp) saveCoAssignees(id, resp.co_ids, ctx.user.id);
     if (reschedule) {
       const n = one('SELECT COUNT(*) AS n FROM task_reschedules WHERE task_id = ?', id).n + 1;
-      run(`INSERT INTO task_reschedules (task_id, old_due, new_due, reason_id, reason_name, note, user_id, created_at) VALUES (?,?,?,?,?,?,?,?)`,
-        id, reschedule.old, reschedule.new, reschedule.reason.id, reschedule.reason.name, reschedule.note, ctx.user.id, nowIso());
+      run(`INSERT INTO task_reschedules (task_id, old_due, new_due, reason_id, reason_name, by_client, note, user_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+        id, reschedule.old, reschedule.new, reschedule.reason.id, reschedule.reason.name, reschedule.reason.by_client, reschedule.note, ctx.user.id, nowIso());
       taskHistory(id, ctx.user.id, `Prazo reagendado (${n}º reagendamento)`,
-        `${fmtDate(reschedule.old)} → ${fmtDate(reschedule.new)} · Justificativa: ${reschedule.reason.name}${reschedule.note ? ` · ${reschedule.note}` : ''}`);
+        `${fmtDate(reschedule.old)} → ${fmtDate(reschedule.new)} · Justificativa: ${reschedule.reason.name}${reschedule.note ? ` · ${reschedule.note}` : ''}${reschedule.reason.by_client ? ' · adiada pelo cliente: não pesa nos indicadores da pessoa' : ''}`);
     }
     for (const [label, from, to] of changes) taskHistory(id, ctx.user.id, label, from || to ? `${from} → ${to}` : null);
     // Prazo adiado: as sucessoras são empurradas (sem penalizá-las); o impacto fica registrado nesta tarefa
     if (next.due_date && t.due_date && next.due_date > t.due_date) {
       applyShift({ userId: ctx.user.id, projectId: t.project_id, cause: { taskId: id, code: t.code, title: t.title }, kind: 'reagendamento',
-        causeOldDue: t.due_date, causeNewDue: next.due_date, sources: [{ key: `t:${id}`, finish: next.due_date }], projectEndBefore: endBefore });
+        causeOldDue: t.due_date, causeNewDue: next.due_date, sources: [{ key: `t:${id}`, finish: next.due_date }], projectEndBefore: endBefore, byClient: !!reschedule?.reason.by_client });
     }
     // Prazo antecipado com a opção marcada: puxa as sucessoras o mesmo número de dias (mantendo a duração)
     const pull = [true, 'true', '1', 'on', 1].includes(body.pull_successors);
@@ -645,7 +645,7 @@ export function updateTask(ctx, id, body, { trusted = false } = {}) {
     // Subtarefa: a tarefa principal acompanha a maior data final das subtarefas (e, se ela também antecipou, puxa as sucessoras dela)
     if (t.parent_id) {
       const pBefore = pull ? one('SELECT due_date, code, title FROM tasks WHERE id = ?', t.parent_id) : null;
-      syncParentDue(t.parent_id, ctx.user.id, t.code);
+      syncParentDue(t.parent_id, ctx.user.id, t.code, { byClient: !!reschedule?.reason.by_client });
       const pAfter = pBefore ? one('SELECT due_date FROM tasks WHERE id = ?', t.parent_id).due_date : null;
       if (pBefore?.due_date && pAfter && pAfter < pBefore.due_date) {
         applyPull({ userId: ctx.user.id, cause: { taskId: t.parent_id, code: pBefore.code, title: pBefore.title }, sources: [{ key: `t:${t.parent_id}`, oldFinish: pBefore.due_date, newFinish: pAfter }] });
@@ -1210,7 +1210,7 @@ export function reviewQueue(ctx) {
 // ---------- Filtros da tela Tarefas (compartilhados com o relatório "Tarefas filtradas") ----------
 export const DUE_FILTERS = {
   vencidas: 'Vencidas', hoje: 'Vencem hoje', '7d': 'Próximos 7 dias', '30d': 'Próximos 30 dias', sem_prazo: 'Sem prazo',
-  reagendadas: 'Reagendadas', ja_atrasadas: 'Ficaram atrasadas alguma vez', corretivas: 'Repactuadas após vencer',
+  reagendadas: 'Reagendadas', cliente: 'Adiadas pelo cliente', ja_atrasadas: 'Ficaram atrasadas alguma vez', corretivas: 'Repactuadas após vencer',
   cronicas: 'Crônicas (muitos reagendamentos)', concluidas_atraso: 'Concluídas com atraso',
 };
 
@@ -1254,6 +1254,7 @@ export function filterTasks(ctx, f, { cancelled = 'incluir' } = {}) {
       '30d': within(30),
       sem_prazo: t => !t.due_date,
       reagendadas: t => t.reschedule_count > 0,
+      cliente: t => t.client_reschedules > 0,
       ja_atrasadas: t => t.ever_late,
       corretivas: t => t.reschedules_corrective > 0,
       cronicas: t => t.chronic,

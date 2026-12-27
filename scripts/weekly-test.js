@@ -38,6 +38,9 @@ try {
   // Prazo da semana passada refeito só nesta semana: valia o antigo; e um refeito dentro da semana, já vencido
   const moved = task(eva, addDays(today(), 20)); run(`INSERT INTO task_reschedules (task_id, old_due, new_due, reason_name, created_at) VALUES (?, ?, ?, 'Teste', ?)`, moved, addDays(W, 5), addDays(today(), 20), at(weekStart(today())));
   const corr = task(eva, addDays(today(), 20)); run(`INSERT INTO task_reschedules (task_id, old_due, new_due, reason_name, created_at) VALUES (?, ?, ?, 'Teste', ?)`, corr, W, addDays(today(), 20), at(addDays(W, 3)));
+  // Vencia na semana, mas o cliente adiou depois: não é falha da pessoa (nenhum número abaixo muda)
+  const cli = task(eva, addDays(today(), 20)); run(`INSERT INTO task_reschedules (task_id, old_due, new_due, reason_name, by_client, created_at) VALUES (?, ?, ?, 'Cliente', 1, ?)`, cli, W, addDays(today(), 20), at(weekStart(today())));
+  const cli2 = task(eva, addDays(today(), 20)); run(`INSERT INTO task_reschedules (task_id, old_due, new_due, reason_name, by_client, created_at) VALUES (?, ?, ?, 'Cliente', 1, ?)`, cli2, W, addDays(today(), 20), at(addDays(W, 3)));
   // De outra pessoa: não entra
   task(leo, addDays(W, 1)); task(leo, addDays(W, 1), addDays(W, 5));
 

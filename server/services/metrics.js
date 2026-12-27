@@ -38,16 +38,21 @@ export function effectiveStatus(t, ref = today()) {
 // ---------- Prazos e repactuação ----------
 // Preventiva: reagendada até o dia do prazo vigente. Corretiva: reagendada com o prazo já vencido (cobre um atraso).
 // Episódios de atraso = repactuações corretivas + entrega após o prazo + atraso atual.
+// Adiada pelo cliente (justificativa marcada em Configurações): neutra para a pessoa. Não é preventiva nem corretiva, não soma
+// dias nem crônica, e o prazo original cobrado dela anda junto. É medida à parte, no "Desvio pelo cliente".
+export const clientShift = entries => entries.reduce((n, r) => n + (r.by_client && r.old_due && r.new_due ? daysBetween(r.old_due, r.new_due) : 0), 0);
 export function deadlineStats(t, reschedules = [], ref = today(), chronicMin = 3) {
-  let preventive = 0, corrective = 0, daysAdded = 0;
+  let preventive = 0, corrective = 0, daysAdded = 0, client = 0;
   const entries = reschedules.map(r => {
     const madeOn = localDate(r.created_at);
-    const kind = r.old_due && madeOn > r.old_due ? 'corretiva' : 'preventiva';
+    const kind = r.by_client ? 'cliente' : r.old_due && madeOn > r.old_due ? 'corretiva' : 'preventiva';
+    if (kind === 'cliente') { client++; return { ...r, kind, late_days_at: 0 }; }
     if (kind === 'corretiva') corrective++; else preventive++;
     if (r.old_due && r.new_due) daysAdded += daysBetween(r.old_due, r.new_due);
     return { ...r, kind, late_days_at: kind === 'corretiva' ? daysBetween(r.old_due, madeOn) : 0 };
   });
-  return { entries, preventive, corrective, daysAdded, chronic: reschedules.length >= chronicMin };
+  const own = reschedules.length - client;
+  return { entries, preventive, corrective, daysAdded, client, own, clientDays: clientShift(reschedules), chronic: own >= chronicMin };
 }
 
 // Conferência acima do limite: a entrega do liderado esperou mais de 36 horas e o atraso de preenchimento é do líder direto.
@@ -77,7 +82,9 @@ export function decorate(t, ref = today(), reschedules = null, chronicMin = 3) {
   const lateNow = eff === 'atrasada' ? 1 : 0;
   const deliveredLate = delivered && t.due_date && deliveredDate > t.due_date ? 1 : 0;
   const lateEpisodes = ds.corrective + deliveredLate + lateNow;
-  const originalDue = t.original_due || t.due_date || null;
+  // Prazo original cobrado da pessoa: o primeiro prazo mais os dias que o cliente adiou (desde o último replanejamento)
+  const sinceReplan = (reschedules || []).filter(r => r.created_at > (t.replanned_at || ''));
+  const originalDue = t.original_due ? addDays(t.original_due, clientShift(sinceReplan)) : t.due_date || null;
   const rd = reviewDelay(t);
   return {
     ...t,
@@ -97,6 +104,10 @@ export function decorate(t, ref = today(), reschedules = null, chronicMin = 3) {
     reschedules_preventive: ds.preventive,
     reschedules_corrective: ds.corrective,
     days_added: ds.daysAdded,
+    own_reschedules: ds.own, // sem os adiamentos do cliente (reschedule_count tem todos)
+    client_reschedules: ds.client,
+    client_days: ds.clientDays,
+    base_due: originalDue,
     chronic: ds.chronic,
     ...(reschedules ? { reschedule_entries: ds.entries } : {}),
   };
@@ -110,6 +121,7 @@ export function summarize(tasks, ref = today(), { raw = false, reviewTasks = nul
   const by = Object.fromEntries(STATUSES.map(s => [s, 0]));
   let delivered = 0, onTime = 0, lateDeliveries = 0, lateDaysSum = 0, lateCount = 0, dueSoon = 0, rescheduled = 0, reschedules = 0;
   let withDue = 0, everLate = 0, episodes = 0, preventive = 0, corrective = 0, chronic = 0, daysAdded = 0, onTimeOriginal = 0;
+  let clientTasks = 0, clientDays = 0;
   const dist = { r0: 0, r1: 0, r2: 0, r3: 0 };
   // Execução: dias do início à conclusão real, entregas antecipadas e atraso de preenchimento
   let execN = 0, execDays = 0, early = 0, earlyDays = 0, fillN = 0, fillDays = 0;
@@ -124,10 +136,11 @@ export function summarize(tasks, ref = today(), { raw = false, reviewTasks = nul
       if (t.due_date && t.delivered_date < t.due_date) { early++; earlyDays += daysBetween(t.delivered_date, t.due_date); }
       if (t.filling_delay_days > 0) { fillN++; fillDays += t.filling_delay_days; }
     }
-    if (t.reschedule_count) { rescheduled++; reschedules += t.reschedule_count; }
+    if (t.own_reschedules) { rescheduled++; reschedules += t.own_reschedules; }
+    if (t.client_reschedules) { clientTasks++; clientDays += t.client_days; }
     if (t.due_date || t.original_due) {
       withDue++;
-      const n = t.reschedule_count || 0;
+      const n = t.own_reschedules || 0;
       dist[n >= 3 ? 'r3' : `r${n}`]++;
     }
     if (t.ever_late) everLate++;
@@ -176,6 +189,10 @@ export function summarize(tasks, ref = today(), { raw = false, reviewTasks = nul
     days_added: daysAdded,
     days_added_avg: reschedules ? Math.round((daysAdded / reschedules) * 10) / 10 : 0,
     reschedule_dist: dist,
+    // Desvio pelo cliente: tarefas que ele adiou e dias acrescidos (fora de todos os números acima)
+    client_tasks: clientTasks,
+    client_days: clientDays,
+    client_rate: pct(clientTasks, withDue),
     ever_late: everLate,
     late_rate: pct(everLate, withDue),
     late_episodes: episodes,
@@ -214,7 +231,7 @@ function topContributors(tasks, person = null) {
 export function rescheduleContributors(tasks, person = null) {
   const ts = tasks.filter(t => !t.cancelled_at && countsInIndicators(t) && (t.due_date || t.original_due));
   const of = fn => topContributors(ts.filter(fn), person);
-  return { r0: of(t => !t.reschedule_count), r1: of(t => t.reschedule_count === 1), r2: of(t => t.reschedule_count === 2), r3: of(t => t.reschedule_count >= 3) };
+  return { r0: of(t => !t.own_reschedules), r1: of(t => t.own_reschedules === 1), r2: of(t => t.own_reschedules === 2), r3: of(t => t.own_reschedules >= 3) };
 }
 
 // Evolução mensal (mês do prazo original): % de tarefas que atrasaram ao menos uma vez e % repactuadas
@@ -227,11 +244,11 @@ export function monthlyTrend(tasks, ref = today(), months = 6, person = null) {
   }
   tasks = tasks.filter(countsInIndicators);
   return out.map(month => {
-    const ts = tasks.filter(t => (t.original_due || t.due_date || '').startsWith(month));
+    const ts = tasks.filter(t => (t.base_due || '').startsWith(month));
     const late = ts.filter(t => t.ever_late).length;
-    const resch = ts.filter(t => t.reschedule_count > 0).length;
+    const resch = ts.filter(t => t.own_reschedules > 0).length;
     return { month, total: ts.length, ever_late: late, rescheduled: resch, late_rate: pct(late, ts.length), reschedule_rate: pct(resch, ts.length),
-      by: { todas: topContributors(ts, person), atrasadas: topContributors(ts.filter(t => t.ever_late), person), repactuadas: topContributors(ts.filter(t => t.reschedule_count > 0), person) } };
+      by: { todas: topContributors(ts, person), atrasadas: topContributors(ts.filter(t => t.ever_late), person), repactuadas: topContributors(ts.filter(t => t.own_reschedules > 0), person) } };
   });
 }
 
@@ -239,29 +256,31 @@ export function monthlyTrend(tasks, ref = today(), months = 6, person = null) {
 // só foi lançada no sistema depois do prazo.
 function deadlineReasons(t, ref) {
   const out = [];
-  const original = t.original_due || t.due_date;
+  const original = t.base_due;
   if (t.eff_status === 'atrasada') out.push({ code: 'vencida', due: t.due_date, days: daysBetween(t.due_date, ref) });
   if (t.delivered && t.due_date && t.delivered_date > t.due_date) out.push({ code: 'entrega', date: t.delivered_date, due: t.due_date, days: daysBetween(t.due_date, t.delivered_date) });
   if (t.reschedules_corrective) out.push({ code: 'corretiva', n: t.reschedules_corrective });
   const created = localDate(t.created_at);
   if (t.ever_late && original && created > original) out.push({ code: 'cadastro', date: created, due: original });
   if (t.reschedules_preventive) out.push({ code: 'preventiva', n: t.reschedules_preventive });
+  if (t.client_reschedules) out.push({ code: 'cliente', n: t.client_reschedules, days: t.client_days });
   return out;
 }
 
 // As tarefas por trás de cada número: mês (como em monthlyTrend) e recorte (como em monthlyTrend e summarize)
 const DEADLINE_VIEWS = {
   atrasadas: t => t.ever_late,
-  repactuadas: t => t.reschedule_count > 0,
+  repactuadas: t => t.own_reschedules > 0,
+  cliente: t => t.client_reschedules > 0,
   todas: () => true,
-  r0: t => !t.reschedule_count,
-  r1: t => t.reschedule_count === 1,
-  r2: t => t.reschedule_count === 2,
-  r3: t => t.reschedule_count >= 3,
+  r0: t => !t.own_reschedules,
+  r1: t => t.own_reschedules === 1,
+  r2: t => t.own_reschedules === 2,
+  r3: t => t.own_reschedules >= 3,
 };
 export const isDeadlineView = v => Object.hasOwn(DEADLINE_VIEWS, v);
 export function deadlineDetail(tasks, { month = '', view = 'atrasadas' } = {}, ref = today()) {
-  const base = (month ? tasks.filter(t => (t.original_due || t.due_date || '').startsWith(month)) : tasks).filter(t => !t.cancelled_at && countsInIndicators(t) && (t.due_date || t.original_due));
+  const base = (month ? tasks.filter(t => (t.base_due || '').startsWith(month)) : tasks).filter(t => !t.cancelled_at && countsInIndicators(t) && (t.due_date || t.original_due));
   const items = base.filter(DEADLINE_VIEWS[view]).map(t => ({
     id: t.id, code: t.code, title: t.title, project_code: t.project_code, assignee_name: respNames(t),
     kind: t.checklist_item ? 'item' : t.task_type === 'checklist' ? 'checklist' : t.parent_id ? 'subtarefa' : 'tarefa',
@@ -313,6 +332,7 @@ export function behaviorSummary(s, assigned, selfCreated) {
     if (s.corrective_pct > 50) lines.push('A maior parte das repactuações ocorre com o prazo já vencido — sinal de atraso recorrente.');
     else lines.push('A maior parte das repactuações é feita antes do vencimento — sinal de planejamento.');
   }
+  if (s.client_tasks) lines.push(`${s.client_tasks} tarefa(s) adiada(s) pelo cliente (${s.client_days > 0 ? '+' : ''}${s.client_days} dia(s)): não pesam nos indicadores da pessoa.`);
   if (s.chronic) lines.push(`${s.chronic} tarefa(s) crônica(s), com reagendamentos repetidos.`);
   if (s.exec_days_avg !== null) lines.push(`Executa as tarefas em média em ${br(s.exec_days_avg)} dia(s) (do início à conclusão).`);
   if (s.early) lines.push(`${s.early} entrega(s) antecipada(s), em média ${br(s.early_days_avg)} dia(s) antes do prazo.`);

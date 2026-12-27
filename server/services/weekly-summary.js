@@ -3,7 +3,7 @@
 // Cada um vê só o próprio. Usa as mesmas regras dos indicadores (o que conta, itens de check-list, metas).
 import { all, one, run } from '../db.js';
 import { isResponsible } from '../lib/responsibles.js';
-import { countsInIndicators, today, addDays, daysBetween, localDate, weekStart, REVIEW_LIMIT_HOURS } from './metrics.js';
+import { clientShift, countsInIndicators, today, addDays, daysBetween, localDate, weekStart, REVIEW_LIMIT_HOURS } from './metrics.js';
 import { listAllForIndicators } from './tasks.js';
 import { checklistItemsAsSubtasks } from './checklist.js';
 import { vacationsOverlapping } from './calendar.js';
@@ -32,10 +32,12 @@ export function markWeeklySeen(ctx) {
   return { ok: true };
 }
 
-// Prazo que valia no fim do dia informado (reagendamentos feitos depois não mudam o que aconteceu na semana)
+// Prazo que valia no fim do dia informado (reagendamentos feitos depois não mudam o que aconteceu na semana,
+// menos os do cliente: esse atraso não é da pessoa)
 function dueOn(t, day) {
-  const later = (t.reschedule_entries || []).find(r => localDate(r.created_at) > day);
-  return later ? later.old_due : t.due_date;
+  const later = (t.reschedule_entries || []).filter(r => localDate(r.created_at) > day);
+  if (!later.length) return t.due_date;
+  return later[0].old_due && addDays(later[0].old_due, clientShift(later));
 }
 
 // O que aconteceu na semana, com a situação do último dia dela

@@ -37,6 +37,9 @@ export function deadlineKpis(s, chronicMin = 3, link = null) {
       foot: `${chronicMin}+ reagendamentos · +${s.days_added} dia(s) acrescidos` })}
     ${kpi({ label: 'Pontualidade real × repactuada', value: html`${fmtPct(s.on_time_original_pct)}${sigRow(null)}`, color: STATUS_COLOR.concluida,
       foot: `contra o prazo original · ${fmtPct(s.on_time_pct)} contra o vigente` })}
+    ${kpi({ label: 'Desvio pelo cliente', value: html`${s.client_days > 0 ? '+' : ''}${s.client_days || 0} ${Math.abs(s.client_days) === 1 ? 'dia' : 'dias'}${sigRow(null)}`, color: '#2F6FA8',
+      href: s.client_tasks ? tasksHref(link, 'cliente') || undefined : undefined,
+      foot: s.client_tasks ? `${s.client_tasks} tarefa(s) adiada(s) por ele · fora dos demais` : 'nenhuma tarefa adiada por ele' })}
   </div>`;
 }
 
@@ -98,6 +101,7 @@ export const howToRead = chronicMin => html`<details class="dl-help"><summary>${
     <li><b>Preventiva × corretiva:</b> preventiva = prazo reagendado antes de vencer (planejamento); corretiva = reagendado depois de vencer (cobre um atraso).</li>
     <li><b>Crônica:</b> tarefa reagendada ${chronicMin} vezes ou mais (ajustável em Configurações).</li>
     <li><b>Pontualidade real × repactuada:</b> % das entregas feitas até o prazo original × até o prazo vigente. A diferença mostra quanto a repactuação “melhora” o indicador.</li>
+    <li><b>Desvio pelo cliente:</b> dias que o cliente acrescentou aos prazos (justificativas marcadas como “Cliente” em Configurações). Não conta como atraso, repactuação nem crônica: o prazo original cobrado da pessoa anda junto, e só o que passar disso pesa para ela.</li>
     <li><b>Financeiro:</b> as tarefas do Financeiro só entram nestes indicadores se criadas depois de 03/11/2026. As anteriores continuam nas listas de tarefas e no Financeiro.</li>
     <li><b>Semáforo:</b> atraso ≤15% bom, ≤30% atenção; corretivas ≤30% bom, ≤50% atenção; crônicas: nenhuma = bom, até 5% = atenção.</li>
   </ul></details>`;

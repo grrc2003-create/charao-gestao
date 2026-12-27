@@ -5,7 +5,7 @@ import { requireSettingsManager } from '../lib/permissions.js';
 import { audit } from './audit.js';
 
 export function listReasons({ includeInactive = false } = {}) {
-  return all(`SELECT r.id, r.name, r.active, r.sort_order,
+  return all(`SELECT r.id, r.name, r.active, r.by_client, r.sort_order,
       (SELECT COUNT(*) FROM task_reschedules x WHERE x.reason_id = r.id) AS use_count
     FROM reschedule_reasons r ${includeInactive ? '' : 'WHERE r.active = 1'} ORDER BY r.sort_order, r.id`);
 }
@@ -26,6 +26,8 @@ export function saveReasons(ctx, input, ip) {
     id: intOrNull(x?.id),
     name: String(x?.name ?? '').replace(/\s+/g, ' ').trim(),
     active: x?.active === false || x?.active === 0 ? 0 : 1,
+    // Causada pelo cliente: sem o campo, mantém como está
+    by_client: x?.by_client === undefined ? byId.get(intOrNull(x?.id))?.by_client || 0 : x.by_client ? 1 : 0,
     order: i + 1,
   }));
   const seen = new Set();
@@ -43,7 +45,7 @@ export function saveReasons(ctx, input, ip) {
   for (const r of removed) {
     if (r.use_count) throw badRequest(`"${r.name}" já foi usada em ${r.use_count} reagendamento(s). Inative-a em vez de excluir.`);
   }
-  const log = { criadas: [], renomeadas: [], inativadas: [], reativadas: [], excluidas: removed.map(r => r.name) };
+  const log = { criadas: [], renomeadas: [], inativadas: [], reativadas: [], do_cliente: [], nao_do_cliente: [], excluidas: removed.map(r => r.name) };
   tx(() => {
     for (const r of removed) run('DELETE FROM reschedule_reasons WHERE id = ?', r.id);
     // Nomes temporários evitam conflito do índice único ao trocar textos entre itens
@@ -54,10 +56,12 @@ export function saveReasons(ctx, input, ip) {
         if (old.name !== x.name) log.renomeadas.push(`${old.name} → ${x.name}`);
         if (old.active && !x.active) log.inativadas.push(x.name);
         if (!old.active && x.active) log.reativadas.push(x.name);
-        run(`UPDATE reschedule_reasons SET name = ?, active = ?, sort_order = ?, updated_at = datetime('now') WHERE id = ?`, x.name, x.active, x.order, x.id);
+        if (old.by_client !== x.by_client) (x.by_client ? log.do_cliente : log.nao_do_cliente).push(x.name);
+        run(`UPDATE reschedule_reasons SET name = ?, active = ?, by_client = ?, sort_order = ?, updated_at = datetime('now') WHERE id = ?`, x.name, x.active, x.by_client, x.order, x.id);
       } else {
-        run('INSERT INTO reschedule_reasons (name, active, sort_order) VALUES (?, ?, ?)', x.name, x.active, x.order);
+        run('INSERT INTO reschedule_reasons (name, active, by_client, sort_order) VALUES (?, ?, ?, ?)', x.name, x.active, x.by_client, x.order);
         log.criadas.push(x.name);
+        if (x.by_client) log.do_cliente.push(x.name);
       }
     }
     audit(ctx.user.id, 'settings', null, 'Justificativas de reagendamento atualizadas', log, ip);
@@ -179,6 +183,8 @@ const GENERAL = {
   goal_deliveries_crit: { def: 3, min: 0, max: 299, label: 'Crítico: entregas por mês (por pessoa)', admin: true },
   goal_progress_meta: { def: 100, min: 1, max: 150, label: 'Meta: avanço da obra × esperado (%)', admin: true },
   goal_progress_crit: { def: 75, min: 0, max: 149, label: 'Crítico: avanço da obra × esperado (%)', admin: true },
+  goal_client_meta: { def: 10, min: 0, max: 99, label: 'Meta: desvio pelo cliente (%)', admin: true },
+  goal_client_crit: { def: 25, min: 1, max: 100, label: 'Crítico: desvio pelo cliente (%)', admin: true },
   // Metas usadas só no gráfico Evolução (Corrida dos indicadores)
   goal_real_meta: { def: 80, min: 1, max: 100, label: 'Meta: pontualidade real (%)', admin: true },
   goal_real_crit: { def: 60, min: 0, max: 99, label: 'Crítico: pontualidade real (%)', admin: true },
@@ -196,7 +202,7 @@ const GENERAL = {
 // Dias da semana do resumo do Charão (1 = segunda)
 const WEEKDAY_NAMES = [null, 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
 // Sentido de cada meta: 'min' = quanto maior melhor (crítico abaixo da meta); 'max' = quanto menor melhor (crítico acima)
-export const GOAL_DIRS = { ontime: 'min', late: 'max', record: 'min', deliveries: 'min', progress: 'min', real: 'min', resched: 'max', lateopen: 'max', early: 'min', filling: 'max' };
+export const GOAL_DIRS = { ontime: 'min', late: 'max', record: 'min', deliveries: 'min', progress: 'min', client: 'max', real: 'min', resched: 'max', lateopen: 'max', early: 'min', filling: 'max' };
 
 // Metas no gráfico Evolução, pela chave do indicador do gráfico. per: 'month' = contagem acumulada (a meta é por mês, por pessoa)
 const EVO_GOALS = { on_time: ['ontime'], real: ['real'], resched: ['resched'], done: ['deliveries', 'month'], late: ['lateopen'], early: ['early', 'month'], filling: ['filling', 'month'] };

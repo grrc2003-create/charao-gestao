@@ -5,7 +5,7 @@
 import { all } from '../db.js';
 import { isAdmin } from '../lib/permissions.js';
 import { isResponsible } from '../lib/responsibles.js';
-import { summarize, today, addDays, daysBetween } from './metrics.js';
+import { summarize, countsInIndicators, clientShift, localDate, today, addDays, daysBetween } from './metrics.js';
 import { listAllForIndicators } from './tasks.js';
 import { listProjects } from './projects.js';
 import { checklistItemsAsSubtasks } from './checklist.js';
@@ -28,6 +28,9 @@ const GOALS = [
     help: 'Média de entregas por mês (na empresa: por pessoa)' },
   { key: 'progress', label: 'Avanço da obra × esperado', short: 'Avanço', unit: '%', for: ['project', 'company'],
     help: '% concluído sobre o % esperado para hoje pelas datas da obra (na empresa: média das obras)' },
+  // Não é meta de pessoa: o que o cliente adia não depende dela
+  { key: 'client', label: 'Desvio pelo cliente', short: 'Cliente', unit: '%', for: ['project', 'company'],
+    help: 'Tarefas com prazo que o cliente adiou no período, e quantos dias' },
 ];
 export const goals = () => GOALS.map(g => ({ ...g, dir: GOAL_DIRS[g.key], meta: getSetting(`goal_${g.key}_meta`), crit: getSetting(`goal_${g.key}_crit`) }));
 
@@ -57,9 +60,9 @@ function lastMonths(ref, n = 6) {
 }
 const monthsOf = r => (daysBetween(r.start, r.end) + 1) / 30.44;
 
-// A tarefa entra no período pela data de entrega (entregues) ou pelo prazo original (não entregues).
+// A tarefa entra no período pela data de entrega (entregues) ou pelo prazo original (não entregues), já com o que o cliente adiou.
 // As que estão atrasadas agora entram sempre no período atual.
-const refDate = t => (t.delivered ? t.delivered_date : t.original_due || t.due_date);
+const refDate = t => (t.delivered ? t.delivered_date : t.base_due);
 const inRange = (t, r, ref) => {
   const d = refDate(t);
   return (d && d >= r.start && d <= r.end) || (r.end === ref && t.eff_status === 'atrasada');
@@ -91,6 +94,17 @@ function values(s, months, gs, people = 0) {
   }
   return out;
 }
+// Desvio pelo cliente: conta no período em que ele adiou (não no do prazo novo, que pode cair meses depois)
+function clientCell(g, units, r, ref) {
+  const list = units.filter(t => !t.cancelled_at && countsInIndicators(t));
+  let moved = 0, days = 0, base = 0;
+  for (const t of list) {
+    const es = (t.reschedule_entries || []).filter(e => { const on = e.by_client && localDate(e.created_at); return on && on >= r.start && on <= r.end; });
+    if (es.length) { moved++; days += clientShift(es); }
+    if (es.length || inRange(t, r, ref)) base++;
+  }
+  return { ...cell(g, base ? (moved * 100) / base : null, base, `${moved} de ${base} tarefa(s) adiada(s) pelo cliente · ${days > 0 ? '+' : ''}${days} dia(s)`), tasks: moved, days };
+}
 const tally = (ind, gs) => {
   const list = Object.keys(gs).map(k => ind[k]).filter(c => c && c.status !== 'sem_dados');
   return { hits: list.filter(c => c.status === 'meta').length, of: list.length };
@@ -105,6 +119,7 @@ function personRow(u, units, r, ref, gs) {
 function projectRow(p, units, r, ref, gs) {
   const s = summarize(units.filter(t => t.project_id === p.id && inRange(t, r, ref)), ref);
   const ind = values(s, monthsOf(r), gs);
+  ind.client = clientCell(gs.client, units.filter(t => t.project_id === p.id), r, ref);
   // Avanço: fotografia de hoje (não depende do período)
   const h = p.health;
   const prog = h && h.expected !== null && h.progress !== null ? (h.expected ? (h.progress * 100) / h.expected : 100) : null;
@@ -160,6 +175,7 @@ export function kpis(ctx, { period = '3m', empresa = null, onlyMe = false } = {}
   const company = (r, nPeople, withProgress) => {
     const s = summarize(units.filter(t => inRange(t, r, ref)), ref);
     const ind = values(s, monthsOf(r), gc, Math.max(1, nPeople));
+    ind.client = clientCell(gc.client, units, r, ref);
     if (withProgress) {
       const progs = projects.map(p => p.ind.progress.value).filter(v => v !== null);
       ind.progress = cell(gc.progress, progs.length ? progs.reduce((a, b) => a + b, 0) / progs.length : null, progs.length ? MIN_BASE : 0, `média de ${progs.length} obra(s)`);

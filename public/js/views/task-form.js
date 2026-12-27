@@ -94,7 +94,8 @@ export async function view({ params, query, state, navigate }) {
             <div style="display:grid;gap:10px;width:100%">
               <span>${icon('reschedule')} <b>Reagendamento</b> — o prazo atual é ${t.due_date.split('-').reverse().join('/')}${t.reschedule_count ? ` (já reagendada ${t.reschedule_count}x)` : ''}. Informe a justificativa.</span>
               <div class="field"><label class="req" for="reschedule_reason_id">Justificativa</label>
-                <select id="reschedule_reason_id" name="reschedule_reason_id"><option value="">Selecione a justificativa</option></select></div>
+                <select id="reschedule_reason_id" name="reschedule_reason_id"><option value="">Selecione a justificativa</option></select>
+                <span class="resched-client" id="resched-client" hidden>Adiada pelo cliente: não pesa nos indicadores da pessoa e entra no indicador <b>Desvio pelo cliente</b>. Descreva na observação o que ele pediu.</span></div>
               <div class="field"><label for="reschedule_note">Observação do reagendamento</label>
                 <textarea id="reschedule_note" name="reschedule_note" rows="2" maxlength="1000" placeholder="Obrigatória para “Outro motivo”"></textarea></div>
             </div></div>` : ''}
@@ -154,6 +155,9 @@ export async function view({ params, query, state, navigate }) {
       if (reschedBox) {
         api('/settings/reasons').then(list => {
           f.reschedule_reason_id.insertAdjacentHTML('beforeend', html`${list.map(x => html`<option value="${x.id}">${x.name}</option>`)}`.toString());
+          f.reschedule_reason_id.addEventListener('change', () => {
+            root.querySelector('#resched-client').hidden = !list.find(x => x.id === Number(f.reschedule_reason_id.value))?.by_client;
+          });
         }).catch(e => toast(e.message, 'err'));
         const sync = () => {
           reschedBox.hidden = f.due_date.value === t.due_date;

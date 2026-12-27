@@ -308,11 +308,11 @@ function build(t, ctx) {
           <span class="right muted" style="font-size:12px">${t.reschedules.length}x · prazo original ${fmtDate(t.original_due)}</span></header>
         <div class="block-body" style="padding-bottom:0"><div class="stat-inline">
           <span><b>${t.reschedules_preventive}</b> preventiva(s)</span><span><b>${t.reschedules_corrective}</b> corretiva(s)</span>
-          <span><b>${t.days_added > 0 ? '+' : ''}${t.days_added}</b> dia(s) no prazo</span><span>ficou atrasada <b>${t.late_episodes}</b>x</span>
+          <span><b>${t.days_added > 0 ? '+' : ''}${t.days_added}</b> dia(s) no prazo</span>${t.client_reschedules ? html`<span><b>${t.client_reschedules}</b> pelo cliente (${t.client_days > 0 ? '+' : ''}${t.client_days} dia(s), fora dos indicadores da pessoa)</span>` : ''}<span>ficou atrasada <b>${t.late_episodes}</b>x</span>
           ${t.chronic ? html`<span class="resched-badge is-chronic">crônica (${t.chronic_min}+ reagendamentos)</span>` : ''}</div></div>
         <div class="block-body"><ol class="resched-list">${t.reschedules.map((r, i) => html`<li>
           <div class="dates"><span class="resched-badge">${i + 1}º</span><s>${fmtDate(r.old_due)}</s> → <span>${r.new_due ? fmtDate(r.new_due) : 'sem prazo'}</span>
-            <span class="kind-tag kind-${r.kind}" title="${r.kind === 'corretiva' ? 'Reagendada com o prazo já vencido' : 'Reagendada antes de vencer'}">${r.kind === 'corretiva' ? `Corretiva · ${r.late_days_at}d após vencer` : 'Preventiva'}</span></div>
+            <span class="kind-tag kind-${r.kind}" title="${r.kind === 'cliente' ? 'Adiada pelo cliente: não pesa nos indicadores da pessoa' : r.kind === 'corretiva' ? 'Reagendada com o prazo já vencido' : 'Reagendada antes de vencer'}">${r.kind === 'cliente' ? 'Pelo cliente' : r.kind === 'corretiva' ? `Corretiva · ${r.late_days_at}d após vencer` : 'Preventiva'}</span></div>
           <div class="why"><b>Justificativa:</b> ${r.reason_name}${r.note ? html` — ${r.note}` : ''}</div>
           <div class="who">${r.user_name || '—'} · ${fmtDateTime(r.created_at)}</div></li>`)}</ol></div>
       </section>` : ''}
@@ -497,6 +497,8 @@ function mount(root, t, ctx) {
         const nd = document.querySelector('.sheet #nd');
         const box = document.querySelector('.sheet #impact-prev');
         nd?.addEventListener('change', () => { if (nd.value && nd.value !== t.due_date) renderImpactPreview(box, t.id, nd.value); else if (box) box.innerHTML = ''; });
+        const rs = document.querySelector('.sheet #rs'), cn = document.querySelector('.sheet #rs-client');
+        rs?.addEventListener('change', () => { cn.hidden = !reasons.find(x => x.id === Number(rs.value))?.by_client; });
       }, 0);
       const r = await sheet({
         title: 'Reagendar prazo',
@@ -504,7 +506,8 @@ function mount(root, t, ctx) {
           <div class="field"><label class="req" for="nd">Novo prazo</label><input id="nd" name="due_date" type="date" required value="${t.due_date}"></div>
           <div class="field"><label class="req" for="rs">Justificativa</label>
             <select id="rs" name="reason_id" required><option value="">Selecione a justificativa</option>${reasons.map(x => html`<option value="${x.id}">${x.name}</option>`)}</select>
-            <span class="hint">Lista cadastrada em Configurações, comum a todos os projetos.</span></div>
+            <span class="hint">Lista cadastrada em Configurações, comum a todos os projetos.</span>
+            <span class="resched-client" id="rs-client" hidden>Adiada pelo cliente: não pesa nos indicadores da pessoa e entra no indicador <b>Desvio pelo cliente</b>. Descreva na observação o que ele pediu.</span></div>
           <div class="field"><label for="rn">Observação</label><textarea id="rn" name="note" rows="3" maxlength="1000" placeholder="Detalhe o motivo (obrigatório para “Outro motivo”)"></textarea></div>
           <div id="impact-prev"></div>`,
         submitLabel: 'Reagendar',

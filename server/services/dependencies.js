@@ -294,12 +294,12 @@ export function previewItem(ctx, itemId, newDue) {
 const WHY = { reagendamento: 'reagendamento', conclusao_atrasada: 'término com atraso', prazo_item: 'prazo do item alterado' };
 
 // Grava o plano: ajusta as sucessoras (sem reagendamento), registra no histórico e o evento de impacto
-export function applyShift({ userId, projectId, cause, kind, causeOldDue, causeNewDue, sources, projectEndBefore, record = true }) {
+export function applyShift({ userId, projectId, cause, kind, causeOldDue, causeNewDue, sources, projectEndBefore, record = true, byClient = false }) {
   const plan = planShift(sources);
   if (!plan.length) return null;
   if (!record) return alignPlan(plan, userId, cause);
-  const ev = Number(run(`INSERT INTO dependency_events (project_id, cause_task_id, cause_item_id, kind, cause_old_due, cause_new_due, project_end_old, created_by)
-    VALUES (?,?,?,?,?,?,?,?)`, projectId, cause.taskId, cause.itemId || null, kind, causeOldDue || null, causeNewDue || null, projectEndBefore || null, userId).lastInsertRowid);
+  const ev = Number(run(`INSERT INTO dependency_events (project_id, cause_task_id, cause_item_id, kind, cause_old_due, cause_new_due, project_end_old, created_by, by_client)
+    VALUES (?,?,?,?,?,?,?,?,?)`, projectId, cause.taskId, cause.itemId || null, kind, causeOldDue || null, causeNewDue || null, projectEndBefore || null, userId, byClient ? 1 : 0).lastInsertRowid);
   const causeLabel = `${cause.code} · ${cause.title}`;
   const dd = n => `${n} dia${n > 1 ? 's' : ''}`;
   for (const p of plan) {
@@ -534,11 +534,12 @@ export function criticalPath(tasks) {
 }
 
 // ===================== Impacto por pessoa =====================
-// Soma do impacto das tarefas que a pessoa tinha como responsável quando atrasaram (responsável atual da causa)
+// Soma do impacto das tarefas que a pessoa tinha como responsável quando atrasaram (responsável atual da causa).
+// O que o cliente adiou não é atraso da pessoa: fica de fora
 export function impactOfAssignee(userId) {
   const rows = all(`SELECT e.cause_task_id AS id, SUM(s.days) AS days, COUNT(DISTINCT COALESCE('t' || s.target_task_id, 'i' || s.target_item_id)) AS tasks
     FROM dependency_events e JOIN dependency_shifts s ON s.event_id = e.id JOIN tasks t ON t.id = e.cause_task_id
-    WHERE t.assignee_id = ? OR EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?) GROUP BY e.cause_task_id ORDER BY days DESC`, userId, userId);
+    WHERE e.by_client = 0 AND (t.assignee_id = ? OR EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?)) GROUP BY e.cause_task_id ORDER BY days DESC`, userId, userId);
   if (!rows.length) return null;
   const list = rows.map(r => ({ ...r, ...one('SELECT code, title FROM tasks WHERE id = ?', r.id) }));
   return { causes: rows.length, tasks: rows.reduce((n, r) => n + r.tasks, 0), days: rows.reduce((n, r) => n + r.days, 0), list: list.slice(0, 10) };

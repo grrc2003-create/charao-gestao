@@ -179,6 +179,7 @@
 .r-kind { font-weight: 700; }
 .r-kind-corretiva { color: #9E2B20; }
 .r-kind-preventiva { color: #1F6B41; }
+.r-kind-cliente { color: #1F4E79; }
 
 /* ---------- Impressão ---------- */
 @page {

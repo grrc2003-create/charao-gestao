@@ -1,6 +1,6 @@
 // Corrida dos indicadores: cada indicador da tabela de desempenho mês a mês, ACUMULADO até o fim de cada mês.
 // O último ponto usa as mesmas regras da tela, então é sempre igual ao número da tabela.
-import { today, localDate, countsInIndicators } from './metrics.js';
+import { today, localDate, countsInIndicators, clientShift, addDays } from './metrics.js';
 import { actualOf } from './tasks.js';
 import { responsiblesOf } from '../lib/responsibles.js';
 import { evolutionGoals } from './settings.js';
@@ -33,8 +33,9 @@ function factsOf(t) {
     on_time: !!t.on_time,
     real: !!t.on_time_original,
     with_due: !!(t.due_date || t.original_due),
-    resched_now: t.reschedule_count > 0,
-    first_move: (t.reschedule_entries || [])[0] ? localDate(t.reschedule_entries[0].created_at) : null,
+    // Adiada pelo cliente não conta como repactuação da pessoa
+    resched_now: t.own_reschedules > 0,
+    first_move: (e => (e ? localDate(e.created_at) : null))((t.reschedule_entries || []).find(r => !r.by_client)),
     leader: t.review_leader_id || 0,
     review_on: t.review_late_on || null,
     early: !!(delivered && t.due_date && delivered < t.due_date),
@@ -42,15 +43,17 @@ function factsOf(t) {
     work: act && act.work_days !== null ? act.work_days : null,
     late_now: t.eff_status === 'atrasada',
     first_due: t.original_due || t.due_date || null,
-    moves: (t.reschedule_entries || []).filter(r => r.new_due && r.created_at > (t.replanned_at || '')).map(r => ({ on: localDate(r.created_at), due: r.new_due })),
+    moves: (t.reschedule_entries || []).filter(r => r.new_due && r.created_at > (t.replanned_at || '')).map(r => ({ on: localDate(r.created_at), due: r.new_due, client: clientShift([r]) })),
   };
 }
 
-// Prazo em vigor naquele dia, pelo histórico de reagendamentos
+// Prazo em vigor naquele dia, pelo histórico de reagendamentos. O que o cliente adiou depois vale desde o início:
+// o atraso até o cliente liberar não é da pessoa
 function dueOn(f, day) {
   let due = f.first_due;
   for (const m of f.moves) if (m.on <= day) due = m.due;
-  return due;
+  const later = f.moves.reduce((n, m) => n + (m.on > day ? m.client : 0), 0);
+  return due && later ? addDays(due, later) : due;
 }
 
 const blank = () => ({ assigned: 0, delivered: 0, on: 0, real: 0, with_due: 0, resched: 0, done: 0, late: 0, early: 0, filling: 0, n: 0, sum: 0 });

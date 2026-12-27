@@ -49,6 +49,7 @@ const reasonItem = r => html`<li class="stage-item reason-item ${r.active ? '' :
   <span class="stage-move"><button type="button" class="icon-btn" data-move="-1" aria-label="Mover para cima">▲</button><button type="button" class="icon-btn" data-move="1" aria-label="Mover para baixo">▼</button></span>
   <input type="text" maxlength="120" value="${r.name}" aria-label="Texto da justificativa" required>
   <label class="reason-active" title="Inativas não aparecem para novos reagendamentos"><input type="checkbox" data-active ${r.active ? 'checked' : ''}><span>Ativa</span></label>
+  <label class="reason-active reason-client" title="Adiamento causado pelo cliente: não pesa nos indicadores da pessoa"><input type="checkbox" data-client ${r.by_client ? 'checked' : ''}><span>Cliente</span></label>
   <span class="stage-count">${r.use_count ? `usada ${r.use_count}x` : 'nunca usada'}</span>
   <button type="button" class="icon-btn" data-rm aria-disabled="${r.use_count ? 'true' : 'false'}" aria-label="Excluir justificativa"
     title="${r.use_count ? 'Já usada: inative em vez de excluir' : 'Excluir'}">✕</button></li>`;
@@ -156,14 +157,14 @@ export async function view({ state, reloadMeta, query }) {
         <form class="card-body form" id="goals-form" novalidate>
           <table class="gl-table gl-cfg"><thead><tr><th>Indicador</th><th>Meta</th><th>Crítico</th></tr></thead><tbody>
             ${[['ontime', 'Cumprimento do prazo', '%', 'min'], ['late', 'Tarefas que atrasaram', '%', 'max'], ['record', 'Registro em dia', '%', 'min'],
-              ['deliveries', 'Entregas por mês (por pessoa)', 'entregas', 'min'], ['progress', 'Avanço da obra × esperado', '%', 'min'],
+              ['deliveries', 'Entregas por mês (por pessoa)', 'entregas', 'min'], ['progress', 'Avanço da obra × esperado', '%', 'min'], ['client', 'Desvio pelo cliente (empresa e obras)', '%', 'max'],
               ['real', 'Pontualidade real', '%', 'min', 1], ['resched', 'Repactuação', '%', 'max', 1], ['lateopen', 'Atrasadas em aberto (por pessoa)', 'tarefas', 'max', 1],
-              ['early', 'Antecipadas por mês (por pessoa)', 'tarefas', 'min', 1], ['filling', 'Atrasos de preenchimento por mês (por pessoa)', 'registros', 'max', 1]].map(([k, l, u, dir, evo], n) => html`${evo && n === 5 ? html`<tr class="gl-cfg-sep"><th colspan="3">Só no gráfico Evolução (Corrida dos indicadores)<small>"Concluídas" usa a meta de entregas por mês; "No prazo" usa a de cumprimento do prazo</small></th></tr>` : ''}<tr>
+              ['early', 'Antecipadas por mês (por pessoa)', 'tarefas', 'min', 1], ['filling', 'Atrasos de preenchimento por mês (por pessoa)', 'registros', 'max', 1]].map(([k, l, u, dir, evo], n) => html`${evo && k === 'real' ? html`<tr class="gl-cfg-sep"><th colspan="3">Só no gráfico Evolução (Corrida dos indicadores)<small>"Concluídas" usa a meta de entregas por mês; "No prazo" usa a de cumprimento do prazo</small></th></tr>` : ''}<tr>
               <th scope="row">${l}<small>${dir === 'min' ? 'quanto maior, melhor' : 'quanto menor, melhor'}</small></th>
               <td><label class="gl-in"><span>${dir === 'min' ? '≥' : '≤'}</span><input name="goal_${k}_meta" type="number" min="0" max="300" step="1" inputmode="numeric" value="${general[`goal_${k}_meta`]}" aria-label="Meta: ${l}"><span>${u}</span></label></td>
               <td><label class="gl-in"><span>${dir === 'min' ? '<' : '>'}</span><input name="goal_${k}_crit" type="number" min="0" max="300" step="1" inputmode="numeric" value="${general[`goal_${k}_crit`]}" aria-label="Crítico: ${l}"><span>${u}</span></label></td></tr>`)}
           </tbody></table>
-          <span class="hint">Entre a meta e o limite crítico, o indicador fica em <b>Atenção</b>. Valem para a empresa, para cada pessoa e para cada obra.</span>
+          <span class="hint">Entre a meta e o limite crítico, o indicador fica em <b>Atenção</b>. Valem para a empresa, para cada pessoa e para cada obra (o desvio pelo cliente não conta para as pessoas).</span>
           <div class="form-error" hidden></div>
           <div class="form-actions" style="justify-content:flex-start"><button type="submit" class="btn btn-primary">${icon('check')}Salvar metas</button></div>
         </form>
@@ -293,6 +294,7 @@ export async function view({ state, reloadMeta, query }) {
         <form class="card-body form" id="reasons-form" novalidate>
           <p class="muted" style="margin:0">Ao alterar o prazo de uma tarefa já com prazo definido, é obrigatório escolher uma destas justificativas.
             A ordem abaixo é a ordem da lista suspensa. Justificativas já usadas não podem ser excluídas — inative-as para que não apareçam mais.</p>
+          <p class="muted" style="margin:0">Marque <b>Cliente</b> nas que são causadas por ele: o adiamento não pesa nos indicadores da pessoa e entra no indicador <b>Desvio pelo cliente</b>. A marca vale para os próximos reagendamentos; os já registrados não mudam.</p>
           <ul class="stage-list" id="reason-list">${reasons.map(reasonItem)}</ul>
           <div class="stage-add">
             <input type="text" id="reason-new" maxlength="120" placeholder="Nova justificativa (ex.: Interdição da via de acesso)" aria-label="Nova justificativa">
@@ -568,6 +570,7 @@ export async function view({ state, reloadMeta, query }) {
           id: li.dataset.id ? Number(li.dataset.id) : null,
           name: li.querySelector('input[type=text]').value,
           active: li.querySelector('[data-active]').checked,
+          by_client: li.querySelector('[data-client]').checked,
         }));
         try {
           await api('/settings/reasons', { method: 'PUT', body: { reasons: payload } });

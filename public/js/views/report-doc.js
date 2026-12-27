@@ -75,6 +75,7 @@ function reschedSection(r) {
       ${kpiBox(html`Repactuação corretiva ${lvl('corrective', s)}`, fmtPct(s.corrective_pct ?? 0), `${s.corrective} após vencer · ${s.preventive} antes`, '#C9520F')}
       ${kpiBox(html`Tarefas crônicas ${lvl('chronic', s)}`, s.chronic, `${r.chronic_min}+ reagendamentos · +${s.days_added} dia(s) acrescidos`, '#707E8B')}
       ${kpiBox('Pontualidade real × repactuada', `${fmtPct(s.on_time_original_pct)} × ${fmtPct(s.on_time_pct)}`, 'prazo original × prazo vigente', '#2E8B57')}
+      ${s.client_tasks ? kpiBox('Desvio pelo cliente', `${s.client_days > 0 ? '+' : ''}${s.client_days} dia(s)`, `${s.client_tasks} tarefa(s) adiada(s) por ele · fora dos demais números`, '#2F6FA8') : ''}
     </div>
     <p class="r-p small muted" style="margin-top:6px">Preventiva = reagendada antes de vencer (planejamento). Corretiva = reagendada com o prazo já vencido (cobre um atraso).
       Episódio de atraso = repactuação corretiva, entrega após o prazo ou atraso atual. Semáforo: atraso ≤15% bom, ≤30% atenção; corretivas ≤30% bom, ≤50% atenção; crônicas nenhuma bom, até 5% atenção.</p>
@@ -89,14 +90,14 @@ function reschedSection(r) {
     ${r.by_stage.length > 1 ? dlTable('Por classificação', r.by_stage.filter(g => g.summary.with_due), 'Classificação') : ''}
     ${rs.reasons.length ? html`<h4 class="r-sub">Justificativas usadas</h4>
       <table class="r-table avoid"><thead><tr><th>Justificativa</th><th class="num">Reagendamentos</th><th class="num">%</th></tr></thead>
-      <tbody>${rs.reasons.map(x => html`<tr><td>${x.name}</td><td class="num">${x.count}</td><td class="num">${Math.round((x.count / s.reschedules) * 100)}%</td></tr>`)}</tbody></table>` : ''}
+      <tbody>${rs.reasons.map(x => html`<tr><td>${x.name}</td><td class="num">${x.count}</td><td class="num">${Math.round((x.count / rs.reasons.reduce((n, y) => n + y.count, 0)) * 100)}%</td></tr>`)}</tbody></table>` : ''}
     ${r.level !== 'resumo' && rs.tasks.length ? html`<h4 class="r-sub">Tarefas repactuadas</h4>
       <table class="r-table"><thead><tr><th>Tarefa</th><th>Prazo original → atual</th><th class="num">Vezes</th><th>Reagendamentos (tipo · justificativa · por · em)</th></tr></thead>
       <tbody>${rs.tasks.map(t => html`<tr><td><span class="mono">${t.code}</span><div><b>${t.title}</b></div><div class="muted small">${(t.assignee_names || t.assignee_name) || '—'}</div></td>
         <td class="nowrap small">${fmtDate(t.original_due)} → <b>${fmtDate(t.due_date)}</b><div>${stBadge(t.eff_status)}</div>
           ${t.late_episodes ? html`<div class="r-resched">atrasou ${t.late_episodes}x</div>` : ''}</td>
         <td class="num"><b>${t.reschedule_count}</b>${t.chronic ? html`<div class="r-resched">crônica</div>` : ''}</td>
-        <td class="small">${t.entries.map((e, i) => html`<div>${i + 1}º ${fmtDate(e.old_due)} → ${fmtDate(e.new_due)} · <span class="r-kind r-kind-${e.kind}">${e.kind === 'corretiva' ? 'Corretiva' : 'Preventiva'}</span> · <b>${e.reason_name}</b>${e.note ? ` — ${e.note}` : ''} <span class="muted">· ${e.user_name || '—'} · ${fmtDateTime(e.created_at)}</span></div>`)}</td></tr>`)}</tbody></table>` : ''}
+        <td class="small">${t.entries.map((e, i) => html`<div>${i + 1}º ${fmtDate(e.old_due)} → ${fmtDate(e.new_due)} · <span class="r-kind r-kind-${e.kind}">${e.kind === 'cliente' ? 'Cliente' : e.kind === 'corretiva' ? 'Corretiva' : 'Preventiva'}</span> · <b>${e.reason_name}</b>${e.note ? ` — ${e.note}` : ''} <span class="muted">· ${e.user_name || '—'} · ${fmtDateTime(e.created_at)}</span></div>`)}</td></tr>`)}</tbody></table>` : ''}
   </section>`;
 }
 

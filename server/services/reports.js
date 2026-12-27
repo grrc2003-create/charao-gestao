@@ -163,7 +163,7 @@ export function buildReport(ctx, q) {
   let rescheduleRows = [];
   if (resched.length) {
     const ids = resched.map(t => t.id);
-    rescheduleRows = all(`SELECT r.task_id, r.old_due, r.new_due, r.reason_name, r.note, r.created_at, u.name AS user_name
+    rescheduleRows = all(`SELECT r.task_id, r.old_due, r.new_due, r.reason_name, r.by_client, r.note, r.created_at, u.name AS user_name
       FROM task_reschedules r LEFT JOIN users u ON u.id = r.user_id WHERE r.task_id IN (${ids.map(() => '?').join(',')}) ORDER BY r.id`, ...ids);
   }
   const reasonCount = new Map();
@@ -173,8 +173,9 @@ export function buildReport(ctx, q) {
     tasks: resched.sort((a, b) => b.reschedule_count - a.reschedule_count).map(t => ({
       id: t.id, code: t.code, title: t.title, assignee_name: respNames(t), original_due: t.original_due, due_date: t.due_date,
       eff_status: t.eff_status, reschedule_count: t.reschedule_count, late_episodes: t.late_episodes, chronic: t.chronic,
+      client_reschedules: t.client_reschedules, client_days: t.client_days,
       entries: rescheduleRows.filter(r => r.task_id === t.id)
-        .map(e => ({ ...e, kind: e.old_due && localDate(e.created_at) > e.old_due ? 'corretiva' : 'preventiva' })),
+        .map(e => ({ ...e, kind: e.by_client ? 'cliente' : e.old_due && localDate(e.created_at) > e.old_due ? 'corretiva' : 'preventiva' })),
     })),
   };
   const critical = tasks.filter(t => t.eff_status === 'atrasada').sort((a, b) => b.days_late - a.days_late).slice(0, 10);

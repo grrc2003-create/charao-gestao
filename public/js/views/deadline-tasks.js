@@ -5,7 +5,7 @@ import { pageHead, STATUS_COLOR } from './shared.js';
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const monthLabel = m => `${MONTHS[Number(m.slice(5, 7)) - 1]}/${m.slice(2, 4)}`;
 const VIEW = {
-  atrasadas: 'Ficaram atrasadas', repactuadas: 'Repactuadas', todas: 'Todas com prazo',
+  atrasadas: 'Ficaram atrasadas', repactuadas: 'Repactuadas', cliente: 'Adiadas pelo cliente', todas: 'Todas com prazo',
   r0: 'Nenhum reagendamento', r1: 'Reagendadas 1 vez', r2: 'Reagendadas 2 vezes', r3: 'Reagendadas 3 vezes ou mais',
 };
 const KIND = { item: 'Item de check-list', checklist: 'Check-list', subtarefa: 'Subtarefa', tarefa: 'Tarefa' };
@@ -18,6 +18,7 @@ const CAUSE = {
   corretiva: { label: 'Reagendada depois de vencer', text: r => `Reagendada ${times(r.n)} com o prazo já vencido.` },
   cadastro: { label: 'Cadastrada depois do prazo', text: r => `Cadastrada no sistema em ${fmtDate(r.date)}, quando o prazo (${fmtDate(r.due)}) já tinha passado.` },
   preventiva: { label: 'Reagendada antes de vencer', text: r => `Reagendada ${times(r.n)} antes de vencer.` },
+  cliente: { label: 'Adiada pelo cliente', text: r => `Adiada pelo cliente ${times(r.n)} (${r.days > 0 ? '+' : ''}${days(r.days)}): não pesa para a pessoa.` },
 };
 
 export async function view({ query }) {

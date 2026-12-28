@@ -1907,6 +1907,18 @@ async function main() {
     ok((await rgRic('GET', `/records/${cid}`)).data.client_impact === 1, 'editar sem informar a marca mantém como estava');
     ok((await rgRic('POST', `/records/${cid}/actions/unclient`)).data.client_impact === 0 && !(await hh()).client.records.length, 'desmarcar tira o destaque');
     ok((await rgRic('POST', `/records/${rgAv.id}/actions/client`)).data.client_impact === 1 && (await hh()).client.records.some(r => r.id === rgAv.id), 'ata já emitida também pode ser marcada');
+    // Impacto: dias, o que foi afetado e prazos alterados por causa do cliente
+    const im = await rgRic('POST', `/records/${cid}/actions/client`, { client_days: 3, client_effect: 'Fachada norte parada' });
+    hc = await hh();
+    const ir = hc.client.records.find(r => r.id === cid);
+    ok(im.data.client_days === 3 && ir.days === 3 && ir.effect === 'Fachada norte parada' && hc.client.days === 3 && hc.chapters.at(-1).client_notes.some(n => n.startsWith('3 dias de atraso')), 'impacto informado aparece no quadro e no parágrafo');
+    ok((await rgRic('POST', `/records/${cid}/actions/client`, { client_days: 'x' })).status === 400, 'dias de atraso inválidos são recusados');
+    await rgRic('PUT', `/records/${cid}`, { title: 'Cliente atrasou a liberação' });
+    ok((await rgRic('GET', `/records/${cid}`)).data.client_days === 3, 'editar sem informar o impacto mantém os dias');
+    ok(hc.client.candidates.some(r => r.id === cid) && !(await rgLia('GET', '/projects/1/history')).data.client?.candidates?.some(r => r.id === cid), 'relatório só oferece marcar registros que a pessoa pode marcar');
+    ok(hc.client.changes.every(c => c.title && c.old && (c.days === null || c.days > 0)), 'só prazos adiados contam como impacto do cliente (antecipação não)');
+    const un = await rgRic('POST', `/records/${cid}/actions/unclient`);
+    ok(un.data.client_days === null && un.data.client_effect === null, 'tirar a marca limpa o impacto');
     ok((await rgLia('POST', `/records/${cid}/actions/client`)).status === 403, 'quem não criou nem gerencia não marca');
     await rgRic('POST', `/records/${rgAv.id}/actions/unclient`);
     await rgRic('POST', `/records/${cid}/actions/client`);
@@ -4814,6 +4826,8 @@ async function main() {
       ok(b1.status === 200 && b1.data.record_id === null && i1.current.id === S[1].id && i1.done_count === 1 && i1.stages[0].done_date === mAdd(-29) && !i1.stages[2].done_date && i1.status === 'em_dia', 'retrocesso: volta à etapa escolhida, reabre as seguintes e mantém as anteriores');
       ok(i1.stages.every((s, i) => s.base_date === S[i].base_date) && i1.backs === 1 && i1.changes === 0 && i1.stages[1].planned_date === mAdd(10) && i1.current.shift === 30, 'data base intacta, nova previsão com desvio e 1 retrocesso contado');
       const h1 = (await mA('GET', `/master-list/items/${bx.id}/history`)).data.changes;
+      const hcl = (await mA('GET', '/projects/1/history')).data.client.changes.filter(c => c.code === 'Lista Mestra' && c.title.includes('Retorno (teste)'));
+      ok(hcl.length === 1 && hcl[0].title.endsWith(S[1].name) && hcl[0].old === mAdd(-19) && hcl[0].new === mAdd(10) && hcl[0].days === 29 && hcl[0].reason.startsWith('Etapa retrocedida.'), 'história do projeto: etapa retrocedida por causa do cliente com o impacto em dias');
       ok(h1[0].back === 1 && !h1[0].cascade && h1[0].stage_name === S[1].name && h1[0].old_date === mAdd(-19) && h1[0].new_date === null && h1[0].explanation.includes('programa') && h1.filter(c => c.back && c.kind === 'realizado').length === 2,
         'histórico: datas realizadas guardadas, com o motivo e a explicação');
       ok(JSON.stringify(await recs()).split('Lista Mestra').length === nRec, 'com "Não", nenhum registro é criado');

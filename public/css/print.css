@@ -348,6 +348,12 @@
 .hist-cli-h { font-size: 8pt; color: #6B4A45; }
 .hist-cli-t { font-weight: 700; color: #2A3D50; }
 .hist-cli-b { margin: 2px 0 0; font-size: 8.5pt; white-space: pre-line; }
+.hist-cli-lead { font-size: 10pt; }
+.hist-cli-n { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 6px; font-size: 9pt; color: #6B4A45; }
+.hist-cli-n b { font-size: 13pt; color: #9B2C1F; }
+.hist-cli-i { margin: 3px 0 0; font-size: 8.5pt; color: #7A2318; }
+.hist-cli-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; padding: 8px 12px; border: 1px dashed #D9A79F; border-radius: 6px; font-size: 13px; color: #6B4A45; }
+.hist-cli-ask span { flex: 1 1 240px; }
 .hist-cli-tag { display: inline-block; font-size: 7pt; font-weight: 700; padding: 0 5px; border-radius: 8px; background: #C0392B; color: #fff; white-space: nowrap; }
 .hist-cli-p { border-left: 3px solid #C0392B; background: #FDF4F2; padding: 3px 8px; }
 .r-table tr.is-cli td { background: #FDF4F2; }

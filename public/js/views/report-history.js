@@ -2,6 +2,7 @@
 // definições vigentes, cronograma com os registros e (opcional) a linha do tempo detalhada.
 import { html, api, fmtDate, fmtDateTime, fmtPct, STATUS } from '../core.js';
 import { recBadge } from './record-icons.js';
+import { clientSheet, pickSheet, recordPickItem } from './records.js';
 import { printToolbar, bindPrintToolbar, setPageFooter } from './print-common.js';
 import { ganttChart, drawGanttLinks } from './gantt.js';
 import { loadSignatures, sigLine, sigInfo, bindSignatures, signedDate } from './signatures.js';
@@ -16,7 +17,7 @@ export async function view({ params, query, setQuery, render, state }) {
   const withPhotos = query.get('fotos') === '1';
   const withClient = query.get('cliente') !== '0';
   const q = over => ({ cliente: withClient ? '' : '0', gantt: withGantt ? '' : '0', gsub: gSubs ? '' : '0', linha: withTimeline ? '1' : '', detalhe: withDetail ? '' : '0', fotos: withPhotos ? '1' : '', ...over });
-  const cliTag = on => (on && withClient ? html` <span class="hist-cli-tag">Cliente</span>` : '');
+  const cliTag = on => (on && withClient ? html` <span class="hist-cli-tag">Causado pelo cliente</span>` : '');
   const cliRow = on => (on && withClient ? 'is-cli' : '');
   const dd = d => (d ? fmtDate(d).slice(0, 5) : '—');
   // Detalhe do mês: tarefas abertas, concluídas, reagendamentos e registros
@@ -57,7 +58,7 @@ export async function view({ params, query, setQuery, render, state }) {
   const [h, g] = await Promise.all([api(`/projects/${params.id}/history`, withPhotos ? { query: { fotos: '1' } } : undefined), withGantt ? api('/gantt', { query: { project: params.id } }) : null]);
   const p = h.project;
   const s = h.summary;
-  const S = await loadSignatures([{ type: 'historia', key: String(p.id), fp: `${h.timeline.length}|${JSON.stringify(s)}${h.client.records.length ? `|cliente:${h.client.records.map(r => r.id).join(',')}` : ''}` }]);
+  const S = await loadSignatures([{ type: 'historia', key: String(p.id), fp: `${h.timeline.length}|${JSON.stringify(s)}${h.client.records.length ? `|cliente:${h.client.records.map(r => `${r.id}${r.days || r.effect ? `:${r.days || ''}:${r.effect}` : ''}`).join(',')}` : ''}` }]);
   const sD = (slot, label, name = '', userId = '') => ({ type: 'historia', key: String(p.id), slot, label, name, userId });
   const kpi = (l, v, sub, c = '#2A3D50') => html`<div class="r-kpi" style="--c:${c}"><div class="r-kpi-l">${l}</div><div class="r-kpi-v">${v}</div>${sub ? html`<div class="r-kpi-s">${sub}</div>` : ''}</div>`;
   const chapters = h.chapters.filter(c => c.paragraphs.length);
@@ -70,7 +71,7 @@ export async function view({ params, query, setQuery, render, state }) {
         <label class="pt-opt"><input type="checkbox" id="h-det" ${withDetail ? 'checked' : ''}>Detalhar tarefas por mês</label>
         <label class="pt-opt"><input type="checkbox" id="h-fotos" ${withPhotos ? 'checked' : ''}>Fotos</label>
         <label class="pt-opt"><input type="checkbox" id="h-line" ${withTimeline ? 'checked' : ''}>Linha do tempo detalhada</label>
-        <label class="pt-opt"><input type="checkbox" id="h-cli" ${withClient ? 'checked' : ''}>Destacar interferências do cliente${h.client.records.length ? ` (${h.client.records.length})` : ''}</label>`,
+        <label class="pt-opt"><input type="checkbox" id="h-cli" ${withClient ? 'checked' : ''}>Destacar o que foi causado pelo cliente${h.client.records.length ? ` (${h.client.records.length})` : ''}</label>`,
     })}
     <div class="doc-stage"><article class="doc a4 hist-doc" id="doc">
       <header class="r-header">
@@ -101,11 +102,21 @@ export async function view({ params, query, setQuery, render, state }) {
         ${h.counts.length ? html`<div class="hist-counts">${h.counts.map(c => html`<span>${recBadge(c.icon, c.color, 'rg-ic-xs')}${c.name}: <b>${c.n}</b></span>`)}</div>` : ''}
       </section>
 
-      ${withClient && (h.client.records.length || h.client.reschedules) ? html`<section class="r-section hist-cli"><h3 class="r-h">Interferências do cliente no andamento do projeto</h3>
-        ${h.client.records.length ? html`<ol class="hist-cli-l">${h.client.records.map(r => html`<li class="avoid"><div class="hist-cli-h"><b>${fmtDate(r.date)}</b> · ${r.type_name}${r.code ? html` · <span class="mono">${r.code}</span>` : ''}${r.decided_by ? ` · ${r.decided_by}` : ''}</div>
-          <div class="hist-cli-t">${r.title}</div>${r.body ? html`<p class="hist-cli-b">${r.body}</p>` : ''}</li>`)}</ol>` : ''}
-        ${h.client.reschedules ? html`<p class="r-p">${h.client.reschedules === 1 ? 'Houve 1 reagendamento de prazo' : `Houve ${h.client.reschedules} reagendamentos de prazo`} por causa do cliente, em ${h.client.tasks === 1 ? '1 tarefa' : `${h.client.tasks} tarefas`}.</p>` : ''}
+      ${withClient && (h.client.records.length || h.client.changes.length) ? html`<section class="r-section hist-cli"><h3 class="r-h">Atrasos e impactos causados pelo cliente</h3>
+        <p class="r-p hist-cli-lead">As situações abaixo interferiram no andamento do projeto e são de <b>responsabilidade do cliente${p.client ? ` (${p.client})` : ''}</b>.</p>
+        <div class="hist-cli-n">${h.client.records.length ? html`<span><b>${h.client.records.length}</b> ${h.client.records.length === 1 ? 'ocorrência registrada' : 'ocorrências registradas'}</span>` : ''}
+          ${h.client.days ? html`<span><b>${h.client.days}</b> ${h.client.days === 1 ? 'dia de atraso informado' : 'dias de atraso informados'} nos registros</span>` : ''}
+          ${h.client.changes.length ? html`<span><b>${h.client.changes.length}</b> ${h.client.changes.length === 1 ? 'prazo adiado' : 'prazos adiados'}</span>` : ''}</div>
+        ${h.client.records.length ? html`<h4 class="r-sub">O que aconteceu</h4><ol class="hist-cli-l">${h.client.records.map(r => html`<li class="avoid"><div class="hist-cli-h"><b>${fmtDate(r.date)}</b> · ${r.type_name}${r.code ? html` · <span class="mono">${r.code}</span>` : ''}${r.decided_by ? ` · ${r.decided_by}` : ''}</div>
+          <div class="hist-cli-t">${r.title}</div>${r.body ? html`<p class="hist-cli-b">${r.body}</p>` : ''}
+          ${r.days || r.effect ? html`<p class="hist-cli-i"><b>Impacto no projeto:</b> ${r.days ? html`<b>${r.days} ${r.days === 1 ? 'dia' : 'dias'} de atraso</b>` : ''}${r.days && r.effect ? ' · ' : ''}${r.effect}</p>` : ''}
+          ${r.tasks.length ? html`<p class="hist-cli-i"><b>Tarefas ligadas:</b> ${r.tasks.map(t => `${t.code} ${t.title}`).join('; ')}</p>` : ''}</li>`)}</ol>` : ''}
+        ${h.client.changes.length ? html`<h4 class="r-sub">Prazos adiados por causa do cliente</h4><table class="r-table"><thead><tr><th>Data</th><th>Onde</th><th>Prazo</th><th class="num">Diferença</th><th>Motivo</th></tr></thead>
+          <tbody>${h.client.changes.map(c => html`<tr><td class="small nowrap">${fmtDate(c.date)}</td><td><span class="mono small">${c.code}</span> ${c.title}</td><td class="small nowrap">${fmtDate(c.old)} → ${c.new ? fmtDate(c.new) : 'a refazer'}</td>
+            <td class="num nowrap ${c.days > 0 ? 'late' : ''}">${c.days === null ? '—' : `${c.days > 0 ? '+' : ''}${c.days} d`}</td><td class="small">${c.reason}</td></tr>`)}</tbody></table>` : ''}
       </section>` : ''}
+      ${withClient && h.client.candidates.length ? html`<div class="hist-cli-ask no-print"><span>${h.client.records.length ? 'Falta alguma ocorrência causada pelo cliente?' : 'Nenhum registro deste projeto está marcado como causado pelo cliente. Marque para ele aparecer em destaque aqui.'}</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-cli-pick>${h.client.records.length ? 'Marcar ou alterar registros' : 'Escolher registros'}</button></div>` : ''}
 
       ${g && g.tasks.length ? html`<section class="r-section r-gantt"><h3 class="r-h">Cronograma e momentos registrados</h3>
         ${ganttChart(gSubs ? g.tasks : g.tasks.filter(t => !t.parent_code), { ref: g.ref, groupLabel: t => t.stage_name || 'Geral', marks: g.marks })}</section>` : ''}
@@ -114,7 +125,7 @@ export async function view({ params, query, setQuery, render, state }) {
         ${chapters.length ? chapters.map(c => html`<div class="hist-ch">
           <h4 class="hist-month">${c.label[0].toUpperCase()}${c.label.slice(1)}
             <span class="hist-mc">${c.counts.created} aberta(s) · ${c.counts.done} concluída(s)${c.counts.records ? ` · ${c.counts.records} registro(s)` : ''}${c.counts.reschedules ? ` · ${c.counts.reschedules} reagendamento(s)` : ''}</span></h4>
-          ${c.paragraphs.map((t, i) => (withClient && c.client_paragraphs.includes(i) ? html`<p class="r-p hist-cli-p"><span class="hist-cli-tag">Interferência do cliente</span> ${t}</p>` : html`<p class="r-p">${t}</p>`))}${withDetail ? monthDetail(c) : ''}${withPhotos ? monthPhotos(c) : ''}</div>`) : html`<p class="muted">Ainda não há acontecimentos registrados.</p>`}
+          ${c.paragraphs.map((t, i) => (withClient && c.client_paragraphs.includes(i) ? html`<p class="r-p hist-cli-p"><span class="hist-cli-tag">Causado pelo cliente</span> ${t}${c.client_notes[c.client_paragraphs.indexOf(i)] ? html` <b>Impacto: ${c.client_notes[c.client_paragraphs.indexOf(i)]}</b>` : ''}</p>` : html`<p class="r-p">${t}</p>`))}${withDetail ? monthDetail(c) : ''}${withPhotos ? monthPhotos(c) : ''}</div>`) : html`<p class="muted">Ainda não há acontecimentos registrados.</p>`}
       </section>
 
       <section class="r-section avoid"><h3 class="r-h">Onde estamos</h3>${h.current.map(t => html`<p class="r-p">${t}</p>`)}
@@ -154,6 +165,14 @@ export async function view({ params, query, setQuery, render, state }) {
       root.querySelector('#h-gsub')?.addEventListener('change', e => { setQuery(q({ gsub: e.target.checked ? '' : '0' })); render(); });
       root.querySelector('#h-det').addEventListener('change', e => { setQuery(q({ detalhe: e.target.checked ? '' : '0' })); render(); });
       root.querySelector('#h-fotos').addEventListener('change', e => { setQuery(q({ fotos: e.target.checked ? '1' : '' })); render(); });
+      root.querySelector('[data-cli-pick]')?.addEventListener('click', async () => {
+        const rid = await pickSheet({ title: 'O que foi causado pelo cliente?', empty: 'Nenhum registro.', items: h.client.candidates.map(r => {
+          const it = recordPickItem(r);
+          return r.client_impact ? { ...it, html: html`${it.html}<span class="rg-cli">Marcado</span>` } : it;
+        }) });
+        const r = rid && h.client.candidates.find(x => x.id === rid);
+        if (r && await clientSheet(r)) render();
+      });
       root.querySelector('#h-cli').addEventListener('change', e => { setQuery(q({ cliente: e.target.checked ? '' : '0' })); render(); });
       root.querySelector('#h-line').addEventListener('change', e => { setQuery(q({ linha: e.target.checked ? '1' : '' })); render(); });
     },

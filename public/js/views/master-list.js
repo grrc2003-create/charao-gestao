@@ -237,7 +237,7 @@ const recordFields = (types, title) => (types.length ? html`<div class="field ml
             <select id="ml-bk-t" name="record_type"><option value="">Escolha…</option>${types.map(x => html`<option value="${x.id}">${x.name}</option>`)}</select>
             <span class="hint" data-appr hidden>Este tipo ainda passa por aprovação.</span></div>
           <div class="field"><label class="req" for="ml-bk-n">Título</label><input type="text" id="ml-bk-n" name="record_title" maxlength="160" value="${title}"></div></div>
-          <label class="ml-check"><input type="checkbox" name="client_impact"> Interfere no andamento do projeto por responsabilidade do cliente (fica destacado na História do projeto)</label>
+          <label class="ml-check"><input type="checkbox" name="client_impact"> Atrasou ou atrapalhou o projeto por culpa do cliente (aparece em destaque na História do projeto)</label>
           <div class="field"><span class="label">Imagens e anexos <small class="muted">(opcional)</small></span>
             <div class="ml-bk-att"><label class="btn btn-ghost btn-sm">${icon('camera')}Tirar foto${fileInput({ camera: true, data: 'data-bfile' })}</label>
               <label class="btn btn-ghost btn-sm">${icon('image')}Escolher imagens${fileInput({ data: 'data-bfile' })}</label>

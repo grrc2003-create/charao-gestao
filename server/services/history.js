@@ -100,6 +100,7 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
     const recs = records.filter(r => inM(r.record_date));
     const evs = events.filter(e => inM(e.date));
     const par = [];
+    const clientNotes = []; // impacto de cada um desses parágrafos
     const client = []; // posição dos parágrafos que contam uma interferência do cliente
     const projEvents = evs.filter(e => e.kind === 'projeto');
     if (projEvents.length) par.push(endDot(projEvents.map((e, k) => `${k ? lowerFirst(e.title) : e.title} em ${fmtD(e.date)}`).join('; ')));
@@ -114,7 +115,7 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
     const stages = evs.filter(e => e.kind === 'etapa');
     if (stages.length) par.push(`${stages.length === 1 ? 'Foi concluída a classificação' : 'Foram concluídas as classificações'} ${joinPt(stages.map(e => `“${e.stage}”`))}.`);
     for (const r of recs) {
-      if (r.client_impact) client.push(par.length);
+      if (r.client_impact) { client.push(par.length); clientNotes.push(impactText(r)); }
       if (r.behavior === 'reuniao') {
         const names = r.participants.map(x => x.name).slice(0, 6);
         const c = r.item_counts || {};
@@ -160,7 +161,7 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
         .map(t => ({ kind: 'tarefa', code: t.code, title: t.title, sub: !!t.parent_id, checklist: t.task_type === 'checklist', done: t.status === 'concluida',
           date: t.status === 'concluida' && t.delivered_date ? t.delivered_date : localDate(t.created_at), photos: pics.get(`t${t.id}`) })),
     ].sort((a, b) => a.date.localeCompare(b.date));
-    return { ym, label: monthLabel(ym), paragraphs: par, client_paragraphs: client, detail, photos, counts: { created: created.length, done: done.length, on_time: onTime, reschedules: rs.length, records: recs.length }, events: evs.map(({ record, ...e }) => e) };
+    return { ym, label: monthLabel(ym), paragraphs: par, client_paragraphs: client, client_notes: clientNotes, detail, photos, counts: { created: created.length, done: done.length, on_time: onTime, reschedules: rs.length, records: recs.length }, events: evs.map(({ record, ...e }) => e) };
   });
 
   // ---------- Abertura e situação atual ----------
@@ -190,10 +191,25 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
   // ---------- Interferências do cliente (registros marcados e prazos reagendados por causa dele) ----------
   const cliRecs = records.filter(r => r.client_impact);
   const cliResch = resch.filter(r => r.by_client);
+  const links = cliRecs.length ? all(`SELECT record_id, task_id FROM record_task_links WHERE record_id IN (${cliRecs.map(() => '?').join(',')})`, ...cliRecs.map(r => r.id)) : [];
+  const gap = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 86400e3) : null);
+  // Lista Mestra: datas alteradas ou etapas retrocedidas com o motivo "Cliente"
+  const mlRows = p.has_master_list ? all(`SELECT c.created_at, c.kind, c.back, c.old_date, c.explanation, s.name AS stage_name,
+      CASE WHEN c.back = 1 THEN (SELECT x.new_date FROM ml_changes x WHERE x.item_id = c.item_id AND x.stage_id = c.stage_id AND x.back = 1 AND x.kind = 'previsto' AND x.id > c.id - 40 AND x.created_at = c.created_at ORDER BY x.id DESC LIMIT 1) ELSE c.new_date END AS new_date, t.name || COALESCE(' · ' || NULLIF(i.name, ''), '') AS item_name
+    FROM ml_changes c JOIN ml_items i ON i.id = c.item_id JOIN ml_types t ON t.id = i.type_id LEFT JOIN ml_type_stages s ON s.id = c.stage_id
+    WHERE i.project_id = ? AND c.reason LIKE 'Cliente%' AND c.cascade = 0 AND (c.kind = 'realizado' OR (c.kind = 'previsto' AND c.back = 0)) AND c.old_date IS NOT NULL ORDER BY c.id`, id) : [];
   const client = {
-    records: cliRecs.map(r => ({ id: r.id, date: r.record_date, code: r.code, title: r.title, type_name: r.type_name, color: r.color, icon: r.type_icon, status: r.eff_status,
+    candidates: rec.records.filter(r => r.can.client && !['cancelada', 'reprovada', 'rascunho'].includes(r.status)).map(r => ({ id: r.id, record_date: r.record_date, code: r.code, title: r.title,
+      type_name: r.type_name, type_icon: r.type_icon, color: r.color, eff_status: r.eff_status, client_impact: r.client_impact, client_days: r.client_days, client_effect: r.client_effect })),
+    days: cliRecs.reduce((n, r) => n + (r.client_days || 0), 0),
+    changes: [
+      ...cliResch.map(r => { const t = tasks.find(x => x.id === r.task_id); return { date: localDate(r.created_at), code: t.code, title: t.title, old: r.old_due, new: r.new_due, days: gap(r.old_due, r.new_due), reason: r.reason_name }; }),
+      ...mlRows.map(c => ({ date: localDate(c.created_at), code: 'Lista Mestra', title: [c.item_name, c.stage_name].filter(Boolean).join(' · '), old: c.old_date, new: c.new_date, days: gap(c.old_date, c.new_date),
+        reason: `${c.back ? 'Etapa retrocedida. ' : ''}${c.explanation || ''}`.trim() || 'Cliente' })),
+    ].filter(c => c.days === null || c.days > 0).sort((a, b) => a.date.localeCompare(b.date)), // prazo antecipado não é prejuízo
+    records: cliRecs.map(r => ({ id: r.id, days: r.client_days, effect: r.client_effect || '',
+      tasks: links.filter(l => l.record_id === r.id).map(l => tasks.find(t => t.id === l.task_id)).filter(Boolean).map(t => ({ code: t.code, title: t.title, due_date: t.due_date })), date: r.record_date, code: r.code, title: r.title, type_name: r.type_name, color: r.color, icon: r.type_icon, status: r.eff_status,
       body: r.body ? (r.body.length > 600 ? `${r.body.slice(0, 600).trimEnd()}…` : r.body) : '', decided_by: r.decided_by })),
-    reschedules: cliResch.length, tasks: new Set(cliResch.map(r => r.task_id)).size,
   };
 
   return {
@@ -212,4 +228,5 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
   };
 }
 
+const impactText = r => [r.client_days ? `${plural(r.client_days, 'dia', 'dias')} de atraso` : '', r.client_effect || ''].filter(Boolean).join(' · ');
 const addDaysIso = (d, n) => new Date(Date.parse(d) + n * 86400e3).toISOString().slice(0, 10);

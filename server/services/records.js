@@ -284,6 +284,15 @@ function readItemsIn(v, projectId) {
   }).filter(x => x.text);
 }
 
+// Causado pelo cliente: marca, dias de atraso e o que foi afetado. O que não vier no envio mantém o valor atual.
+function readClient(b, cur = {}) {
+  const on = b.client_impact === undefined ? (cur.client_impact || 0) : flag(b.client_impact);
+  if (!on) return { client_impact: 0, client_days: null, client_effect: null };
+  const days = b.client_days === undefined ? cur.client_days ?? null : b.client_days === '' || b.client_days === null ? null : Number(b.client_days);
+  if (days !== null && (!Number.isInteger(days) || days < 0 || days > 3650)) throw badRequest('Informe os dias de atraso com um número inteiro.');
+  return { client_impact: 1, client_days: days || null, client_effect: b.client_effect === undefined ? cur.client_effect ?? null : str(b.client_effect, { max: 500, label: 'O que foi afetado' }) || null };
+}
+
 function readBody(ctx, body, type, projectId) {
   const d = {
     title: str(body.title, { max: 160, required: true, label: 'Título' }),
@@ -292,7 +301,7 @@ function readBody(ctx, body, type, projectId) {
     origin: str(body.origin, { max: 160, label: 'Origem' }),
     decided_by: str(body.decided_by, { max: 160, label: type.behavior === 'pendencia' ? 'Solicitante' : 'Quem definiu' }),
     pinned: body.pinned ? 1 : 0,
-    client_impact: flag(body.client_impact),
+    ...readClient(body),
     assignee_id: null, due_date: null, meeting_time: null, location: null, participants: null, agenda: null,
     create_task: type.behavior === 'pendencia' ? flag(body.create_task) : 0,
   };
@@ -419,10 +428,10 @@ export function createRecord(ctx, projectId, body, ip) {
   const id = tx(() => {
     const { seq, code } = nextCode(project, type);
     const r = run(`INSERT INTO project_records (project_id, type_id, seq, code, title, body, record_date, status, pinned, origin, decided_by, replaces_id,
-        assignee_id, due_date, meeting_time, location, participants, agenda, create_task, client_impact, approved_by, approved_at, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        assignee_id, due_date, meeting_time, location, participants, agenda, create_task, client_impact, client_days, client_effect, approved_by, approved_at, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       project.id, type.id, seq, code, d.title, d.body, d.record_date, status, d.pinned, d.origin, d.decided_by, replaces?.id ?? null,
-      d.assignee_id, d.due_date, d.meeting_time, d.location, d.participants, d.agenda, d.create_task, d.client_impact,
+      d.assignee_id, d.due_date, d.meeting_time, d.location, d.participants, d.agenda, d.create_task, d.client_impact, d.client_days, d.client_effect,
       type.requires_approval && !needsApproval ? ctx.user.id : null, type.requires_approval && !needsApproval ? nowIso() : null, ctx.user.id);
     const rid = Number(r.lastInsertRowid);
     if (items.length) insertItemsFor(ctx, rid, items);
@@ -445,14 +454,14 @@ export function updateRecord(ctx, id, body, ip) {
   const project = one('SELECT * FROM projects WHERE id = ?', r.project_id);
   const type = one('SELECT * FROM record_types WHERE id = ?', r.type_id);
   const d = readBody(ctx, body, type, project.id);
-  if (body.client_impact === undefined) d.client_impact = r.client_impact;
+  Object.assign(d, readClient(body, r));
   // Pendência já aberta: responsável e prazo são cuidados na própria tarefa
   if (r.behavior === 'pendencia' && r.task_id) { d.assignee_id = r.assignee_id; d.due_date = r.due_date; }
   tx(() => {
     const createTask = r.behavior === 'pendencia' && !r.task_id ? d.create_task : r.create_task;
     run(`UPDATE project_records SET title=?, body=?, record_date=?, pinned=?, origin=?, decided_by=?, assignee_id=?, due_date=?, meeting_time=?, location=?,
-      participants=?, agenda=?, create_task=?, client_impact=?, updated_at=datetime('now') WHERE id=?`,
-      d.title, d.body, d.record_date, d.pinned, d.origin, d.decided_by, d.assignee_id, d.due_date, d.meeting_time, d.location, d.participants, d.agenda, createTask, d.client_impact, id);
+      participants=?, agenda=?, create_task=?, client_impact=?, client_days=?, client_effect=?, updated_at=datetime('now') WHERE id=?`,
+      d.title, d.body, d.record_date, d.pinned, d.origin, d.decided_by, d.assignee_id, d.due_date, d.meeting_time, d.location, d.participants, d.agenda, createTask, d.client_impact, d.client_days, d.client_effect, id);
     if (r.behavior === 'pendencia' && r.status === 'aberta' && !r.task_id && createTask) {
       if (!openProject(project)) throw badRequest('Projeto encerrado não recebe novas tarefas.');
       openPendencia(ctx, project, one(`${BASE} WHERE r.id = ?`, id));
@@ -536,8 +545,9 @@ export function recordAction(ctx, id, action, body = {}, ip) {
     } else if (action === 'client' || action === 'unclient') {
       // Vale também para registro já travado (ata emitida, definição substituída): a marca não altera o conteúdo
       if (!v.can.client) throw forbidden('Você não pode marcar este registro.');
-      run(`UPDATE project_records SET client_impact = ?, updated_at = datetime('now') WHERE id = ?`, action === 'client' ? 1 : 0, id);
-      audit(ctx.user.id, 'record', id, action === 'client' ? 'Registro marcado como interferência do cliente' : 'Registro desmarcado como interferência do cliente', { codigo: r.code, titulo: r.title }, ip);
+      const ci = readClient({ ...(body || {}), client_impact: action === 'client' }, r);
+      run(`UPDATE project_records SET client_impact = ?, client_days = ?, client_effect = ?, updated_at = datetime('now') WHERE id = ?`, ci.client_impact, ci.client_days, ci.client_effect, id);
+      audit(ctx.user.id, 'record', id, action === 'client' ? 'Registro marcado como causado pelo cliente' : 'Registro desmarcado como causado pelo cliente', { codigo: r.code, titulo: r.title, ...(ci.client_days ? { dias: ci.client_days } : {}), ...(ci.client_effect ? { afetou: ci.client_effect } : {}) }, ip);
     } else if (action === 'addendum') {
       if (!v.can.addendum) throw forbidden('Somente gestores e administradores incluem adendos em atas emitidas.');
       const items = readItemsIn(body.items, project.id);

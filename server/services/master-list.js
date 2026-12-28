@@ -167,7 +167,7 @@ function loadItems(ctx, { projectId = null, itemId = null } = {}) {
   const data = all(`SELECT * FROM ml_item_stages WHERE item_id IN (${ids.map(() => '?').join(',')})`, ...ids);
   const dataBy = new Map(data.map(d => [`${d.item_id}:${d.stage_id}`, d]));
   const chg = all(`SELECT item_id, COUNT(*) AS n, MAX(created_at) AS last_at FROM ml_changes
-    WHERE kind IN ('previsto', 'base') AND old_date IS NOT NULL AND cascade = 0 AND item_id IN (${ids.map(() => '?').join(',')}) GROUP BY item_id`, ...ids);
+    WHERE (kind IN ('previsto', 'base') OR (kind = 'realizado' AND back = 0 AND reason IS NOT NULL)) AND old_date IS NOT NULL AND cascade = 0 AND item_id IN (${ids.map(() => '?').join(',')}) GROUP BY item_id`, ...ids);
   const chgBy = new Map(chg.map(c => [c.item_id, c]));
   const backs = new Map(all(`SELECT item_id, COUNT(*) AS n FROM ml_changes WHERE back = 1 AND cascade = 0 AND item_id IN (${ids.map(() => '?').join(',')}) GROUP BY item_id`, ...ids).map(c => [c.item_id, c.n]));
   const lastReason = new Map(all(`SELECT c.item_id, c.reason, c.explanation, c.created_at FROM ml_changes c
@@ -217,7 +217,7 @@ function summarize(items, t) {
   s.by_stage = [...stageCount].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n);
   if (items.length) {
     const ids = items.map(i => i.id);
-    s.reasons = all(`SELECT reason, COUNT(*) AS n FROM ml_changes WHERE reason IS NOT NULL AND cascade = 0 AND (back = 1 OR kind IN ('previsto', 'base')) AND old_date IS NOT NULL
+    s.reasons = all(`SELECT reason, COUNT(*) AS n FROM ml_changes WHERE reason IS NOT NULL AND cascade = 0 AND kind IN ('previsto', 'base', 'realizado') AND old_date IS NOT NULL
       AND item_id IN (${ids.map(() => '?').join(',')}) GROUP BY reason ORDER BY n DESC, reason`, ...ids);
   }
   return s;
@@ -342,7 +342,7 @@ function readRecord(ctx, b, { ask = false } = {}) {
 
 // ---------- Datas das etapas ----------
 // body: { stages: [{ stage_id, planned_date, done_date, auto }], reason, explanation, rebaseline, create_record, record }
-// Mudar uma data prevista que já existia, ou apagar uma data realizada, exige motivo e explicação. A primeira data prevista vira a data base.
+// Mudar (ou apagar) qualquer data já lançada, prevista ou realizada, exige motivo e explicação. A primeira data prevista vira a data base.
 export function updateStages(ctx, id, body, ip) {
   const b = body || {};
   const item = one('SELECT i.*, t.name AS type_name FROM ml_items i JOIN ml_types t ON t.id = i.type_id WHERE i.id = ?', id);
@@ -372,7 +372,7 @@ export function updateStages(ctx, id, body, ip) {
     }
     if (done !== (old.done_date || null)) {
       ch.push({ kind: 'realizado', old: old.done_date || null, new: done, cascade: 0 });
-      if (old.done_date && !done) needReason = true;
+      if (old.done_date) needReason = true;
     }
     let base = old.base_date || null;
     if (rebaseline && planned && planned !== base) { ch.push({ kind: 'base', old: base, new: planned, cascade: 0 }); base = planned; }
@@ -424,7 +424,7 @@ export function updateStages(ctx, id, body, ip) {
         ON CONFLICT (item_id, stage_id) DO UPDATE SET base_date = excluded.base_date, planned_date = excluded.planned_date, done_date = excluded.done_date, updated_at = excluded.updated_at`,
       id, x.sid, x.base, x.planned, x.done);
       for (const c of x.ch) {
-        const withReason = (c.kind === 'previsto' && c.old) || c.kind === 'base' || (c.kind === 'realizado' && c.old && !c.new);
+        const withReason = (c.kind === 'previsto' && c.old) || c.kind === 'base' || (c.kind === 'realizado' && c.old);
         const row = run('INSERT INTO ml_changes (item_id, stage_id, kind, old_date, new_date, reason, explanation, cascade, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
           id, x.sid, c.kind, c.old, c.new, withReason ? reason : null, withReason ? explanation : null, c.cascade, ctx.user.id);
         if (withReason && (!c.cascade || !mainRow)) mainRow = Number(row.lastInsertRowid);

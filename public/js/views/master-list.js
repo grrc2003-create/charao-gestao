@@ -39,7 +39,7 @@ const itemRow = it => html`<div class="ml-row" data-item="${it.id}" style="--c:$
     <span class="ml-date ${it.current?.status === 'atrasada' ? 'is-late' : ''}"><span class="ml-k">Previsto</span>${it.current ? (it.current.planned_date ? html`${fmtDate(it.current.planned_date)}${it.current.status === 'atrasada' ? html`<small>vencida há ${nOf(diff(todayISO(), it.current.planned_date), 'dia', 'dias')}</small>` : ''}` : html`<i class="muted">sem data</i>`) : '—'}</span>
     <span class="ml-dev"><span class="ml-k">Desvio</span>${it.current ? shiftBadge(it.current.shift) : '—'}</span>
     <span class="ml-end"><span class="ml-k">Término</span>${it.finish?.date ? fmtDate(it.finish.date) : '—'} ${it.finish?.shift ? shiftBadge(it.finish.shift) : ''}</span>
-    <span class="ml-st">${sitBadge(it.status)}${it.changes ? html`<span class="ml-chg" title="Datas previstas alteradas">${nOf(it.changes, 'alteração', 'alterações')}</span>` : ''}${it.backs ? html`<span class="ml-chg is-back" title="Voltou para uma etapa já concluída">${nOf(it.backs, 'retrocesso', 'retrocessos')}</span>` : ''}</span>
+    <span class="ml-st">${sitBadge(it.status)}${it.changes ? html`<span class="ml-chg" title="Datas alteradas">${nOf(it.changes, 'alteração', 'alterações')}</span>` : ''}${it.backs ? html`<span class="ml-chg is-back" title="Voltou para uma etapa já concluída">${nOf(it.backs, 'retrocesso', 'retrocessos')}</span>` : ''}</span>
     <span class="ml-chev" aria-hidden="true">${icon('chevron')}</span>
   </button>
   <div class="ml-detail" id="mld-${it.id}" hidden></div>
@@ -274,7 +274,7 @@ function bindRecord(form, types, files) {
   });
 }
 
-// Atualizar datas: previsto e realizado de cada etapa; mudar previsão já existente ou apagar o realizado exige motivo e explicação
+// Atualizar datas: previsto e realizado de cada etapa; mudar ou apagar qualquer data já lançada exige motivo e explicação
 // (e a resposta sobre criar um registro no projeto).
 // "Deslocar as seguintes" leva o mesmo número de dias para as próximas etapas ainda não concluídas.
 async function datesSheet(d, it, done) {
@@ -290,7 +290,7 @@ async function datesSheet(d, it, done) {
           <td data-l="Realizado"><span class="ml-done"><input type="date" data-d value="${s.done_date || ''}" max="${t}" aria-label="Realizado: ${s.name}">
             <button type="button" class="btn btn-ghost btn-sm" data-today title="Concluída hoje">Hoje</button></span></td></tr>`)}
       </tbody></table></div>
-      <p class="hint" style="margin:6px 0 0">Ao informar o realizado de uma etapa, as etapas anteriores ainda sem data ficam concluídas na mesma data.</p>
+      <p class="hint" style="margin:6px 0 0">Ao informar o realizado de uma etapa, as etapas anteriores ainda sem data ficam concluídas na mesma data. Alterar ou apagar uma data já lançada pede justificativa.</p>
       <label class="ml-check"><input type="checkbox" data-cascade checked> Ao mudar uma previsão, deslocar as etapas seguintes (ainda não concluídas) pelo mesmo número de dias</label>
       ${d.can_rebase ? html`<label class="ml-check"><input type="checkbox" name="rebaseline" data-rebase> Redefinir a linha de base com estas datas (replanejamento aprovado / aditivo)</label>` : ''}
       <div class="ml-why" data-why hidden>
@@ -349,8 +349,9 @@ document.addEventListener('change', e => {
   const rebase = form.querySelector('[data-rebase]')?.checked;
   const why = form.querySelector('[data-why]');
   const cleared = rows.some(tr => tr.dataset.oldd && !tr.querySelector('[data-d]').value);
-  why.hidden = !(changed || rebase || cleared);
-  why.querySelector('[data-why-t]').textContent = cleared ? 'Data realizada apagada (a etapa volta a ficar em aberto): informe o motivo' : changed ? 'Previsão alterada: informe o motivo' : 'Nova linha de base: informe o motivo';
+  const redone = rows.some(tr => tr.dataset.oldd && tr.querySelector('[data-d]').value !== tr.dataset.oldd);
+  why.hidden = !(changed || rebase || redone);
+  why.querySelector('[data-why-t]').textContent = cleared ? 'Data realizada apagada (a etapa volta a ficar em aberto): informe o motivo' : redone ? 'Data realizada alterada: informe o motivo' : changed ? 'Previsão alterada: informe o motivo' : 'Nova linha de base: informe o motivo';
   why.querySelectorAll('[name=reason], [name=explanation]').forEach(el => { el.required = !why.hidden; });
   rows.forEach(tr => tr.classList.toggle('is-changed', !!tr.dataset.old && tr.querySelector('[data-p]').value !== tr.dataset.old));
 });
@@ -469,7 +470,7 @@ export async function printView({ params }) {
         ${d.items.length ? '' : html`<p class="muted">Nenhum projeto na Lista Mestra.</p>`}
         ${main.length ? html`<h2 class="ml-doc-o">Histórico de alterações</h2>
           <table class="ml-doc-t"><thead><tr><th>Data</th><th>Projeto</th><th>Etapa</th><th>De</th><th>Para</th><th>Desvio</th><th>Motivo</th><th>Explicação</th><th>Por</th></tr></thead>
-            <tbody>${main.map(c => { const i = byId.get(c.item_id); const n = moved(c); return html`<tr><td>${fmtDate(c.created_at)}</td><td>${i ? `${i.project_code} · ${i.title}` : ''}</td><td>${c.stage_name || ''}${c.kind === 'base' ? ' (nova base)' : c.back ? ' (retrocesso)' : c.kind === 'realizado' ? ' (data realizada apagada)' : ''}</td>
+            <tbody>${main.map(c => { const i = byId.get(c.item_id); const n = moved(c); return html`<tr><td>${fmtDate(c.created_at)}</td><td>${i ? `${i.project_code} · ${i.title}` : ''}</td><td>${c.stage_name || ''}${c.kind === 'base' ? ' (nova base)' : c.back ? ' (retrocesso)' : c.kind === 'realizado' ? (c.new_date ? ' (data realizada alterada)' : ' (data realizada apagada)') : ''}</td>
               <td>${d0(c.old_date)}</td><td>${d0(c.new_date)}</td><td>${c.old_date && c.new_date ? shiftBadge(diff(c.new_date, c.old_date)) : ''}</td><td>${c.reason}</td><td>${c.explanation || ''}${n ? html`<small class="ml-doc-mv"> (+ ${nOf(n, 'etapa seguinte deslocada', 'etapas seguintes deslocadas')} junto)</small>` : ''}</td><td>${c.user_name || ''}</td></tr>`; })}</tbody></table>` : ''}
         <p class="ml-doc-leg">Desvio: dias em relação à data base (primeira previsão). <b>+</b> = depois da base · <b>−</b> = antes da base.</p>
       </article></div>`,

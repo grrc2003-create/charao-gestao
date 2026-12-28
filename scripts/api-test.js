@@ -4738,7 +4738,7 @@ async function main() {
       ok(ar.status === 200 && ar.data.stages.slice(0, 3).every(x => x.done_date === mAdd(-5)) && !ar.data.stages[3].done_date && ar.data.current.name === ax.stages[3].name, 'realizado numa etapa: as anteriores vazias ficam concluídas na mesma data');
       const ah = (await mA('GET', `/master-list/items/${ax.id}/history`)).data.changes;
       ok(ah.filter(c => c.kind === 'realizado' && c.cascade).length === 2 && ah.filter(c => c.kind === 'realizado' && !c.cascade).length === 1, 'histórico: a etapa informada e as concluídas automaticamente');
-      const ar2 = await mA('PUT', `/master-list/items/${ax.id}/stages`, { stages: [{ stage_id: ax.stages[0].id, done_date: mAdd(-9) }, { stage_id: ax.stages[0].id, done_date: mAdd(-9) }] });
+      const ar2 = await mA('PUT', `/master-list/items/${ax.id}/stages`, { stages: [{ stage_id: ax.stages[0].id, done_date: mAdd(-9) }, { stage_id: ax.stages[0].id, done_date: mAdd(-9) }], reason: 'Outro', explanation: 'Correção (teste)' });
       const ar3 = await mA('PUT', `/master-list/items/${ax.id}/stages`, { stages: [{ stage_id: ax.stages[5].id, done_date: mAdd(-1) }] });
       ok(ar2.status === 200 && ar3.data.stages[0].done_date === mAdd(-9) && ar3.data.stages[3].done_date === mAdd(-1) && ar3.data.stages[4].done_date === mAdd(-1), 'etapas já concluídas mantêm a data; só as vazias recebem a nova');
       await mA('DELETE', `/master-list/items/${ax.id}`);
@@ -4750,7 +4750,12 @@ async function main() {
       const put = b => mA('PUT', `/master-list/items/${cx.id}/stages`, b);
       const type = (await mA('GET', '/master-list?project=1')).data.record_types.find(t => t.behavior === 'nota');
       await put({ stages: [{ stage_id: s0.id, planned_date: s0.planned_date, done_date: mAdd(-2) }] });
-      ok((await put({ stages: [{ stage_id: s0.id, planned_date: s0.planned_date, done_date: mAdd(-1) }] })).status === 200, 'corrigir a data realizada por outra não exige motivo');
+      const redo = { stages: [{ stage_id: s0.id, planned_date: s0.planned_date, done_date: mAdd(-1) }] };
+      ok((await put(redo)).status === 400 && (await put({ ...redo, reason: 'Outro' })).status === 400, 'trocar uma data realizada já lançada exige motivo e explicação');
+      const rd = await put({ ...redo, reason: 'Outro', explanation: 'Data digitada errada (teste)', create_record: 'sim', record: { type_id: type.id, title: 'Correção do realizado (teste)' } });
+      const rh = (await mA('GET', `/master-list/items/${cx.id}/history`)).data;
+      ok(rd.status === 200 && rd.data.stages[0].done_date === mAdd(-1) && rh.changes[0].reason === 'Outro' && rh.changes[0].record_id === rd.data.record_id && rh.item.changes === 1, 'realizado trocado: motivo no histórico, registro ligado e conta como alteração');
+      ok((await put(redo)).status === 200, 'salvar sem mudar nenhuma data não pede motivo');
       const clear = { stages: [{ stage_id: s0.id, planned_date: s0.planned_date, done_date: null }] };
       const why = { reason: 'Planejamento interno', explanation: 'Conclusão lançada na etapa errada (teste)' };
       ok((await put(clear)).status === 400 && (await put({ ...clear, reason: why.reason })).status === 400, 'apagar a data realizada exige motivo e explicação');

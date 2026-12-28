@@ -38,7 +38,7 @@ function recordRow(r, pid) {
     <a class="row-link rg-row" href="${recHref(pid, r.id)}" style="--c:${r.color}">
       <div class="rg-date"><b>${r.record_date.slice(8, 10)}</b><small>${MONTHS[Number(r.record_date.slice(5, 7)) - 1].slice(0, 3)}</small></div>
       <div class="grow">
-        <div class="rg-tags">${recType(r)}${r.code ? html`<span class="mono muted rg-code">${r.code}</span>` : ''}${r.pinned ? html`<span class="rg-pin" title="Fixado">📌</span>` : ''}</div>
+        <div class="rg-tags">${recType(r)}${r.code ? html`<span class="mono muted rg-code">${r.code}</span>` : ''}${r.pinned ? html`<span class="rg-pin" title="Fixado">📌</span>` : ''}${r.client_impact ? html`<span class="rg-cli" title="Interfere no andamento do projeto por responsabilidade do cliente">Interferência do cliente</span>` : ''}</div>
         <div class="row-title rg-title ${['substituida', 'cancelada', 'reprovada'].includes(r.status) ? 'is-off' : ''}">${r.title}</div>
         ${meta.length ? html`<div class="row-meta">${meta}</div>` : ''}
       </div>
@@ -209,6 +209,7 @@ export async function detail({ params, navigate, render }) {
   add('Tipo', recType(r));
   add('Situação', recStatus(r.eff_status));
   if (isAta) add('Local', r.location);
+  if (r.client_impact) add('Andamento', html`<span class="rg-cli">Interferência do cliente</span> <small class="muted">destacado na História do projeto</small>`);
   add('Origem', r.origin);
   add(r.behavior === 'pendencia' ? 'Solicitante' : 'Quem definiu', r.decided_by);
   if (r.behavior === 'pendencia') {
@@ -248,8 +249,9 @@ export async function detail({ params, navigate, render }) {
       ${r.status === 'rascunho' ? html`<div class="notice section" style="margin-top:0">${icon('info')}<span>Ata em rascunho. Ao <b>emitir</b>, ela fica travada: as definições viram registros vigentes e as demandas marcadas com “Gerar tarefa” viram tarefas no projeto.</span></div>` : ''}
       <div class="grid grid-dash">
         <section class="card">
-          <div class="card-head"><h2>Detalhes</h2>
+          <div class="card-head rg-det-head"><h2>Detalhes</h2>
             <span class="sub rg-head-acts">${c.pin ? html`<button type="button" class="btn btn-ghost btn-sm" data-act="${r.pinned ? 'unpin' : 'pin'}">📌 ${r.pinned ? 'Desafixar' : 'Fixar no topo'}</button>` : ''}
+              ${c.client ? html`<button type="button" class="btn btn-ghost btn-sm" data-act="${r.client_impact ? 'unclient' : 'client'}">${icon('alert')}${r.client_impact ? 'Tirar interferência do cliente' : 'Marcar interferência do cliente'}</button>` : ''}
               ${c.cancel ? html`<button type="button" class="btn btn-ghost btn-sm" data-act="cancel">${icon('x')}Cancelar</button>` : ''}</span></div>
           <div class="card-body"><dl class="kv">${kv}</dl>
             ${r.body ? html`<div class="sub-label" style="margin-top:14px">${isAta ? 'Resumo da reunião' : 'Descrição'}</div><div class="text-content rg-body">${r.body}</div>` : ''}</div>
@@ -329,6 +331,9 @@ export async function detail({ params, navigate, render }) {
             if (res) { toast('Registro cancelado.'); render(); }
           } else if (a === 'pin' || a === 'unpin') {
             await act(a);
+          } else if (a === 'client' || a === 'unclient') {
+            await act(a);
+            toast(a === 'client' ? 'Marcado: destacado na História do projeto.' : 'Marca retirada.');
           } else if (a === 'addendum') {
             const users = await api(`/projects/${pid}/assignees`);
             adUsers = users;
@@ -485,6 +490,7 @@ export async function form({ params, query, state, navigate }) {
         </fieldset>
         <div class="field"><label for="rg-files">Anexos (fotos ou PDF)</label><input id="rg-files" type="file" accept="image/*,application/pdf,.pdf" multiple>
           <span class="hint">Até 10 por vez · PDF até 8 MB. ${b === 'reuniao' ? 'Ex.: lista de presença, apresentação.' : ''}</span></div>
+        <label class="switch"><input type="checkbox" name="client_impact" ${r.client_impact ? 'checked' : ''}>Interfere no andamento do projeto por responsabilidade do cliente (fica destacado na História do projeto)</label>
         <label class="switch"><input type="checkbox" name="pinned" ${r.pinned ? 'checked' : ''}>Fixar no topo dos registros do projeto</label>
         <div class="form-error" hidden></div>
         <div class="form-actions">
@@ -513,6 +519,7 @@ export async function form({ params, query, state, navigate }) {
         err.hidden = true;
         const d = Object.fromEntries(new FormData(f));
         d.pinned = f.pinned.checked;
+        d.client_impact = f.client_impact.checked;
         d.task_ids = [...f.querySelectorAll('[name=task_link]:checked')].map(c => Number(c.value));
         delete d.task_link;
         d.type_id = type.id;

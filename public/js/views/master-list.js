@@ -237,13 +237,14 @@ const recordFields = (types, title) => (types.length ? html`<div class="field ml
             <select id="ml-bk-t" name="record_type"><option value="">Escolha…</option>${types.map(x => html`<option value="${x.id}">${x.name}</option>`)}</select>
             <span class="hint" data-appr hidden>Este tipo ainda passa por aprovação.</span></div>
           <div class="field"><label class="req" for="ml-bk-n">Título</label><input type="text" id="ml-bk-n" name="record_title" maxlength="160" value="${title}"></div></div>
+          <label class="ml-check"><input type="checkbox" name="client_impact"> Interfere no andamento do projeto por responsabilidade do cliente (fica destacado na História do projeto)</label>
           <div class="field"><span class="label">Imagens e anexos <small class="muted">(opcional)</small></span>
             <div class="ml-bk-att"><label class="btn btn-ghost btn-sm">${icon('camera')}Tirar foto${fileInput({ camera: true, data: 'data-bfile' })}</label>
               <label class="btn btn-ghost btn-sm">${icon('image')}Escolher imagens${fileInput({ data: 'data-bfile' })}</label>
               <label class="btn btn-ghost btn-sm">${icon('file')}PDF${fileInput({ pdf: true, multiple: true, data: 'data-bfile' })}</label></div>
             <div class="thumbs" data-bthumbs hidden></div></div></div>` : '');
 const recordBody = (x, files) => ({ create_record: x.create_record || null,
-  record: x.create_record === 'sim' ? { type_id: Number(x.record_type) || null, title: x.record_title, files: files.map(f => ({ data: f.data, name: f.name })) } : null });
+  record: x.create_record === 'sim' ? { type_id: Number(x.record_type) || null, title: x.record_title, client_impact: x.client_impact === 'on', files: files.map(f => ({ data: f.data, name: f.name })) } : null });
 function bindRecord(form, types, files) {
   const thumbs = form.querySelector('[data-bthumbs]');
   const drawFiles = () => {
@@ -269,7 +270,9 @@ function bindRecord(form, types, files) {
     const el = e.target;
     if (el.matches('[data-bfile]')) { if (el.files.length) addFiles(el); }
     else if (el.name === 'create_record') form.querySelector('[data-rec]').hidden = el.value !== 'sim';
-    else if (el.name === 'record_title') el.dataset.own = '1';
+    else if (el.name === 'record_title' || el.name === 'client_impact') el.dataset.own = '1';
+    // Motivo "Cliente": já sugere a marca (a pessoa pode tirar)
+    else if (el.name === 'reason' && form.client_impact && !form.client_impact.dataset.own) form.client_impact.checked = el.value.startsWith('Cliente');
     else if (el.name === 'record_type') form.querySelector('[data-appr]').hidden = !types.find(x => x.id === Number(el.value))?.needs_approval;
   });
 }

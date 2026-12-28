@@ -337,7 +337,7 @@ function readRecord(ctx, b, { ask = false } = {}) {
   if (b.create_record !== 'sim') return null;
   const type = types.find(x => x.id === intOrNull(b.record?.type_id));
   if (!type) throw badRequest('Escolha o tipo de registro.');
-  return { type_id: type.id, title: str(b.record?.title, { max: 160, required: true, label: 'Título do registro' }), origin: 'Lista Mestra', files: Array.isArray(b.record.files) ? b.record.files : [] };
+  return { type_id: type.id, title: str(b.record?.title, { max: 160, required: true, label: 'Título do registro' }), origin: 'Lista Mestra', client_impact: b.record.client_impact, files: Array.isArray(b.record.files) ? b.record.files : [] };
 }
 
 // ---------- Datas das etapas ----------

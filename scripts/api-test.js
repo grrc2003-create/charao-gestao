@@ -1893,6 +1893,26 @@ async function main() {
   const rgH = (await rgRic('GET', '/projects/1/history')).data;
   ok(rgH.chapters.length > 0 && rgH.chapters.some(c => c.paragraphs.some(x => x.includes('ATA-PRJ-001-001'))) && rgH.intro[0].includes('PRJ-001'), 'história do projeto narra a reunião no capítulo do mês');
   ok(rgH.vigentes.some(v => v.code === 'DEF-PRJ-001-001') && rgH.timeline.some(e => e.kind === 'registro'), 'história traz definições vigentes e a linha do tempo');
+  // Interferência do cliente: marca no registro e destaque na história
+  {
+    const nota = rgTid('Ocorrência / incidente');
+    const cid = (await rgRic('POST', '/projects/1/records', { type_id: nota, title: 'Cliente atrasou a liberação da fachada', body: 'Obra parada na frente norte.', client_impact: true })).data.id;
+    ok((await rgRic('GET', `/records/${cid}`)).data.client_impact === 1 && !rgH.client.records.length && rgH.chapters.every(c => !c.client_paragraphs.length), 'registro marcado como interferência do cliente; nenhum antigo é marcado sozinho');
+    const hh = async () => (await rgRic('GET', '/projects/1/history')).data;
+    let hc = await hh();
+    const ch = hc.chapters.at(-1);
+    ok(hc.client.records.length === 1 && hc.client.records[0].body.includes('frente norte') && ch.client_paragraphs.length === 1 && ch.paragraphs[ch.client_paragraphs[0]].includes('liberação da fachada'), 'história destaca a interferência no resumo e no parágrafo do mês');
+    ok(ch.detail.records.filter(r => r.client).length === 1 && hc.timeline.filter(e => e.kind === 'registro' && e.client).length === 1, 'destaque também na tabela do mês e na linha do tempo');
+    await rgRic('PUT', `/records/${cid}`, { title: 'Cliente atrasou a liberação', record_date: undefined });
+    ok((await rgRic('GET', `/records/${cid}`)).data.client_impact === 1, 'editar sem informar a marca mantém como estava');
+    ok((await rgRic('POST', `/records/${cid}/actions/unclient`)).data.client_impact === 0 && !(await hh()).client.records.length, 'desmarcar tira o destaque');
+    ok((await rgRic('POST', `/records/${rgAv.id}/actions/client`)).data.client_impact === 1 && (await hh()).client.records.some(r => r.id === rgAv.id), 'ata já emitida também pode ser marcada');
+    ok((await rgLia('POST', `/records/${cid}/actions/client`)).status === 403, 'quem não criou nem gerencia não marca');
+    await rgRic('POST', `/records/${rgAv.id}/actions/unclient`);
+    await rgRic('POST', `/records/${cid}/actions/client`);
+    await rgRic('POST', `/records/${cid}/actions/cancel`, { reason: 'Teste' });
+    ok(!(await hh()).client.records.length, 'registro cancelado não aparece');
+  }
   // Fotos na história: só com ?fotos=1; cada item uma vez, com o link do arquivo
   ok(rgH.chapters.every(c => c.photos === null), 'história sem a opção Fotos não carrega fotos');
   ok((await rgRic('POST', `/records/${rgAv.id}/files`, { files: [{ data: tinyPng(), caption: 'Quadro da reunião' }] })).status === 200, 'foto anexada à ata');
@@ -4761,11 +4781,11 @@ async function main() {
       ok((await put(clear)).status === 400 && (await put({ ...clear, reason: why.reason })).status === 400, 'apagar a data realizada exige motivo e explicação');
       ok((await put({ ...clear, ...why, create_record: 'sim', record: { title: 'Sem tipo' } })).status === 400 && (await put({ ...clear, ...why, create_record: 'sim', record: { type_id: type.id, title: 'x', files: [{ data: 'x' }] } })).status === 400
         && (await mA('GET', `/master-list/items/${cx.id}/history`)).data.item.done_count === 1, 'registro sem tipo ou com anexo inválido: nada muda nas datas');
-      const c1 = await put({ ...clear, ...why, create_record: 'sim', record: { type_id: type.id, title: 'Correção de datas (teste)', files: [{ data: tinyPng() }] } });
+      const c1 = await put({ ...clear, ...why, create_record: 'sim', record: { type_id: type.id, title: 'Correção de datas (teste)', client_impact: true, files: [{ data: tinyPng() }] } });
       const cr = (await mA('GET', `/records/${c1.data.record_id}`)).data;
       const crD = cr.record || cr;
       const ch = (await mA('GET', `/master-list/items/${cx.id}/history`)).data.changes;
-      ok(c1.status === 200 && c1.data.done_count === 0 && crD.files.length === 1 && crD.body.includes('etapa errada') && crD.body.includes('(realizado)') && ch[0].record_id === c1.data.record_id && ch[0].reason === why.reason && !ch[0].back,
+      ok(c1.status === 200 && crD.client_impact === 1 && c1.data.done_count === 0 && crD.files.length === 1 && crD.body.includes('etapa errada') && crD.body.includes('(realizado)') && ch[0].record_id === c1.data.record_id && ch[0].reason === why.reason && !ch[0].back,
         'com Sim: datas salvas, registro criado com a imagem e ligado ao histórico');
       const c2 = await put({ stages: cx.stages.map((s, i) => ({ stage_id: s.id, planned_date: mAdd(8 + i * 10), done_date: null, auto: i > 0 })), ...why, create_record: 'sim', record: { type_id: type.id, title: 'Nova previsão (teste)' } });
       const ch2 = (await mA('GET', `/master-list/items/${cx.id}/history`)).data.changes;

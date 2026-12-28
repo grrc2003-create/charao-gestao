@@ -50,10 +50,10 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
   const tasks = listVisible(ctx, 'WHERE t.project_id = ?', id);
   const s = summarize(tasks, ref);
   const rec = listRecords(ctx, id);
-  const records = rec.records.filter(r => r.in_report && !['cancelada', 'reprovada', 'rascunho'].includes(r.status))
+  const records = rec.records.filter(r => (r.in_report || r.client_impact) && !['cancelada', 'reprovada', 'rascunho'].includes(r.status))
     .sort((a, b) => a.record_date.localeCompare(b.record_date) || a.id - b.id);
   const ids = tasks.map(t => t.id);
-  const resch = ids.length ? all(`SELECT r.task_id, r.old_due, r.new_due, r.reason_name, r.created_at FROM task_reschedules r
+  const resch = ids.length ? all(`SELECT r.task_id, r.old_due, r.new_due, r.reason_name, r.by_client, r.created_at FROM task_reschedules r
     WHERE r.task_id IN (${ids.map(() => '?').join(',')}) ORDER BY r.id`, ...ids) : [];
   const measurements = ctx.user.can_contracts ? all(`SELECT m.code, m.ref_month, m.status, m.issued_at, m.nf_date, m.paid_date, c.code AS contract_code
     FROM measurements m JOIN contracts c ON c.id = m.contract_id WHERE c.project_id = ? AND m.status != 'rascunho' ORDER BY m.issued_at`, id) : [];
@@ -71,10 +71,10 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
   }
   for (const r of resch) {
     const t = tasks.find(x => x.id === r.task_id);
-    ev(localDate(r.created_at), 'reagendamento', `${t.code} reagendada`, `${fmtD(r.old_due)} → ${fmtD(r.new_due)} · ${r.reason_name}`, '#B7950B', { reason: r.reason_name });
+    ev(localDate(r.created_at), 'reagendamento', `${t.code} reagendada`, `${fmtD(r.old_due)} → ${fmtD(r.new_due)} · ${r.reason_name}`, '#B7950B', { reason: r.reason_name, client: !!r.by_client });
   }
   for (const r of records) {
-    ev(r.record_date, 'registro', `${r.code ? `${r.code} · ` : ''}${r.title}`, r.type_name, r.color, { record: r, icon: r.type_icon });
+    ev(r.record_date, 'registro', `${r.code ? `${r.code} · ` : ''}${r.title}`, r.type_name, r.color, { record: r, icon: r.type_icon, client: !!r.client_impact });
   }
   for (const m of measurements) ev(localDate(m.issued_at), 'medicao', `Medição ${m.code} emitida`, `referência ${m.ref_month.slice(5)}/${m.ref_month.slice(0, 4)}`, '#2A78D6');
   // Classificações (Grupo/Local/Etapa) concluídas
@@ -100,6 +100,7 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
     const recs = records.filter(r => inM(r.record_date));
     const evs = events.filter(e => inM(e.date));
     const par = [];
+    const client = []; // posição dos parágrafos que contam uma interferência do cliente
     const projEvents = evs.filter(e => e.kind === 'projeto');
     if (projEvents.length) par.push(endDot(projEvents.map((e, k) => `${k ? lowerFirst(e.title) : e.title} em ${fmtD(e.date)}`).join('; ')));
     if (created.length || done.length) {
@@ -113,6 +114,7 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
     const stages = evs.filter(e => e.kind === 'etapa');
     if (stages.length) par.push(`${stages.length === 1 ? 'Foi concluída a classificação' : 'Foram concluídas as classificações'} ${joinPt(stages.map(e => `“${e.stage}”`))}.`);
     for (const r of recs) {
+      if (r.client_impact) client.push(par.length);
       if (r.behavior === 'reuniao') {
         const names = r.participants.map(x => x.name).slice(0, 6);
         const c = r.item_counts || {};
@@ -147,8 +149,8 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
       done: done.sort((a, b) => a.delivered_date.localeCompare(b.delivered_date)).map(t => ({ code: t.code, title: t.title, assignee_name: respNames(t), stage_name: t.stage_name,
         date: t.delivered_date, due_date: t.due_date, on_time: t.on_time, days_late: t.days_late, early: t.due_date && t.delivered_date < t.due_date ? daysBetween(t.delivered_date, t.due_date) : 0, sub: !!t.parent_id })),
       reschedules: rs.map(r => ({ code: taskOf(r.task_id).code, title: taskOf(r.task_id).title, assignee_name: respNames(taskOf(r.task_id)), date: localDate(r.created_at), old_due: r.old_due, new_due: r.new_due,
-        days: r.old_due && r.new_due ? daysBetween(r.old_due, r.new_due) : null, reason: r.reason_name })),
-      records: recs.map(r => ({ id: r.id, date: r.record_date, code: r.code, title: r.title, type_name: r.type_name, color: r.color, icon: r.type_icon, status: r.eff_status })),
+        days: r.old_due && r.new_due ? daysBetween(r.old_due, r.new_due) : null, reason: r.reason_name, client: !!r.by_client })),
+      records: recs.map(r => ({ id: r.id, date: r.record_date, code: r.code, title: r.title, type_name: r.type_name, color: r.color, icon: r.type_icon, status: r.eff_status, client: !!r.client_impact })),
     };
     // Fotos do mês: cada item aparece uma vez — registro no mês da data dele; tarefa no mês da conclusão
     // (ou, se ainda aberta, no mês em que foi criada)
@@ -158,7 +160,7 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
         .map(t => ({ kind: 'tarefa', code: t.code, title: t.title, sub: !!t.parent_id, checklist: t.task_type === 'checklist', done: t.status === 'concluida',
           date: t.status === 'concluida' && t.delivered_date ? t.delivered_date : localDate(t.created_at), photos: pics.get(`t${t.id}`) })),
     ].sort((a, b) => a.date.localeCompare(b.date));
-    return { ym, label: monthLabel(ym), paragraphs: par, detail, photos, counts: { created: created.length, done: done.length, on_time: onTime, reschedules: rs.length, records: recs.length }, events: evs.map(({ record, ...e }) => e) };
+    return { ym, label: monthLabel(ym), paragraphs: par, client_paragraphs: client, detail, photos, counts: { created: created.length, done: done.length, on_time: onTime, reschedules: rs.length, records: recs.length }, events: evs.map(({ record, ...e }) => e) };
   });
 
   // ---------- Abertura e situação atual ----------
@@ -185,7 +187,17 @@ export function projectHistory(ctx, id, { photos: withPhotos = false } = {}) {
   if (pend.length || rec.summary.open) current.push(`Pendências de registros em aberto: ${rec.summary.open} (${rec.summary.late} em atraso).`);
   if (vigentes.length) current.push(`${plural(vigentes.length, 'definição está vigente', 'definições estão vigentes')} no projeto.`);
 
+  // ---------- Interferências do cliente (registros marcados e prazos reagendados por causa dele) ----------
+  const cliRecs = records.filter(r => r.client_impact);
+  const cliResch = resch.filter(r => r.by_client);
+  const client = {
+    records: cliRecs.map(r => ({ id: r.id, date: r.record_date, code: r.code, title: r.title, type_name: r.type_name, color: r.color, icon: r.type_icon, status: r.eff_status,
+      body: r.body ? (r.body.length > 600 ? `${r.body.slice(0, 600).trimEnd()}…` : r.body) : '', decided_by: r.decided_by })),
+    reschedules: cliResch.length, tasks: new Set(cliResch.map(r => r.task_id)).size,
+  };
+
   return {
+    client,
     project: { id: p.id, code: p.code, name: p.name, client: p.client, location: p.location, status: p.status, type_name: p.type_name, lead_name: p.lead_name,
       start_date: p.start_date, end_date: p.end_date, actual_end_date: p.actual_end_date },
     ref, summary: s, elapsed, intro, chapters, current,

@@ -7,7 +7,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'charao-weekly-'));
 process.env.DATA_DIR = dir;
 const db = await import('../server/db.js');
 db.migrate?.();
-const { weeklySummary, weeklyStatus, markWeeklySeen } = await import('../server/services/weekly-summary.js');
+const { teamWeekly, personWeekly, weeklySummary, weeklyStatus, markWeeklySeen } = await import('../server/services/weekly-summary.js');
 const { today, addDays, weekStart } = await import('../server/services/metrics.js');
 const { run, one } = db;
 
@@ -63,6 +63,24 @@ try {
   ok(l.metrics[1].value === 1 && l.fails.length === 2, 'cada pessoa vê só o que é dela', l.fails);
   const z = weeklySummary(ctx(nina));
   ok(z.empty && !z.fails.length, 'sem tarefas: resumo vazio, sem falhas', z);
+
+  // Equipe: quem lidera vê os vinculados (diretos e indiretos); administrador pode ver todos
+  const { accessContext } = await import('../server/lib/permissions.js');
+  const chefe = user('Coord Teste'), adm = user('Adm Teste');
+  run(`UPDATE users SET role = 'coordenador' WHERE id = ?`, chefe); run(`UPDATE users SET role = 'admin' WHERE id = ?`, adm);
+  run('UPDATE users SET manager_id = ? WHERE id = ?', chefe, eva); run('UPDATE users SET manager_id = ? WHERE id = ?', eva, nina);
+  const ac = id => accessContext(one('SELECT * FROM users WHERE id = ?', id));
+  const no = fn => { try { fn(); return 0; } catch (e) { return e.status; } };
+  const tw = teamWeekly(ac(chefe));
+  ok(tw.people.map(p => p.id).join() === [eva, nina].join() && tw.people[1].empty && tw.people[0].direct && !tw.people[1].direct, 'coordenador vê os vinculados diretos e indiretos, e só eles', tw.people);
+  ok(tw.totals.delivered === 4 && tw.totals.missed === 3 && tw.totals.ontime === 42.9 && tw.people[0].overdue === 3, 'totais da equipe batem com o resumo da pessoa', tw.totals);
+  const pe = personWeekly(ac(chefe), eva);
+  ok(JSON.stringify(pe.metrics) === JSON.stringify(d.metrics) && pe.headline.startsWith('fez 4 entregas') && pe.fails[0].items.length === d.fails[0].items.length, 'resumo da pessoa igual ao que ela vê', pe.headline);
+  ok(no(() => personWeekly(ac(chefe), leo)) === 403 && no(() => personWeekly(ac(leo), eva)) === 403 && no(() => teamWeekly(ac(leo))) === 403 && no(() => teamWeekly(ac(eva))) === 403 && no(() => teamWeekly(ac(chefe), { everyone: true })) === 403, 'quem não é vinculado não aparece; colaborador não vê a equipe');
+  const ta = teamWeekly(ac(adm), { everyone: true });
+  ok([eva, leo, nina, chefe].every(i => ta.people.some(p => p.id === i)) && !ta.people.some(p => p.id === adm) && !teamWeekly(ac(adm)).people.length, 'administrador vê a empresa toda ou só os vinculados');
+  run(`UPDATE users SET active = 0 WHERE id = ?`, nina);
+  ok(!teamWeekly(ac(chefe)).people.some(p => p.id === nina) && no(() => personWeekly(ac(chefe), nina)) === 404, 'pessoa desativada sai da lista');
 
   // Abre uma vez, só no dia definido
   const wd = ((new Date(`${today()}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;

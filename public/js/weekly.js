@@ -27,11 +27,13 @@ function historyChart(list) {
     <p class="wk-leg"><span><i class="wk-o"></i>No prazo</span><span><i class="wk-l"></i>Com atraso</span><span><i class="wk-m"></i>Venceu sem entrega</span></p>`;
 }
 
+const teamLink = d => (d.team ? html`<a class="btn btn-ghost" href="#/equipe/resumo-semanal" data-close>${icon('team')}Ver o resumo da minha equipe</a>` : '');
+
 function body(d) {
   return html`<div class="wk">
     <div class="wk-top wk-${d.tone}"><img src="/assets/mascote/${d.tone}.png" alt="" width="76" height="76">
-      <div><small>${fmtDate(d.start, 'short')} a ${fmtDate(d.end)}</small><b>${d.name.split(' ')[0]}, ${d.headline}</b>
-        ${d.vacation ? html`<small>Você esteve de férias em ${d.vacation.days} dia(s) desta semana.</small>` : ''}</div></div>
+      <div><small>${fmtDate(d.start, 'short')} a ${fmtDate(d.end)}</small><b>${d.name.split(' ')[0]}${d.own ? ', ' : d.headline.startsWith('nada') ? ': ' : ' '}${d.headline}</b>
+        ${d.vacation ? html`<small>${d.own ? 'Você esteve' : 'Esteve'} de férias em ${d.vacation.days} dia(s) desta semana.</small>` : ''}</div></div>
     <div class="wk-metrics">${d.metrics.map(m => html`<div class="wk-m1"><span>${m.label}</span><b>${show(m.value, m.unit)}</b>${delta(m)}
       <small>${m.hint}</small>${m.goal ? html`<small class="wk-goal st-${m.status}">Meta ${m.goal}${ST[m.status] ? ` · ${ST[m.status]}` : ''}</small>` : ''}</div>`)}</div>
     <section class="wk-sec wk-bad"><h3>${icon('alert')}Falhas</h3>
@@ -42,6 +44,7 @@ function body(d) {
       ${d.better.length ? html`<ul class="wk-plain">${d.better.map(t => html`<li>${t}</li>`)}</ul>` : html`<p class="wk-none">Nenhuma melhora em relação à semana anterior.</p>`}</section>
     <section class="wk-sec"><h3>${icon('dashboard')}Últimas ${d.history.length} semanas</h3>${historyChart(d.history)}
       <p class="wk-note">O percentual é o cumprimento do prazo. A meta só é avaliada com ${d.min_base} itens ou mais na semana.</p></section>
+    ${teamLink(d)}
   </div>`;
 }
 
@@ -52,8 +55,19 @@ export async function openWeekly() {
   try {
     const d = await api('/me/weekly');
     await sheet({ title: 'Resumo da semana passada', wide: true, submitLabel: 'Entendi', body: d.empty
-      ? html`<div class="wk"><p class="wk-none">Você não teve tarefas com prazo nem entregas nas últimas duas semanas.</p></div>` : body(d) });
+      ? html`<div class="wk"><p class="wk-none">Você não teve tarefas com prazo nem entregas nas últimas duas semanas.</p>${teamLink(d)}</div>` : body(d) });
     await api('/me/weekly/seen', { method: 'POST' });
+  } catch (e) { toast(e.message, 'err'); } finally { opening = false; }
+}
+
+// Resumo de uma pessoa da equipe (administrador, gestor ou coordenador). Não marca como visto para ela.
+export async function openPersonWeekly(id) {
+  if (opening) return;
+  opening = true;
+  try {
+    const d = await api(`/weekly-team/${id}`);
+    await sheet({ title: `Semana de ${d.name}`, wide: true, submitLabel: 'Fechar', body: d.empty
+      ? html`<div class="wk"><p class="wk-none">Sem tarefas com prazo nem entregas nas últimas duas semanas.</p></div>` : body(d) });
   } catch (e) { toast(e.message, 'err'); } finally { opening = false; }
 }
 

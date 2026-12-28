@@ -324,6 +324,7 @@ api.get('/api/meta', (req, res, { ctx }) => {
       // Tela de entrada: Meu painel ou Visão da empresa (se a seção estiver liberada)
       home: ctx.user.home === 'empresa' && hasSection(ctx.user, 'dashboard') ? 'empresa' : 'pessoal',
       manage_projects: isAdmin(ctx.user) || isManagerRole(ctx.user),
+      weekly_team: Weekly.canSeeTeam(ctx),
       view_audit: hasSection(ctx.user, 'auditoria'),
       sections: [...sectionsOf(ctx.user)],
       manage_settings: canManageSettings(ctx.user),
@@ -480,6 +481,8 @@ api.get('/api/signatures/:id/image', (req, res, { ctx, params }) => sendFile(req
 api.get('/api/me/signature', (req, res, { ctx }) => send(res, 200, Signatures.mySignature(ctx)));
 // Resumo semanal do Charão (sempre o da própria pessoa)
 api.get('/api/me/weekly', (req, res, { ctx }) => send(res, 200, Weekly.weeklySummary(ctx)));
+api.get('/api/weekly-team', (req, res, { ctx, query }) => send(res, 200, Weekly.teamWeekly(ctx, { everyone: query.get('todos') === '1' })));
+api.get('/api/weekly-team/:id', (req, res, { ctx, params }) => send(res, 200, Weekly.personWeekly(ctx, intOrNull(params.id))));
 api.get('/api/me/weekly/status', (req, res, { ctx }) => send(res, 200, Weekly.weeklyStatus(ctx)));
 api.post('/api/me/weekly/seen', (req, res, { ctx }) => send(res, 200, Weekly.markWeeklySeen(ctx)));
 // Preferências pessoais: reações do Charão às telas (os avisos de tarefas continuam)

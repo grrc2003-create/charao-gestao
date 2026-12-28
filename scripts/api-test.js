@@ -5182,6 +5182,9 @@ async function main() {
     const w = await km('GET', '/me/weekly');
     ok(w.status === 200 && w.data.name === 'Marcos Silva' && w.data.metrics.length === 4 && w.data.history.length === 6, 'a pessoa recebe o próprio resumo');
     ok((await km('POST', '/me/weekly/seen')).status === 200 && (await km('GET', '/me/weekly/status')).data.due === false && (await kr('GET', '/me/weekly/status')).data.due === true, 'visto por um, não abre de novo para ele e continua para os outros');
+    const tk = (await kr('GET', '/weekly-team')).data;
+    ok(tk.people.some(p => p.name === 'Marcos Silva') && !tk.people.some(p => p.name === 'Camila Rocha') && !tk.can_everyone && (await kr('GET', '/weekly-team?todos=1')).status === 403, 'gestor vê o resumo da semana só da equipe dele');
+    ok((await ka('GET', '/weekly-team?todos=1')).data.people.length > tk.people.length && (await km('GET', '/weekly-team')).status === 403 && (await km('GET', '/meta')).data.can.weekly_team === false, 'administrador vê todos; colaborador não vê a equipe');
     ok((await fetch(BASE + '/api/me/weekly', { headers: { 'X-Requested-With': 'charao-app' } })).status === 401, 'sem login não há resumo');
     await ka('PUT', '/settings/general', { weekly_day: 1 });
   }

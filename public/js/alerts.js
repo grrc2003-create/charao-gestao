@@ -168,7 +168,7 @@ export function screenMood(m, key, enabled = true) {
 }
 
 // Chamado ao montar o layout: liga o mascote e atualiza a cada minuto (e ao voltar para a aba)
-export function startAlerts() {
+export function startAlerts({ team = false } = {}) {
   const root = document.getElementById('charao');
   if (!root) return;
   known = null;
@@ -180,6 +180,7 @@ export function startAlerts() {
         <button type="button" class="icon-btn" data-ch-close aria-label="Fechar avisos">✕</button></header>
       <div class="ch-list"></div>
       <button type="button" class="ch-week" data-ch-week>${icon('calendar')}Ver meu resumo da semana passada</button>
+      ${team ? html`<a class="ch-week" href="#/equipe/resumo-semanal" data-ch-team>${icon('team')}Ver o resumo da minha equipe</a>` : ''}
       <button type="button" class="ch-hide" data-ch-hide>Esconder o Charão até o próximo aviso</button>
     </div>
     <div class="ch-bubble" hidden aria-live="polite"></div>
@@ -187,6 +188,7 @@ export function startAlerts() {
   root.addEventListener('click', async e => {
     if (e.target.closest('.ch-btn') || e.target.closest('.ch-bubble')) return setOpen(root.querySelector('.ch-panel').hidden);
     if (e.target.closest('[data-ch-close]') || e.target.closest('[data-open-task]')) return setOpen(false);
+    if (e.target.closest('[data-ch-team]')) return setOpen(false);
     if (e.target.closest('[data-ch-week]')) { setOpen(false); return openWeekly(); }
     const pt = e.target.closest('[data-pt]');
     if (pt) return goPoint(Number(pt.dataset.pt));

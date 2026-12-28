@@ -1,7 +1,9 @@
 // Resumo semanal do Charão: como a pessoa foi na semana passada (segunda a domingo), comparada com a anterior.
 // Abre sozinho uma vez, no dia definido pelo administrador (Configurações → Resumo semanal); nos outros dias, pelo mascote.
-// Cada um vê só o próprio. Usa as mesmas regras dos indicadores (o que conta, itens de check-list, metas).
+// Cada um vê o próprio; administrador, gestor e coordenador veem também o das pessoas vinculadas a eles (organograma). Usa as mesmas regras dos indicadores (o que conta, itens de check-list, metas).
 import { all, one, run } from '../db.js';
+import { isAdmin, isManagerRole, canSeeTask } from '../lib/permissions.js';
+import { badRequest, forbidden, notFound } from '../lib/http.js';
 import { isResponsible } from '../lib/responsibles.js';
 import { clientShift, countsInIndicators, today, addDays, daysBetween, localDate, weekStart, REVIEW_LIMIT_HOURS } from './metrics.js';
 import { listAllForIndicators } from './tasks.js';
@@ -72,15 +74,21 @@ function returned(mine, w) {
   return [...ids].map(id => byId.get(id));
 }
 
-const items = (list, sub) => ({
+// see: esconde da lista (não da contagem) a tarefa que quem consulta não pode abrir
+const items = (list, sub, see) => ({
   total: list.length,
-  items: list.slice(0, MAX_ITEMS).map(t => ({ code: t.code, title: t.title, sub: sub(t), href: `#/tarefas/${t.checklist_item ? t.parent_id : t.id}` })),
+  items: list.filter(see).slice(0, MAX_ITEMS).map(t => ({ code: t.code, title: t.title, sub: sub(t), href: `#/tarefas/${t.checklist_item ? t.parent_id : t.id}` })),
 });
 
-export function weeklySummary(ctx) {
-  const me = ctx.user;
+function loadUnits() {
   const tasks = listAllForIndicators();
-  const units = [...tasks, ...checklistItemsAsSubtasks(tasks)].filter(countsInIndicators);
+  return { byId: new Map(tasks.map(t => [t.id, t])), units: [...tasks, ...checklistItemsAsSubtasks(tasks)].filter(countsInIndicators) };
+}
+
+export function weeklySummary(ctx, me = ctx.user, data = loadUnits()) {
+  const own = me.id === ctx.user.id;
+  const { units, byId } = data;
+  const see = t => own || canSeeTask(ctx, t.checklist_item ? byId.get(t.parent_id) || t : t);
   const mine = units.filter(t => isResponsible(t, me.id));
   const reviews = units.filter(t => t.review_leader_id === me.id);
   const start = lastWeek();
@@ -102,14 +110,14 @@ export function weeklySummary(ctx) {
   const days = k => n(k, 'dia', 'dias');
   const byLate = list => [...list].sort((a, b) => b.days_late - a.days_late);
   const fails = [];
-  const fail = (list, text, sub) => { if (list.length) fails.push({ text, ...items(list, sub) }); };
+  const fail = (list, text, sub) => { if (list.length) fails.push({ text, ...items(list, sub, see) }); };
   fail(w.missed, `${n(w.missed.length, 'tarefa venceu e não foi entregue', 'tarefas venceram e não foram entregues')} na semana.`,
     t => `venceu em ${dm(dueOn(t, w.end))}${t.delivered ? ` · entregue depois, em ${dm(t.delivered_date)}` : ''}`);
   fail(byLate(w.late), `${n(w.late.length, 'entrega saiu com atraso', 'entregas saíram com atraso')}.`, t => `${days(t.days_late)} de atraso`);
   fail(w.corrective, `${n(w.corrective.length, 'prazo só foi refeito depois de vencido', 'prazos só foram refeitos depois de vencidos')}.`, t => `prazo atual: ${dm(t.due_date)}`);
   fail(back, `${n(back.length, 'entrega foi devolvida', 'entregas foram devolvidas')} para ajustes.`, () => 'devolvida na conferência');
   fail(w.filling, `${n(w.filling.length, 'conclusão foi registrada', 'conclusões foram registradas')} depois do dia real.`, t => `registrada ${days(t.filling_delay_days)} depois`);
-  fail(w.reviews, `${n(w.reviews.length, 'conferência sua passou', 'conferências suas passaram')} de ${REVIEW_LIMIT_HOURS} horas.`, t => `${t.review_late_hours} h de espera`);
+  fail(w.reviews, `${own ? n(w.reviews.length, 'conferência sua passou', 'conferências suas passaram') : n(w.reviews.length, 'conferência passou', 'conferências passaram')} de ${REVIEW_LIMIT_HOURS} horas.`, t => `${t.review_late_hours} h de espera`);
 
   // ---------- O que mudou em relação à semana anterior ----------
   // Percentuais só são comparados com ao menos 3 itens nas duas semanas (abaixo disso, um item muda tudo)
@@ -125,16 +133,61 @@ export function weeklySummary(ctx) {
   const vac = vacationsOverlapping(me.id, w.start, w.end)[0];
   const empty = !w.base && !w.overdue.length && !p.base && !fails.length;
   const missedTxt = w.missed.length ? `${n(w.missed.length, 'tarefa venceu', 'tarefas venceram')} sem entrega` : '';
-  const headline = w.delivered.length ? `você fez ${n(w.delivered.length, 'entrega', 'entregas')}, ${w.onTime === w.delivered.length ? (w.onTime === 1 ? 'no prazo' : 'todas no prazo') : `${w.onTime} no prazo`}${missedTxt ? `, e ${missedTxt}` : ''}.`
-    : missedTxt ? `você não fez entregas na semana e ${missedTxt}.`
-      : w.overdue.length ? `você não fez entregas na semana e tem ${n(w.overdue.length, 'tarefa atrasada', 'tarefas atrasadas')}.` : 'nada vencia na sua semana.';
+  const you = own ? 'você ' : '';
+  const headline = w.delivered.length ? `${you}fez ${n(w.delivered.length, 'entrega', 'entregas')}, ${w.onTime === w.delivered.length ? (w.onTime === 1 ? 'no prazo' : 'todas no prazo') : `${w.onTime} no prazo`}${missedTxt ? `, e ${missedTxt}` : ''}.`
+    : missedTxt ? `${you}não fez entregas na semana e ${missedTxt}.`
+      : w.overdue.length ? `${you}não fez entregas na semana e tem ${n(w.overdue.length, 'tarefa atrasada', 'tarefas atrasadas')}.` : `nada vencia na ${own ? 'sua ' : ''}semana.`;
   const bad = fails.length + worse.length;
   return {
-    name: me.name, start: w.start, end: w.end, day: getSetting('weekly_day'), empty, headline,
+    id: me.id, own, team: own && canSeeTeam(ctx), name: me.name, start: w.start, end: w.end, day: getSetting('weekly_day'), empty, headline,
     tone: !w.base && !w.overdue.length && !bad ? 'espera' : !bad ? 'parabens' : better.length ? 'atencao' : 'insatisfacao',
     vacation: vac ? { start: vac.start_date, end: vac.end_date, days: daysBetween(vac.start_date > w.start ? vac.start_date : w.start, vac.end_date < w.end ? vac.end_date : w.end) + 1 } : null,
     metrics, fails, worse, better,
     history: weeks.map(x => ({ start: x.start, end: x.end, on_time: x.onTime, late: x.late.length, missed: x.missed.length, pct: x.ontimePct })),
     min_base: MIN_BASE,
   };
+}
+
+// ---------- Resumo da equipe ----------
+// Administrador: a equipe dele ou a empresa toda. Gestor e coordenador: só quem está abaixo deles no organograma (direta ou indiretamente).
+export const canSeeTeam = ctx => isAdmin(ctx.user) || (isManagerRole(ctx.user) && !!ctx.team?.size);
+
+function teamPeople(ctx, everyone) {
+  return all(`SELECT u.id, u.name, u.job_title, u.role, u.is_external, u.manager_id, m.name AS manager_name FROM users u LEFT JOIN users m ON m.id = u.manager_id
+    WHERE u.active = 1 AND u.id <> ? ORDER BY u.name COLLATE NOCASE`, ctx.user.id).filter(u => everyone || ctx.team.has(u.id));
+}
+
+export function teamWeekly(ctx, { everyone = false } = {}) {
+  if (!canSeeTeam(ctx)) throw forbidden('O resumo da equipe é para administradores e para quem tem pessoas vinculadas.');
+  if (everyone && !isAdmin(ctx.user)) throw forbidden('Somente administradores veem a empresa toda.');
+  const data = loadUnits();
+  const people = teamPeople(ctx, everyone).map(u => {
+    const d = weeklySummary(ctx, u, data);
+    const m = Object.fromEntries(d.metrics.map(x => [x.key, x]));
+    const h = d.history[d.history.length - 1];
+    return { id: u.id, name: u.name, job_title: u.job_title, external: !!u.is_external, manager_name: u.manager_name, direct: u.manager_id === ctx.user.id,
+      empty: d.empty, tone: d.tone, headline: d.headline, vacation: d.vacation, on_time: h.on_time, late: h.late, missed: h.missed,
+      ontime: { value: m.ontime.value, prev: m.ontime.prev, status: m.ontime.status }, delivered: m.delivered.value, overdue: m.overdue.value, overdue_prev: m.overdue.prev };
+  });
+  const sum = k => people.reduce((a, p) => a + p[k], 0);
+  const base = sum('on_time') + sum('late') + sum('missed');
+  const start = lastWeek();
+  const goal = goals().find(g => g.key === 'ontime');
+  const value = pct(sum('on_time'), base);
+  return {
+    start, end: addDays(start, 6), everyone, can_everyone: isAdmin(ctx.user), min_base: MIN_BASE, goal: goal.meta,
+    // Quem mais precisa de atenção primeiro
+    people: people.sort((a, b) => a.empty - b.empty || (b.missed + b.late) - (a.missed + a.late) || b.overdue - a.overdue || a.name.localeCompare(b.name, 'pt-BR')),
+    totals: { people: people.length, on_time: sum('on_time'), late: sum('late'), missed: sum('missed'), delivered: sum('delivered'), overdue: sum('overdue'),
+      ontime: value, status: base >= MIN_BASE ? statusOf(goal, value) : 'sem_dados' },
+  };
+}
+
+export function personWeekly(ctx, id) {
+  if (!id) throw badRequest('Pessoa inválida.');
+  if (id === ctx.user.id) return weeklySummary(ctx);
+  if (!canSeeTeam(ctx) || !(isAdmin(ctx.user) || ctx.team.has(id))) throw forbidden('Esta pessoa não está vinculada a você.');
+  const u = one('SELECT id, name FROM users WHERE id = ? AND active = 1', id);
+  if (!u) throw notFound('Pessoa não encontrada.');
+  return weeklySummary(ctx, u);
 }

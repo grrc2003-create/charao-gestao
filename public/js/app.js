@@ -12,6 +12,7 @@ import * as Dashboard from './views/dashboard.js';
 import * as MyPanel from './views/my-panel.js';
 import * as Records from './views/records.js';
 import * as Team from './views/team.js';
+import * as TeamWeek from './views/team-week.js';
 import * as TeamVacations from './views/team-vacations.js';
 import * as ReportAta from './views/report-ata.js';
 import * as ReportHistory from './views/report-history.js';
@@ -124,6 +125,7 @@ const routes = [
   ['/imprimir/processo/:id', ProcessesPrint.one, { print: true }],
   ['/equipe/organograma', Team.org],
   ['/equipe/ferias', TeamVacations.view],
+  ['/equipe/resumo-semanal', TeamWeek.view],
   ['/equipe/cadastro', Team.list],
   ['/equipe/cadastro/novo', Team.form],
   ['/equipe/cadastro/:id', Team.form],
@@ -214,6 +216,7 @@ function sectionOfPath(path) {
   if (path.startsWith('/fornecedores')) return 'fornecedores';
   if (path.startsWith('/ferramentas')) return 'ferramentas';
   if (path.startsWith('/folha') || path.startsWith('/imprimir/folha')) return 'folha';
+  if (path === '/equipe/resumo-semanal') return null; // quem pode ver é definido pelo organograma
   if (path.startsWith('/equipe/cadastro')) return 'equipe|cadastro_usuarios';
   if (path.startsWith('/equipe') || path.startsWith('/imprimir/organograma')) return 'equipe';
   if (path === '/processos/novo' || /^\/processos\/\d+\/editar$/.test(path)) return 'processos';
@@ -269,6 +272,7 @@ function mobileNav() {
     ['/processos', 'Processos da Empresa', 'checklist'],
     ...(sec('ferramentas') ? [['/ferramentas', 'Ferramentas de Gestão', 'spark']] : []),
     ...(sec('equipe') ? [['/equipe/organograma', 'Organograma', 'team'], ['/equipe/ferias', 'Férias', 'calendar']] : []),
+    ...(c.weekly_team ? [['/equipe/resumo-semanal', 'Resumo da semana', 'dashboard']] : []),
     ...(rosterOk() ? [['/equipe/cadastro', 'Cadastro da Equipe', 'user']] : []),
     ...(reportsOk() ? [['/relatorios', 'Relatórios', 'reports']] : []),
     ...(c.view_audit ? [['/auditoria', 'Auditoria', 'shield']] : []),
@@ -310,10 +314,11 @@ function shell() {
         ${sec('folha') ? html`<a href="#/folha" data-nav="/folha">${icon('users')}<span>Folha (Administrativa)</span></a>` : ''}
         <a href="#/processos" data-nav="/processos">${icon('checklist')}<span>Processos da Empresa</span></a>
         ${sec('ferramentas') ? html`<a href="#/ferramentas" data-nav="/ferramentas">${icon('spark')}<span>Ferramentas de Gestão</span></a>` : ''}
-        ${rosterOk() ? html`<div class="sidebar-tag sidebar-group">Gestão da Equipe</div>
+        ${rosterOk() || state.meta?.can.weekly_team ? html`<div class="sidebar-tag sidebar-group">Gestão da Equipe</div>
           ${sec('equipe') ? html`<a href="#/equipe/organograma" data-nav="/equipe/organograma">${icon('team')}<span>Organograma</span></a>
           <a href="#/equipe/ferias" data-nav="/equipe/ferias">${icon('calendar')}<span>Férias</span></a>` : ''}
-          <a href="#/equipe/cadastro" data-nav="/equipe/cadastro">${icon('user')}<span>Cadastro da Equipe</span></a>` : ''}
+          ${state.meta?.can.weekly_team ? html`<a href="#/equipe/resumo-semanal" data-nav="/equipe/resumo-semanal">${icon('dashboard')}<span>Resumo da semana</span></a>` : ''}
+          ${rosterOk() ? html`<a href="#/equipe/cadastro" data-nav="/equipe/cadastro">${icon('user')}<span>Cadastro da Equipe</span></a>` : ''}` : ''}
         ${showUsersNav() || reportsOk() || state.meta?.can.view_audit || state.meta?.can.manage_settings ? html`<hr class="sidebar-sep">` : ''}
         ${showUsersNav() ? html`<a href="#/usuarios" data-nav="/usuarios">${icon('users')}<span>Usuários</span></a>` : ''}
         ${reportsOk() ? html`<a href="#/relatorios" data-nav="/relatorios">${icon('reports')}<span>Relatórios</span></a>` : ''}
@@ -334,7 +339,7 @@ function shell() {
       ${mob.more.length ? html`<a href="#" data-more data-more-paths="${mob.more.map(m => m[0]).join(' ')}" role="button">${icon('more')}<span>Mais</span></a>` : ''}
     </nav>`.toString();
   app.querySelector('[data-more]')?.addEventListener('click', e => { e.preventDefault(); openMoreMenu(mob.more); });
-  startAlerts();
+  startAlerts({ team: !!state.meta?.can.weekly_team });
   fitSidebar();
   // Logo, foto e fontes carregam depois: refaz o ajuste quando mudam de tamanho
   if (window.ResizeObserver) {

@@ -228,15 +228,64 @@ async function itemSheet(d, it, projectId, done) {
   if (r) { toast(it ? 'Projeto salvo.' : 'Projeto incluído na Lista Mestra.'); done(); }
 }
 
-// Atualizar datas: previsto e realizado de cada etapa; mudar previsão já existente exige motivo e explicação.
+// Pergunta "Criar um registro no projeto?" (sem resposta marcada), com tipo, título e anexos. Usada ao retroceder e ao atualizar datas.
+const recordFields = (types, title) => (types.length ? html`<div class="field ml-bk-rec"><span class="label req">Criar um registro no projeto?</span>
+        <div class="segmented" role="radiogroup" aria-label="Criar um registro no projeto?">
+          <label><input type="radio" name="create_record" value="sim">Sim<small>Fica nos registros do projeto, com o motivo e as etapas</small></label>
+          <label><input type="radio" name="create_record" value="nao">Não<small>Fica só no histórico da Lista Mestra</small></label></div></div>
+        <div data-rec hidden><div class="form-row"><div class="field"><label class="req" for="ml-bk-t">Tipo de registro</label>
+            <select id="ml-bk-t" name="record_type"><option value="">Escolha…</option>${types.map(x => html`<option value="${x.id}">${x.name}</option>`)}</select>
+            <span class="hint" data-appr hidden>Este tipo ainda passa por aprovação.</span></div>
+          <div class="field"><label class="req" for="ml-bk-n">Título</label><input type="text" id="ml-bk-n" name="record_title" maxlength="160" value="${title}"></div></div>
+          <div class="field"><span class="label">Imagens e anexos <small class="muted">(opcional)</small></span>
+            <div class="ml-bk-att"><label class="btn btn-ghost btn-sm">${icon('camera')}Tirar foto${fileInput({ camera: true, data: 'data-bfile' })}</label>
+              <label class="btn btn-ghost btn-sm">${icon('image')}Escolher imagens${fileInput({ data: 'data-bfile' })}</label>
+              <label class="btn btn-ghost btn-sm">${icon('file')}PDF${fileInput({ pdf: true, multiple: true, data: 'data-bfile' })}</label></div>
+            <div class="thumbs" data-bthumbs hidden></div></div></div>` : '');
+const recordBody = (x, files) => ({ create_record: x.create_record || null,
+  record: x.create_record === 'sim' ? { type_id: Number(x.record_type) || null, title: x.record_title, files: files.map(f => ({ data: f.data, name: f.name })) } : null });
+function bindRecord(form, types, files) {
+  const thumbs = form.querySelector('[data-bthumbs]');
+  const drawFiles = () => {
+    thumbs.hidden = !files.length;
+    thumbs.innerHTML = files.map((f, i) => html`<figure class="thumb ${f.pdf ? 'thumb-pdf' : ''}" style="cursor:default">${f.pdf ? html`<a>${icon('file')}<span class="pdf-name">${f.name}</span></a>` : html`<img src="${f.data}" alt="Imagem ${i + 1}">`}
+      <button type="button" class="rm" data-brm="${i}" aria-label="Remover anexo ${i + 1}">✕</button></figure>`.toString()).join('');
+  };
+  const addFiles = async inp => {
+    const submit = form.querySelector('[type=submit]');
+    submit.disabled = true;
+    try {
+      const add = await readAttachments(inp.files);
+      if (files.length + add.length > 10) throw new Error('Anexe até 10 arquivos.');
+      if ([...files, ...add].reduce((n, f) => n + f.data.length, 0) > 11_000_000) throw new Error('Os anexos passam do limite de um envio. Depois de criar, anexe os demais na página do registro.');
+      files.push(...add);
+      drawFiles();
+    } catch (ex) { toast(ex.message, 'error'); }
+    inp.value = '';
+    submit.disabled = false;
+  };
+  thumbs?.addEventListener('click', e => { const b = e.target.closest('[data-brm]'); if (b) { files.splice(Number(b.dataset.brm), 1); drawFiles(); } });
+  form.addEventListener('change', e => {
+    const el = e.target;
+    if (el.matches('[data-bfile]')) { if (el.files.length) addFiles(el); }
+    else if (el.name === 'create_record') form.querySelector('[data-rec]').hidden = el.value !== 'sim';
+    else if (el.name === 'record_title') el.dataset.own = '1';
+    else if (el.name === 'record_type') form.querySelector('[data-appr]').hidden = !types.find(x => x.id === Number(el.value))?.needs_approval;
+  });
+}
+
+// Atualizar datas: previsto e realizado de cada etapa; mudar previsão já existente ou apagar o realizado exige motivo e explicação
+// (e a resposta sobre criar um registro no projeto).
 // "Deslocar as seguintes" leva o mesmo número de dias para as próximas etapas ainda não concluídas.
 async function datesSheet(d, it, done) {
   const t = todayISO();
-  const r = await sheet({
+  const types = d.record_types || [];
+  const files = [];
+  const p = sheet({
     title: `Atualizar datas · ${it.title}`, wide: true, submitLabel: 'Salvar datas',
     body: html`<p class="muted" style="margin:0 0 6px">${it.project_code} · ${it.project_name}. A data base é a primeira previsão de cada etapa e não muda (salvo nova linha de base).</p>
       <div class="table-wrap"><table class="data ml-dt"><thead><tr><th>Etapa</th><th>Base</th><th>Previsto</th><th>Realizado</th></tr></thead><tbody>
-        ${it.stages.map(s => html`<tr data-st="${s.id}" data-old="${s.planned_date || ''}"><td>${s.name}</td><td class="ml-base" data-l="Base">${d0(s.base_date)}</td>
+        ${it.stages.map(s => html`<tr data-st="${s.id}" data-old="${s.planned_date || ''}" data-oldd="${s.done_date || ''}"><td>${s.name}</td><td class="ml-base" data-l="Base">${d0(s.base_date)}</td>
           <td data-l="Previsto"><input type="date" data-p value="${s.planned_date || ''}" data-prev="${s.planned_date || ''}" aria-label="Previsto: ${s.name}"></td>
           <td data-l="Realizado"><span class="ml-done"><input type="date" data-d value="${s.done_date || ''}" max="${t}" aria-label="Realizado: ${s.name}">
             <button type="button" class="btn btn-ghost btn-sm" data-today title="Concluída hoje">Hoje</button></span></td></tr>`)}
@@ -245,17 +294,22 @@ async function datesSheet(d, it, done) {
       <label class="ml-check"><input type="checkbox" data-cascade checked> Ao mudar uma previsão, deslocar as etapas seguintes (ainda não concluídas) pelo mesmo número de dias</label>
       ${d.can_rebase ? html`<label class="ml-check"><input type="checkbox" name="rebaseline" data-rebase> Redefinir a linha de base com estas datas (replanejamento aprovado / aditivo)</label>` : ''}
       <div class="ml-why" data-why hidden>
-        <p class="ml-why-t">${icon('alert')}Previsão alterada: informe o motivo</p>
+        <p class="ml-why-t">${icon('alert')}<span data-why-t>Informe o motivo da alteração</span></p>
         <div class="form-row"><div class="field"><label class="req" for="ml-why-r">Motivo</label><select id="ml-why-r" name="reason"><option value="">Escolha…</option>${d.reasons.map(x => html`<option>${x}</option>`)}</select></div></div>
         <div class="field"><label class="req" for="ml-why-e">Explique o porquê</label><textarea id="ml-why-e" name="explanation" rows="2" maxlength="1000" placeholder="Ex.: cliente pediu revisão do layout do 2º pavimento em 05/11"></textarea></div>
+        ${recordFields(types, `Alteração de datas: ${it.title}`.slice(0, 160))}
       </div>`,
     onSubmit: (x, form) => {
       const stages = [...form.querySelectorAll('tr[data-st]')].map(tr => ({ stage_id: Number(tr.dataset.st), planned_date: tr.querySelector('[data-p]').value || null,
         done_date: tr.querySelector('[data-d]').value || null, auto: tr.dataset.auto === '1' }));
-      return api(`/master-list/items/${it.id}/stages`, { method: 'PUT', body: { stages, reason: x.reason, explanation: x.explanation, rebaseline: !!x.rebaseline } });
+      const why = !form.querySelector('[data-why]').hidden;
+      if (why && types.length && !x.create_record) throw new Error('Responda se deseja criar um registro no projeto.');
+      return api(`/master-list/items/${it.id}/stages`, { method: 'PUT', body: { stages, reason: x.reason, explanation: x.explanation, rebaseline: !!x.rebaseline, ...(why ? recordBody(x, files) : {}) } });
     },
   });
-  if (r) { toast('Datas atualizadas.'); done(); }
+  bindRecord(document.querySelector('.sheet-backdrop:last-child form'), types, files);
+  const r = await p;
+  if (r) { toast(r.record_id ? 'Datas atualizadas e registro criado no projeto.' : 'Datas atualizadas.'); done(); }
 }
 // Comportamento do formulário de datas (deslocamento das seguintes e motivo obrigatório)
 document.addEventListener('change', e => {
@@ -294,8 +348,10 @@ document.addEventListener('change', e => {
   const changed = rows.some(tr => tr.dataset.old && tr.querySelector('[data-p]').value !== tr.dataset.old);
   const rebase = form.querySelector('[data-rebase]')?.checked;
   const why = form.querySelector('[data-why]');
-  why.hidden = !(changed || rebase);
-  why.querySelectorAll('select, textarea').forEach(el => { el.required = !why.hidden; });
+  const cleared = rows.some(tr => tr.dataset.oldd && !tr.querySelector('[data-d]').value);
+  why.hidden = !(changed || rebase || cleared);
+  why.querySelector('[data-why-t]').textContent = cleared ? 'Data realizada apagada (a etapa volta a ficar em aberto): informe o motivo' : changed ? 'Previsão alterada: informe o motivo' : 'Nova linha de base: informe o motivo';
+  why.querySelectorAll('[name=reason], [name=explanation]').forEach(el => { el.required = !why.hidden; });
   rows.forEach(tr => tr.classList.toggle('is-changed', !!tr.dataset.old && tr.querySelector('[data-p]').value !== tr.dataset.old));
 });
 document.addEventListener('click', e => {
@@ -339,22 +395,9 @@ async function backSheet(d, id, done) {
         <textarea id="ml-bk-e" name="explanation" rows="3" maxlength="1000" required placeholder="Ex.: cliente pediu novo layout depois do anteprojeto aprovado"></textarea></div>
       <div data-rows>${rows(opts[opts.length - 1].id)}</div>
       <label class="ml-check"><input type="checkbox" data-bshift checked> Deslocar as etapas seguintes pelo mesmo número de dias</label>
-      ${types.length ? html`<div class="field ml-bk-rec"><span class="label req">Criar um registro no projeto?</span>
-        <div class="segmented" role="radiogroup" aria-label="Criar um registro no projeto?">
-          <label><input type="radio" name="create_record" value="sim">Sim<small>Fica nos registros do projeto, com o motivo e as etapas</small></label>
-          <label><input type="radio" name="create_record" value="nao">Não<small>Fica só no histórico da Lista Mestra</small></label></div></div>
-        <div data-rec hidden><div class="form-row"><div class="field"><label class="req" for="ml-bk-t">Tipo de registro</label>
-            <select id="ml-bk-t" name="record_type"><option value="">Escolha…</option>${types.map(x => html`<option value="${x.id}">${x.name}</option>`)}</select>
-            <span class="hint" data-appr hidden>Este tipo ainda passa por aprovação.</span></div>
-          <div class="field"><label class="req" for="ml-bk-n">Título</label><input type="text" id="ml-bk-n" name="record_title" maxlength="160" value="${titleOf(opts[opts.length - 1])}"></div></div>
-          <div class="field"><span class="label">Imagens e anexos <small class="muted">(opcional)</small></span>
-            <div class="ml-bk-att"><label class="btn btn-ghost btn-sm">${icon('camera')}Tirar foto${fileInput({ camera: true, data: 'data-bfile' })}</label>
-              <label class="btn btn-ghost btn-sm">${icon('image')}Escolher imagens${fileInput({ data: 'data-bfile' })}</label>
-              <label class="btn btn-ghost btn-sm">${icon('file')}PDF${fileInput({ pdf: true, multiple: true, data: 'data-bfile' })}</label></div>
-            <div class="thumbs" data-bthumbs hidden></div></div></div>` : ''}`,
+      ${recordFields(types, titleOf(opts[opts.length - 1]))}`,
     onSubmit: (x, form) => api(`/master-list/items/${id}/back`, { method: 'POST', body: {
-      stage_id: Number(x.stage_id), reason: x.reason, explanation: x.explanation, create_record: x.create_record || null,
-      record: x.create_record === 'sim' ? { type_id: Number(x.record_type) || null, title: x.record_title, files: files.map(f => ({ data: f.data, name: f.name })) } : null,
+      stage_id: Number(x.stage_id), reason: x.reason, explanation: x.explanation, ...recordBody(x, files),
       stages: [...form.querySelectorAll('.ml-bk tr[data-st]')].map(tr => ({ stage_id: Number(tr.dataset.st), planned_date: tr.querySelector('[data-bp]').value || null })),
     } }),
   });
@@ -366,29 +409,9 @@ async function backSheet(d, id, done) {
     const delta = form.querySelector('[data-bshift]').checked && first.value && first.dataset.orig ? diff(first.value, first.dataset.orig) : 0;
     for (const i of rest) if (!i.dataset.own) i.value = i.dataset.orig && delta ? addDays(i.dataset.orig, delta) : i.dataset.orig;
   };
-  const thumbs = form.querySelector('[data-bthumbs]');
-  const drawFiles = () => {
-    thumbs.hidden = !files.length;
-    thumbs.innerHTML = files.map((f, i) => html`<figure class="thumb ${f.pdf ? 'thumb-pdf' : ''}" style="cursor:default">${f.pdf ? html`<a>${icon('file')}<span class="pdf-name">${f.name}</span></a>` : html`<img src="${f.data}" alt="Imagem ${i + 1}">`}
-      <button type="button" class="rm" data-brm="${i}" aria-label="Remover anexo ${i + 1}">✕</button></figure>`.toString()).join('');
-  };
-  const addFiles = async inp => {
-    const submit = form.querySelector('[type=submit]');
-    submit.disabled = true;
-    try {
-      const add = await readAttachments(inp.files);
-      if (files.length + add.length > 10) throw new Error('Anexe até 10 arquivos.');
-      if ([...files, ...add].reduce((n, f) => n + f.data.length, 0) > 11_000_000) throw new Error('Os anexos passam do limite de um envio. Depois de criar, anexe os demais na página do registro.');
-      files.push(...add);
-      drawFiles();
-    } catch (ex) { toast(ex.message, 'error'); }
-    inp.value = '';
-    submit.disabled = false;
-  };
-  thumbs?.addEventListener('click', e => { const b = e.target.closest('[data-brm]'); if (b) { files.splice(Number(b.dataset.brm), 1); drawFiles(); } });
+  bindRecord(form, types, files);
   form.addEventListener('change', e => {
     const el = e.target;
-    if (el.matches('[data-bfile]')) { if (el.files.length) addFiles(el); return; }
     if (el.name === 'stage_id') {
       const s = opts.find(o => o.id === Number(el.value));
       const keep = box.querySelector('[data-bp]').value;
@@ -401,9 +424,6 @@ async function backSheet(d, id, done) {
       if (el !== box.querySelector('[data-bp]')) el.dataset.own = '1';
       else shift();
     } else if (el.matches('[data-bshift]')) shift();
-    else if (el.name === 'create_record') form.querySelector('[data-rec]').hidden = el.value !== 'sim';
-    else if (el.name === 'record_title') el.dataset.own = '1';
-    else if (el.name === 'record_type') form.querySelector('[data-appr]').hidden = !types.find(x => x.id === Number(el.value))?.needs_approval;
   });
   const r = await p;
   if (r) { toast(r.record_id ? 'Etapa retrocedida e registro criado no projeto.' : 'Etapa retrocedida.'); done(); }
@@ -449,7 +469,7 @@ export async function printView({ params }) {
         ${d.items.length ? '' : html`<p class="muted">Nenhum projeto na Lista Mestra.</p>`}
         ${main.length ? html`<h2 class="ml-doc-o">Histórico de alterações</h2>
           <table class="ml-doc-t"><thead><tr><th>Data</th><th>Projeto</th><th>Etapa</th><th>De</th><th>Para</th><th>Desvio</th><th>Motivo</th><th>Explicação</th><th>Por</th></tr></thead>
-            <tbody>${main.map(c => { const i = byId.get(c.item_id); const n = moved(c); return html`<tr><td>${fmtDate(c.created_at)}</td><td>${i ? `${i.project_code} · ${i.title}` : ''}</td><td>${c.stage_name || ''}${c.kind === 'base' ? ' (nova base)' : c.back ? ' (retrocesso)' : ''}</td>
+            <tbody>${main.map(c => { const i = byId.get(c.item_id); const n = moved(c); return html`<tr><td>${fmtDate(c.created_at)}</td><td>${i ? `${i.project_code} · ${i.title}` : ''}</td><td>${c.stage_name || ''}${c.kind === 'base' ? ' (nova base)' : c.back ? ' (retrocesso)' : c.kind === 'realizado' ? ' (data realizada apagada)' : ''}</td>
               <td>${d0(c.old_date)}</td><td>${d0(c.new_date)}</td><td>${c.old_date && c.new_date ? shiftBadge(diff(c.new_date, c.old_date)) : ''}</td><td>${c.reason}</td><td>${c.explanation || ''}${n ? html`<small class="ml-doc-mv"> (+ ${nOf(n, 'etapa seguinte deslocada', 'etapas seguintes deslocadas')} junto)</small>` : ''}</td><td>${c.user_name || ''}</td></tr>`; })}</tbody></table>` : ''}
         <p class="ml-doc-leg">Desvio: dias em relação à data base (primeira previsão). <b>+</b> = depois da base · <b>−</b> = antes da base.</p>
       </article></div>`,

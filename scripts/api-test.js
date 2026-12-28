@@ -4743,6 +4743,31 @@ async function main() {
       ok(ar2.status === 200 && ar3.data.stages[0].done_date === mAdd(-9) && ar3.data.stages[3].done_date === mAdd(-1) && ar3.data.stages[4].done_date === mAdd(-1), 'etapas já concluídas mantêm a data; só as vazias recebem a nova');
       await mA('DELETE', `/master-list/items/${ax.id}`);
     }
+    // Atualizar datas: apagar o realizado também exige motivo; com motivo, pode criar o registro com anexos
+    {
+      const cx = (await mA('POST', '/master-list/items', { project_id: 1, type_id: mArq.id, name: 'Datas (teste)', stages: mArq.stages.map((s, i) => ({ stage_id: s.id, planned_date: mAdd(5 + i * 10) })) })).data;
+      const s0 = cx.stages[0];
+      const put = b => mA('PUT', `/master-list/items/${cx.id}/stages`, b);
+      const type = (await mA('GET', '/master-list?project=1')).data.record_types.find(t => t.behavior === 'nota');
+      await put({ stages: [{ stage_id: s0.id, planned_date: s0.planned_date, done_date: mAdd(-2) }] });
+      ok((await put({ stages: [{ stage_id: s0.id, planned_date: s0.planned_date, done_date: mAdd(-1) }] })).status === 200, 'corrigir a data realizada por outra não exige motivo');
+      const clear = { stages: [{ stage_id: s0.id, planned_date: s0.planned_date, done_date: null }] };
+      const why = { reason: 'Planejamento interno', explanation: 'Conclusão lançada na etapa errada (teste)' };
+      ok((await put(clear)).status === 400 && (await put({ ...clear, reason: why.reason })).status === 400, 'apagar a data realizada exige motivo e explicação');
+      ok((await put({ ...clear, ...why, create_record: 'sim', record: { title: 'Sem tipo' } })).status === 400 && (await put({ ...clear, ...why, create_record: 'sim', record: { type_id: type.id, title: 'x', files: [{ data: 'x' }] } })).status === 400
+        && (await mA('GET', `/master-list/items/${cx.id}/history`)).data.item.done_count === 1, 'registro sem tipo ou com anexo inválido: nada muda nas datas');
+      const c1 = await put({ ...clear, ...why, create_record: 'sim', record: { type_id: type.id, title: 'Correção de datas (teste)', files: [{ data: tinyPng() }] } });
+      const cr = (await mA('GET', `/records/${c1.data.record_id}`)).data;
+      const crD = cr.record || cr;
+      const ch = (await mA('GET', `/master-list/items/${cx.id}/history`)).data.changes;
+      ok(c1.status === 200 && c1.data.done_count === 0 && crD.files.length === 1 && crD.body.includes('etapa errada') && crD.body.includes('(realizado)') && ch[0].record_id === c1.data.record_id && ch[0].reason === why.reason && !ch[0].back,
+        'com Sim: datas salvas, registro criado com a imagem e ligado ao histórico');
+      const c2 = await put({ stages: cx.stages.map((s, i) => ({ stage_id: s.id, planned_date: mAdd(8 + i * 10), done_date: null, auto: i > 0 })), ...why, create_record: 'sim', record: { type_id: type.id, title: 'Nova previsão (teste)' } });
+      const ch2 = (await mA('GET', `/master-list/items/${cx.id}/history`)).data.changes;
+      ok(c2.status === 200 && ch2.filter(c => c.record_id === c2.data.record_id).length === 1 && ch2.find(c => c.record_id === c2.data.record_id).cascade === 0, 'previsão alterada com registro: um só link, na alteração principal');
+      ok((await put({ stages: [{ stage_id: s0.id, planned_date: mAdd(9) }], ...why, create_record: 'nao' })).data.record_id === null, 'com Não, só o histórico da Lista Mestra');
+      await mA('DELETE', `/master-list/items/${cx.id}`);
+    }
     // Retroceder etapa: motivo, explicação, nova previsão e a resposta sobre o registro são obrigatórios
     {
       const bx = (await mA('POST', '/master-list/items', { project_id: 1, type_id: mArq.id, name: 'Retorno (teste)', stages: mArq.stages.map((s, i) => ({ stage_id: s.id, planned_date: mAdd(-30 + i * 10) })) })).data;

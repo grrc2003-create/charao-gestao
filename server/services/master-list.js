@@ -238,7 +238,7 @@ export function list(ctx, { projectId = null, withHistory = false } = {}) {
   return {
     enabled: true, project: project ? { id: project.id, code: project.code, name: project.name, client: project.client, can_edit: canEditProject(ctx, project) } : null,
     today: t, reasons: REASONS, types: listTypes({ projectId: project?.id || null }), items, summary: summarize(items, t),
-    projects, can_add: projects.some(p => p.can_edit), can_manage_types: project ? canEditProject(ctx, project) : canManageSettings(ctx.user), can_rebase: canRebase(ctx),
+    projects, can_add: projects.some(p => p.can_edit), can_manage_types: project ? canEditProject(ctx, project) : canManageSettings(ctx.user), can_rebase: canRebase(ctx), record_types: projects.some(p => p.can_edit) ? quickRecordTypes(ctx) : [],
     ...(withHistory ? { history: items.length ? all(`SELECT c.id, c.item_id, c.stage_id, c.kind, c.back, c.old_date, c.new_date, c.reason, c.explanation, c.cascade, c.created_at, u.name AS user_name, s.name AS stage_name
       FROM ml_changes c LEFT JOIN users u ON u.id = c.created_by LEFT JOIN ml_type_stages s ON s.id = c.stage_id
       WHERE c.reason IS NOT NULL AND c.item_id IN (${items.map(() => '?').join(',')}) ORDER BY c.id DESC LIMIT 500`, ...items.map(i => i.id)) : [] } : {}),
@@ -329,9 +329,20 @@ export function deleteItem(ctx, id, ip) {
   return { ok: true };
 }
 
+// Registro do projeto criado junto com uma alteração (só quando a pessoa responde Sim)
+function readRecord(ctx, b, { ask = false } = {}) {
+  const types = quickRecordTypes(ctx);
+  if (!types.length) return null;
+  if (ask && !['sim', 'nao'].includes(b.create_record)) throw badRequest('Responda se deseja criar um registro no projeto.');
+  if (b.create_record !== 'sim') return null;
+  const type = types.find(x => x.id === intOrNull(b.record?.type_id));
+  if (!type) throw badRequest('Escolha o tipo de registro.');
+  return { type_id: type.id, title: str(b.record?.title, { max: 160, required: true, label: 'Título do registro' }), origin: 'Lista Mestra', files: Array.isArray(b.record.files) ? b.record.files : [] };
+}
+
 // ---------- Datas das etapas ----------
-// body: { stages: [{ stage_id, planned_date, done_date, auto }], reason, explanation, rebaseline }
-// Mudar uma data prevista que já existia exige motivo e explicação. A primeira data prevista vira a data base.
+// body: { stages: [{ stage_id, planned_date, done_date, auto }], reason, explanation, rebaseline, create_record, record }
+// Mudar uma data prevista que já existia, ou apagar uma data realizada, exige motivo e explicação. A primeira data prevista vira a data base.
 export function updateStages(ctx, id, body, ip) {
   const b = body || {};
   const item = one('SELECT i.*, t.name AS type_name FROM ml_items i JOIN ml_types t ON t.id = i.type_id WHERE i.id = ?', id);
@@ -359,7 +370,10 @@ export function updateStages(ctx, id, body, ip) {
       ch.push({ kind: 'previsto', old: old.planned_date || null, new: planned, cascade: s.auto ? 1 : 0 });
       if (old.planned_date) needReason = true;
     }
-    if (done !== (old.done_date || null)) ch.push({ kind: 'realizado', old: old.done_date || null, new: done, cascade: 0 });
+    if (done !== (old.done_date || null)) {
+      ch.push({ kind: 'realizado', old: old.done_date || null, new: done, cascade: 0 });
+      if (old.done_date && !done) needReason = true;
+    }
     let base = old.base_date || null;
     if (rebaseline && planned && planned !== base) { ch.push({ kind: 'base', old: base, new: planned, cascade: 0 }); base = planned; }
     else if (!base && planned) base = planned;
@@ -390,30 +404,41 @@ export function updateStages(ctx, id, body, ip) {
   const reason = str(b.reason, { max: 80, label: 'Motivo' });
   const explanation = str(b.explanation, { max: 1000, label: 'Explicação' });
   if (needReason) {
-    if (!reason) throw badRequest('Informe o motivo da alteração das datas previstas.');
+    if (!reason) throw badRequest('Informe o motivo da alteração das datas.');
     if (!REASONS.includes(reason)) throw badRequest('Motivo inválido.');
     if (!explanation) throw badRequest('Explique o porquê da alteração.');
   }
   if (!plan.length) return loadItems(ctx, { itemId: id })[0];
+  const rec = needReason ? readRecord(ctx, b) : null;
+  const itemTitle = item.name ? `${item.type_name} · ${item.name}` : item.type_name;
+  const LABEL = { previsto: 'previsto', realizado: 'realizado', base: 'data base' };
+  let recordId = null;
   tx(() => {
+    let mainRow = null; // linha do histórico que leva ao registro: a última com motivo (a primeira que aparece)
+    if (rec) {
+      const lines = plan.flatMap(x => x.ch.map(c => `- ${x.st.name} (${LABEL[c.kind]}): ${fmtD(c.old) || '—'} → ${fmtD(c.new) || '—'}`));
+      recordId = createRecord(ctx, p.id, { ...rec, body: [`Projeto: ${itemTitle}`, rebaseline ? 'Nova linha de base:' : 'Datas alteradas:', ...lines, `Motivo: ${reason}`, '', explanation].join('\n') }, ip);
+    }
     for (const x of plan) {
       run(`INSERT INTO ml_item_stages (item_id, stage_id, base_date, planned_date, done_date, updated_at) VALUES (?,?,?,?,?, datetime('now'))
         ON CONFLICT (item_id, stage_id) DO UPDATE SET base_date = excluded.base_date, planned_date = excluded.planned_date, done_date = excluded.done_date, updated_at = excluded.updated_at`,
       id, x.sid, x.base, x.planned, x.done);
       for (const c of x.ch) {
-        const withReason = (c.kind === 'previsto' && c.old) || c.kind === 'base';
-        run('INSERT INTO ml_changes (item_id, stage_id, kind, old_date, new_date, reason, explanation, cascade, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
+        const withReason = (c.kind === 'previsto' && c.old) || c.kind === 'base' || (c.kind === 'realizado' && c.old && !c.new);
+        const row = run('INSERT INTO ml_changes (item_id, stage_id, kind, old_date, new_date, reason, explanation, cascade, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
           id, x.sid, c.kind, c.old, c.new, withReason ? reason : null, withReason ? explanation : null, c.cascade, ctx.user.id);
+        if (withReason && (!c.cascade || !mainRow)) mainRow = Number(row.lastInsertRowid);
       }
     }
+    if (recordId && mainRow) run('UPDATE ml_changes SET record_id = ? WHERE id = ?', recordId, mainRow);
     run(`UPDATE ml_items SET updated_at = datetime('now') WHERE id = ?`, id);
     audit(ctx.user.id, 'project', p.id, rebaseline ? 'Lista Mestra: nova linha de base' : 'Lista Mestra: datas atualizadas', {
       projeto: item.name ? `${item.type_name} · ${item.name}` : item.type_name,
       alteracoes: plan.flatMap(x => x.ch.map(c => `${x.st.name} (${c.kind}): ${fmtD(c.old) || '—'} → ${fmtD(c.new) || '—'}`)),
-      ...(needReason ? { motivo: reason, explicacao: explanation } : {}),
+      ...(needReason ? { motivo: reason, explicacao: explanation, ...(rec ? { registro: rec.title } : {}) } : {}),
     }, ip);
   });
-  return loadItems(ctx, { itemId: id })[0];
+  return { ...loadItems(ctx, { itemId: id })[0], record_id: recordId };
 }
 
 // ---------- Retroceder etapa ----------
@@ -447,16 +472,7 @@ export function stepBack(ctx, id, body, ip) {
   const newDate = planned.get(target.id);
   if (!newDate) throw badRequest(`Informe a nova previsão da etapa "${target.name}".`);
   if (newDate < today()) throw badRequest(`A nova previsão da etapa "${target.name}" não pode ser anterior a hoje.`);
-  const types = quickRecordTypes(ctx);
-  let rec = null;
-  if (types.length) {
-    if (!['sim', 'nao'].includes(b.create_record)) throw badRequest('Responda se deseja criar um registro no projeto.');
-    if (b.create_record === 'sim') {
-      const type = types.find(x => x.id === intOrNull(b.record?.type_id));
-      if (!type) throw badRequest('Escolha o tipo de registro.');
-      rec = { type, title: str(b.record?.title, { max: 160, required: true, label: 'Título do registro' }), files: Array.isArray(b.record.files) ? b.record.files : [] };
-    }
-  }
+  const rec = readRecord(ctx, b, { ask: true });
   const from = item.current ? item.current.name : 'Todas concluídas';
   const reopened = open.filter(s => s.done_date);
   const moves = open.filter(s => planned.has(s.id) && planned.get(s.id) !== s.planned_date);
@@ -466,7 +482,7 @@ export function stepBack(ctx, id, body, ip) {
       const text = [`Projeto: ${item.title}`, `Estava em: ${from}`, `Voltou para: ${target.name}`,
         `Etapas reabertas: ${reopened.map(s => `${s.name} (concluída em ${fmtD(s.done_date)})`).join(', ')}`,
         `Nova previsão de ${target.name}: ${fmtD(newDate)}`, `Motivo: ${reason}`, '', explanation].join('\n');
-      recordId = createRecord(ctx, p.id, { type_id: rec.type.id, title: rec.title, body: text, origin: 'Lista Mestra', files: rec.files }, ip);
+      recordId = createRecord(ctx, p.id, { ...rec, body: text }, ip);
     }
     const log = (s, kind, from_, to, main) => run(`INSERT INTO ml_changes (item_id, stage_id, kind, old_date, new_date, reason, explanation, cascade, back, record_id, created_by) VALUES (?,?,?,?,?,?,?,?,1,?,?)`,
       id, s.id, kind, from_, to, reason, explanation, main ? 0 : 1, main ? recordId : null, ctx.user.id);

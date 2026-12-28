@@ -4289,6 +4289,7 @@ a.qt-kpi:hover { transform: translateY(-1px); box-shadow: 0 0 0 2px var(--q) ins
 .ml-bk tbody tr { cursor: default; }
 .ml-bk-rec { margin-top: 14px; }
 [data-rec] .form-row + .field { margin-top: 12px; }
+.ml-why [data-rec], .ml-why .form-row + .field { margin-top: 12px; }
 .ml-bk-att { display: flex; flex-wrap: wrap; gap: 8px; }
 .ml-bk-att .btn { cursor: pointer; }
 .ml-bk-att + .thumbs { margin-top: 10px; }

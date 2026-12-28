@@ -2,7 +2,7 @@
 // datas previstas, desvio em relação à data base e o histórico das alterações com o motivo (padrão de mercado:
 // linha de base congelada + previsão atual + código do motivo e explicação).
 import { html, api, icon, fmtDate, fmtDateTime, todayISO, scopedSignal } from '../core.js';
-import { toast, sheet, confirmSheet } from '../ui.js';
+import { toast, sheet, confirmSheet, fileInput, readAttachments } from '../ui.js';
 import { pageHead, kpi, nOf } from './shared.js';
 import { printToolbar, bindPrintToolbar, setPageFooter } from './print-common.js';
 
@@ -14,6 +14,8 @@ export const SIT = {
 };
 const STAGE_SIT = { concluida: 'Concluída', atrasada: 'Atrasada', prevista: 'Prevista', sem_data: 'Sem data' };
 const KIND = { previsto: 'Data prevista', realizado: 'Data realizada', base: 'Nova linha de base', cadastro: 'Projeto incluído' };
+// Linhas de um retrocesso: a principal é a etapa para a qual o projeto voltou; as outras foram reabertas ou reprogramadas junto
+const backKind = c => (c.kind === 'previsto' ? 'Nova previsão' : c.cascade ? 'Etapa reaberta' : 'Voltou para esta etapa');
 const d0 = v => (v ? fmtDate(v) : '—');
 const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const diff = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 86400e3);
@@ -37,7 +39,7 @@ const itemRow = it => html`<div class="ml-row" data-item="${it.id}" style="--c:$
     <span class="ml-date ${it.current?.status === 'atrasada' ? 'is-late' : ''}"><span class="ml-k">Previsto</span>${it.current ? (it.current.planned_date ? html`${fmtDate(it.current.planned_date)}${it.current.status === 'atrasada' ? html`<small>vencida há ${nOf(diff(todayISO(), it.current.planned_date), 'dia', 'dias')}</small>` : ''}` : html`<i class="muted">sem data</i>`) : '—'}</span>
     <span class="ml-dev"><span class="ml-k">Desvio</span>${it.current ? shiftBadge(it.current.shift) : '—'}</span>
     <span class="ml-end"><span class="ml-k">Término</span>${it.finish?.date ? fmtDate(it.finish.date) : '—'} ${it.finish?.shift ? shiftBadge(it.finish.shift) : ''}</span>
-    <span class="ml-st">${sitBadge(it.status)}${it.changes ? html`<span class="ml-chg" title="Datas previstas alteradas">${nOf(it.changes, 'alteração', 'alterações')}</span>` : ''}</span>
+    <span class="ml-st">${sitBadge(it.status)}${it.changes ? html`<span class="ml-chg" title="Datas previstas alteradas">${nOf(it.changes, 'alteração', 'alterações')}</span>` : ''}${it.backs ? html`<span class="ml-chg is-back" title="Voltou para uma etapa já concluída">${nOf(it.backs, 'retrocesso', 'retrocessos')}</span>` : ''}</span>
     <span class="ml-chev" aria-hidden="true">${icon('chevron')}</span>
   </button>
   <div class="ml-detail" id="mld-${it.id}" hidden></div>
@@ -53,15 +55,17 @@ function detail(it, d, hist) {
     ${it.notes ? html`<p class="ml-notes">${it.notes}</p>` : ''}
     <div class="ml-actions">
       ${it.can_edit ? html`<button type="button" class="btn btn-primary btn-sm" data-dates="${it.id}">${icon('calendar')}Atualizar datas</button>
+        ${it.stages.some(s => s.active && s.done_date) ? html`<button type="button" class="btn btn-ghost btn-sm" data-back="${it.id}">${icon('reschedule')}Retroceder etapa</button>` : ''}
         <button type="button" class="btn btn-ghost btn-sm" data-edit="${it.id}">${icon('edit')}Editar</button>
         <button type="button" class="btn btn-ghost btn-sm" data-del="${it.id}">${icon('trash')}Excluir</button>` : html`<span class="muted" style="font-size:12.5px">Somente o responsável da obra e os gestores alteram as datas.</span>`}
     </div>
     <div class="ml-hist"><h4>${icon('history')}Histórico de alterações</h4>
       ${hist === null ? html`<p class="muted">Carregando…</p>` : hist.length ? html`<ol class="ml-hl">${hist.map(c => html`<li class="${c.reason && !c.cascade ? 'has-reason' : ''}">
-        <div class="ml-hl-top"><b>${c.kind === 'cadastro' ? KIND.cadastro : `${c.stage_name || 'Etapa'} — ${KIND[c.kind]}`}</b>${c.cascade ? html`<span class="ml-auto">deslocada junto</span>` : ''}
+        <div class="ml-hl-top"><b>${c.kind === 'cadastro' ? KIND.cadastro : `${c.stage_name || 'Etapa'} — ${c.back ? backKind(c) : KIND[c.kind]}`}</b>${c.cascade ? html`<span class="ml-auto">${c.back ? 'junto com o retrocesso' : 'deslocada junto'}</span>` : ''}
           <span class="muted">${fmtDateTime(c.created_at)} · ${c.user_name || '—'}</span></div>
-        ${c.kind !== 'cadastro' ? html`<div class="ml-hl-dates">${d0(c.old_date)} → <b>${d0(c.new_date)}</b>${c.old_date && c.new_date ? html` ${shiftBadge(diff(c.new_date, c.old_date))}` : ''}</div>` : ''}
-        ${c.reason && !c.cascade ? html`<div class="ml-hl-why"><span class="ml-reason">${c.reason}</span>${c.explanation || ''}</div>` : ''}</li>`)}</ol>` : html`<p class="muted">Nenhuma alteração.</p>`}
+        ${c.kind !== 'cadastro' ? html`<div class="ml-hl-dates">${c.back && c.kind === 'realizado' ? html`Estava concluída em <b>${d0(c.old_date)}</b>` : html`${d0(c.old_date)} → <b>${d0(c.new_date)}</b>${c.old_date && c.new_date ? html` ${shiftBadge(diff(c.new_date, c.old_date))}` : ''}`}</div>` : ''}
+        ${c.reason && !c.cascade ? html`<div class="ml-hl-why"><span class="ml-reason">${c.reason}</span>${c.explanation || ''}</div>` : ''}
+        ${c.record_id ? html`<a class="ml-rec" href="#/projetos/${it.project_id}/registros/${c.record_id}">${icon('file')}Registro${c.record_code ? ` ${c.record_code}` : ''}: ${c.record_type}</a>` : ''}</li>`)}</ol>` : html`<p class="muted">Nenhuma alteração.</p>`}
     </div>`;
 }
 
@@ -85,7 +89,7 @@ export async function view({ params, query, setQuery, render }) {
   const S = d.summary;
   const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const items = d.items.filter(i => (!f.tipo || i.type_id === f.tipo)
-    && (!f.sit || (f.sit === 'alterado' ? i.changes > 0 : i.status === f.sit))
+    && (!f.sit || (f.sit === 'alterado' ? (i.changes || i.backs) > 0 : i.status === f.sit))
     && (!f.q || norm(`${i.type_name} ${i.name} ${i.designer} ${i.current?.name}`).includes(norm(f.q))));
   const href = sit => `#/projetos/${pid}/lista-mestra?${new URLSearchParams({ ...(f.tipo ? { tipo: f.tipo } : {}), ...(sit && sit !== f.sit ? { sit } : {}) })}`;
   const chip = (k, label, n, color) => html`<button type="button" class="chip" data-sit="${k}" aria-pressed="${f.sit === k}" style="--c:${color}"><span class="dot"></span>${label}<span class="n">${n}</span></button>`;
@@ -107,13 +111,13 @@ export async function view({ params, query, setQuery, render }) {
           ${kpi({ label: 'Projetos na lista', value: S.total, foot: `${S.concluido} concluído(s)`, color: 'var(--navy)', href: href('') })}
           ${kpi({ label: 'Em dia', value: S.em_dia, foot: 'etapa atual dentro do previsto', color: SIT.em_dia[1], href: href('em_dia') })}
           ${kpi({ label: 'Atrasados', value: S.atrasado, foot: 'etapa com previsão vencida', color: SIT.atrasado[1], href: href('atrasado') })}
-          ${kpi({ label: 'Com alteração de data', value: S.alterados, foot: S.reasons[0] ? `principal: ${S.reasons[0].reason}` : 'nenhuma alteração', color: '#A86F0E', href: href('alterado') })}
+          ${kpi({ label: 'Com alteração', value: S.alterados, foot: S.retrocessos ? `${nOf(S.retrocessos, 'retrocesso', 'retrocessos')} de etapa` : S.reasons[0] ? `principal: ${S.reasons[0].reason}` : 'nenhuma alteração', color: '#A86F0E', href: href('alterado') })}
           ${kpi({ label: 'Entregas em 30 dias', value: S.next30, foot: 'etapas previstas', color: 'var(--navy-700)' })}
           ${kpi({ label: 'Sem datas', value: S.sem_datas, foot: 'etapa atual sem previsão', color: SIT.sem_datas[1], href: href('sem_datas') })}
         </div>
         ${S.reasons.length || S.by_stage.length > 1 ? html`<div class="grid grid-2 ml-sum">
           <section class="card"><div class="card-head"><h2>${icon('reschedule')}Motivos das alterações</h2><span class="sub">${S.reasons.reduce((n, r) => n + r.n, 0)} alteração(ões)</span></div>
-            <div class="card-body">${S.reasons.length ? bars(S.reasons, Math.max(...S.reasons.map(r => r.n))) : html`<p class="muted">Nenhuma data prevista foi alterada.</p>`}</div></section>
+            <div class="card-body">${S.reasons.length ? bars(S.reasons, Math.max(...S.reasons.map(r => r.n))) : html`<p class="muted">Nenhuma alteração registrada.</p>`}</div></section>
           <section class="card"><div class="card-head"><h2>${icon('projects')}Etapa atual dos projetos</h2><span class="sub">${nOf(S.total, 'projeto', 'projetos')}</span></div>
             <div class="card-body">${bars(S.by_stage, Math.max(...S.by_stage.map(r => r.n)))}</div></section>
         </div>` : ''}
@@ -175,6 +179,8 @@ export function bindItems(root, d, reload) {
     if (ed) return itemSheet(d, byId.get(Number(ed.dataset.edit)), null, reload);
     const dt = e.target.closest('[data-dates]');
     if (dt) return datesSheet(d, byId.get(Number(dt.dataset.dates)), reload);
+    const bk = e.target.closest('[data-back]');
+    if (bk) return backSheet(d, Number(bk.dataset.back), reload);
     const dl = e.target.closest('[data-del]');
     if (dl) {
       const it = byId.get(Number(dl.dataset.del));
@@ -300,6 +306,109 @@ document.addEventListener('click', e => {
   inp.dispatchEvent(new Event('change', { bubbles: true }));
 });
 
+// Retroceder etapa: escolhe a etapa concluída para a qual o projeto volta, justifica, informa a nova previsão e responde se
+// cria um registro no projeto (sem resposta marcada de antemão).
+async function backSheet(d, id, done) {
+  let h;
+  try { h = await api(`/master-list/items/${id}/history`); } catch (ex) { return toast(ex.message, 'error'); }
+  const it = h.item;
+  const types = h.record_types || [];
+  const opts = it.stages.filter(s => s.active && s.done_date);
+  if (!opts.length) return toast('Este projeto não tem etapa concluída para reabrir.', 'warn');
+  const t = todayISO();
+  const from = sid => it.stages.slice(it.stages.findIndex(s => s.id === sid)).filter(s => s.active);
+  const titleOf = s => `Retorno de etapa: ${it.title} (volta para ${s.name})`.slice(0, 160);
+  const files = []; // anexos do registro (até 10, dentro do limite de um envio)
+  const rows = sid => {
+    const list = from(sid);
+    return html`<p class="ml-back-sum">${icon('alert')}<span>${list.filter(s => s.done_date).length === 1 ? 'Será reaberta a etapa' : 'Serão reabertas as etapas'}
+        <b>${list.filter(s => s.done_date).map(s => s.name).join(', ')}</b>. A data realizada fica guardada no histórico e a data base não muda.</span></p>
+      <div class="table-wrap"><table class="data ml-bk"><thead><tr><th>Etapa</th><th>Realizado</th><th>Nova previsão</th></tr></thead><tbody>
+        ${list.map((s, i) => html`<tr data-st="${s.id}"><td>${s.name}</td><td data-l="Realizado">${s.done_date ? html`<s>${fmtDate(s.done_date)}</s>` : '—'}</td>
+          <td data-l="${i ? 'Nova previsão' : 'Nova previsão *'}"><input type="date" data-bp value="${i ? s.planned_date || '' : ''}" data-orig="${s.planned_date || ''}" ${i ? '' : `min=${t} required`} aria-label="Nova previsão: ${s.name}"></td></tr>`)}
+      </tbody></table></div>`;
+  };
+  const p = sheet({
+    title: `Retroceder etapa · ${it.title}`, wide: true, submitLabel: 'Retroceder etapa',
+    body: html`<p class="muted" style="margin:0 0 8px">${it.project_code} · ${it.project_name}. Etapa atual: <b>${it.current ? it.current.name : 'todas concluídas'}</b>.</p>
+      <div class="form-row"><div class="field"><label class="req" for="ml-bk-s">Voltar para a etapa</label>
+          <select id="ml-bk-s" name="stage_id" required>${opts.map((s, i) => html`<option value="${s.id}" ${i === opts.length - 1 ? 'selected' : ''}>${s.name}</option>`)}</select></div>
+        <div class="field"><label class="req" for="ml-bk-r">Motivo</label>
+          <select id="ml-bk-r" name="reason" required><option value="">Escolha…</option>${d.reasons.map(x => html`<option>${x}</option>`)}</select></div></div>
+      <div class="field"><label class="req" for="ml-bk-e">Por que está voltando?</label>
+        <textarea id="ml-bk-e" name="explanation" rows="3" maxlength="1000" required placeholder="Ex.: cliente pediu novo layout depois do anteprojeto aprovado"></textarea></div>
+      <div data-rows>${rows(opts[opts.length - 1].id)}</div>
+      <label class="ml-check"><input type="checkbox" data-bshift checked> Deslocar as etapas seguintes pelo mesmo número de dias</label>
+      ${types.length ? html`<div class="field ml-bk-rec"><span class="label req">Criar um registro no projeto?</span>
+        <div class="segmented" role="radiogroup" aria-label="Criar um registro no projeto?">
+          <label><input type="radio" name="create_record" value="sim">Sim<small>Fica nos registros do projeto, com o motivo e as etapas</small></label>
+          <label><input type="radio" name="create_record" value="nao">Não<small>Fica só no histórico da Lista Mestra</small></label></div></div>
+        <div data-rec hidden><div class="form-row"><div class="field"><label class="req" for="ml-bk-t">Tipo de registro</label>
+            <select id="ml-bk-t" name="record_type"><option value="">Escolha…</option>${types.map(x => html`<option value="${x.id}">${x.name}</option>`)}</select>
+            <span class="hint" data-appr hidden>Este tipo ainda passa por aprovação.</span></div>
+          <div class="field"><label class="req" for="ml-bk-n">Título</label><input type="text" id="ml-bk-n" name="record_title" maxlength="160" value="${titleOf(opts[opts.length - 1])}"></div></div>
+          <div class="field"><span class="label">Imagens e anexos <small class="muted">(opcional)</small></span>
+            <div class="ml-bk-att"><label class="btn btn-ghost btn-sm">${icon('camera')}Tirar foto${fileInput({ camera: true, data: 'data-bfile' })}</label>
+              <label class="btn btn-ghost btn-sm">${icon('image')}Escolher imagens${fileInput({ data: 'data-bfile' })}</label>
+              <label class="btn btn-ghost btn-sm">${icon('file')}PDF${fileInput({ pdf: true, multiple: true, data: 'data-bfile' })}</label></div>
+            <div class="thumbs" data-bthumbs hidden></div></div></div>` : ''}`,
+    onSubmit: (x, form) => api(`/master-list/items/${id}/back`, { method: 'POST', body: {
+      stage_id: Number(x.stage_id), reason: x.reason, explanation: x.explanation, create_record: x.create_record || null,
+      record: x.create_record === 'sim' ? { type_id: Number(x.record_type) || null, title: x.record_title, files: files.map(f => ({ data: f.data, name: f.name })) } : null,
+      stages: [...form.querySelectorAll('.ml-bk tr[data-st]')].map(tr => ({ stage_id: Number(tr.dataset.st), planned_date: tr.querySelector('[data-bp]').value || null })),
+    } }),
+  });
+  const form = document.querySelector('.sheet-backdrop:last-child form');
+  const box = form.querySelector('[data-rows]');
+  // As seguintes acompanham a nova previsão da primeira (menos as que a pessoa já ajustou à mão)
+  const shift = () => {
+    const [first, ...rest] = box.querySelectorAll('[data-bp]');
+    const delta = form.querySelector('[data-bshift]').checked && first.value && first.dataset.orig ? diff(first.value, first.dataset.orig) : 0;
+    for (const i of rest) if (!i.dataset.own) i.value = i.dataset.orig && delta ? addDays(i.dataset.orig, delta) : i.dataset.orig;
+  };
+  const thumbs = form.querySelector('[data-bthumbs]');
+  const drawFiles = () => {
+    thumbs.hidden = !files.length;
+    thumbs.innerHTML = files.map((f, i) => html`<figure class="thumb ${f.pdf ? 'thumb-pdf' : ''}" style="cursor:default">${f.pdf ? html`<a>${icon('file')}<span class="pdf-name">${f.name}</span></a>` : html`<img src="${f.data}" alt="Imagem ${i + 1}">`}
+      <button type="button" class="rm" data-brm="${i}" aria-label="Remover anexo ${i + 1}">✕</button></figure>`.toString()).join('');
+  };
+  const addFiles = async inp => {
+    const submit = form.querySelector('[type=submit]');
+    submit.disabled = true;
+    try {
+      const add = await readAttachments(inp.files);
+      if (files.length + add.length > 10) throw new Error('Anexe até 10 arquivos.');
+      if ([...files, ...add].reduce((n, f) => n + f.data.length, 0) > 11_000_000) throw new Error('Os anexos passam do limite de um envio. Depois de criar, anexe os demais na página do registro.');
+      files.push(...add);
+      drawFiles();
+    } catch (ex) { toast(ex.message, 'error'); }
+    inp.value = '';
+    submit.disabled = false;
+  };
+  thumbs?.addEventListener('click', e => { const b = e.target.closest('[data-brm]'); if (b) { files.splice(Number(b.dataset.brm), 1); drawFiles(); } });
+  form.addEventListener('change', e => {
+    const el = e.target;
+    if (el.matches('[data-bfile]')) { if (el.files.length) addFiles(el); return; }
+    if (el.name === 'stage_id') {
+      const s = opts.find(o => o.id === Number(el.value));
+      const keep = box.querySelector('[data-bp]').value;
+      box.innerHTML = rows(s.id).toString();
+      box.querySelector('[data-bp]').value = keep;
+      shift();
+      const n = form.querySelector('[name=record_title]');
+      if (n && !n.dataset.own) n.value = titleOf(s);
+    } else if (el.matches('[data-bp]')) {
+      if (el !== box.querySelector('[data-bp]')) el.dataset.own = '1';
+      else shift();
+    } else if (el.matches('[data-bshift]')) shift();
+    else if (el.name === 'create_record') form.querySelector('[data-rec]').hidden = el.value !== 'sim';
+    else if (el.name === 'record_title') el.dataset.own = '1';
+    else if (el.name === 'record_type') form.querySelector('[data-appr]').hidden = !types.find(x => x.id === Number(el.value))?.needs_approval;
+  });
+  const r = await p;
+  if (r) { toast(r.record_id ? 'Etapa retrocedida e registro criado no projeto.' : 'Etapa retrocedida.'); done(); }
+}
+
 // Card no projeto: resumo da Lista Mestra da obra
 export function projectCard(d, projectId) {
   if (!d || !d.enabled) return '';
@@ -324,7 +433,7 @@ export async function printView({ params }) {
   const S = d.summary;
   // Histórico: só a alteração principal; as etapas deslocadas junto viram uma nota
   const main = (d.history || []).filter(c => !c.cascade);
-  const moved = c => (d.history || []).filter(x => x.cascade && x.item_id === c.item_id && x.created_at === c.created_at).length;
+  const moved = c => (d.history || []).filter(x => x.cascade && x.kind !== 'realizado' && x.stage_id !== c.stage_id && x.item_id === c.item_id && x.created_at === c.created_at).length;
   return {
     title: `Lista Mestra${proj ? ` · ${proj.code}` : ''}`,
     html: html`${printToolbar({ back: `#/projetos/${obra}/lista-mestra`, title: `Lista Mestra de projetos${proj ? ` · ${proj.code}` : ''}` })}
@@ -338,9 +447,9 @@ export async function printView({ params }) {
               <td>${i.current ? shiftBadge(i.current.shift) : '—'}</td><td>${d0(i.finish?.date)} ${i.finish?.shift ? shiftBadge(i.finish.shift) : ''}</td><td>${sitBadge(i.status)}</td>
               <td class="ml-doc-why">${i.last_change ? html`<b>${i.last_change.reason}:</b> ${i.last_change.explanation || ''}` : '—'}</td></tr>`)}</tbody></table>`)}
         ${d.items.length ? '' : html`<p class="muted">Nenhum projeto na Lista Mestra.</p>`}
-        ${main.length ? html`<h2 class="ml-doc-o">Histórico de alterações das datas</h2>
+        ${main.length ? html`<h2 class="ml-doc-o">Histórico de alterações</h2>
           <table class="ml-doc-t"><thead><tr><th>Data</th><th>Projeto</th><th>Etapa</th><th>De</th><th>Para</th><th>Desvio</th><th>Motivo</th><th>Explicação</th><th>Por</th></tr></thead>
-            <tbody>${main.map(c => { const i = byId.get(c.item_id); const n = moved(c); return html`<tr><td>${fmtDate(c.created_at)}</td><td>${i ? `${i.project_code} · ${i.title}` : ''}</td><td>${c.stage_name || ''}${c.kind === 'base' ? ' (nova base)' : ''}</td>
+            <tbody>${main.map(c => { const i = byId.get(c.item_id); const n = moved(c); return html`<tr><td>${fmtDate(c.created_at)}</td><td>${i ? `${i.project_code} · ${i.title}` : ''}</td><td>${c.stage_name || ''}${c.kind === 'base' ? ' (nova base)' : c.back ? ' (retrocesso)' : ''}</td>
               <td>${d0(c.old_date)}</td><td>${d0(c.new_date)}</td><td>${c.old_date && c.new_date ? shiftBadge(diff(c.new_date, c.old_date)) : ''}</td><td>${c.reason}</td><td>${c.explanation || ''}${n ? html`<small class="ml-doc-mv"> (+ ${nOf(n, 'etapa seguinte deslocada', 'etapas seguintes deslocadas')} junto)</small>` : ''}</td><td>${c.user_name || ''}</td></tr>`; })}</tbody></table>` : ''}
         <p class="ml-doc-leg">Desvio: dias em relação à data base (primeira previsão). <b>+</b> = depois da base · <b>−</b> = antes da base.</p>
       </article></div>`,

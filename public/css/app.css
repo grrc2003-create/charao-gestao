@@ -4279,6 +4279,19 @@ a.qt-kpi:hover { transform: translateY(-1px); box-shadow: 0 0 0 2px var(--q) ins
 .ml-dt td, .ml-dt th { padding: 6px 8px; }
 .ml-dt tbody tr { cursor: default; }
 .ml-dt input[type=date] { min-width: 132px; }
+/* Retroceder etapa */
+.ml-chg.is-back { background: #FBE9E7; color: #8E2A1E; border-color: #F0C4BD; }
+.ml-rec { display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 12.5px; }
+.ml-rec svg { width: 14px; height: 14px; }
+.ml-back-sum { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 8px; padding: 8px 10px; border-radius: 8px; background: #FBF1DC; color: #7A5108; font-size: 13px; }
+.ml-back-sum svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.ml-bk td, .ml-bk th { padding: 6px 8px; }
+.ml-bk tbody tr { cursor: default; }
+.ml-bk-rec { margin-top: 14px; }
+[data-rec] .form-row + .field { margin-top: 12px; }
+.ml-bk-att { display: flex; flex-wrap: wrap; gap: 8px; }
+.ml-bk-att .btn { cursor: pointer; }
+.ml-bk-att + .thumbs { margin-top: 10px; }
 .ml-dt .ml-base { color: var(--muted); white-space: nowrap; }
 .ml-dt tr.is-changed td { background: #FDF6E7; }
 .ml-dt tr.is-shifted td:first-child::after { content: " · deslocada"; color: var(--muted); font-size: 11px; }
@@ -4312,6 +4325,13 @@ a.qt-kpi:hover { transform: translateY(-1px); box-shadow: 0 0 0 2px var(--q) ins
   .ml-st-t td[data-l]::before { content: attr(data-l); display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 400; }
   .ml-st-t tr.is-cur { background: var(--st-em_andamento-bg); border-radius: 6px; padding: 8px 6px; margin: 0 -6px; }
   table.data.ml-st-t tr.is-cur td { background: none; }
+  .ml-bk thead { display: none; }
+  .ml-bk, .ml-bk tbody { display: block; }
+  .ml-bk tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 4px 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  table.data.ml-bk td { border: 0; padding: 0; }
+  .ml-bk td:first-child { grid-column: 1 / -1; font-weight: 600; }
+  .ml-bk td[data-l]::before { content: attr(data-l); display: block; font-size: 10.5px; text-transform: uppercase; color: var(--muted); }
+  .ml-bk input[type=date] { min-width: 0; width: 100%; }
   .ml-dt thead { display: none; }
   .ml-dt, .ml-dt tbody { display: block; }
   .ml-dt tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }

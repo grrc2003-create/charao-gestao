@@ -3,7 +3,7 @@
 // definições e, se marcado, tarefas) · pendencia (responsável e prazo; gera tarefa só se a pessoa escolher).
 import { all, one, run, tx } from '../db.js';
 import { badRequest, forbidden, notFound, str, date, intOrNull } from '../lib/http.js';
-import { isAdmin, isManagerRole, canAccessProject, canManageProject, canManageSettings, userHasProjectAccess } from '../lib/permissions.js';
+import { isAdmin, isManagerRole, canAccessProject, canManageProject, canManageSettings, userHasProjectAccess, hasSection } from '../lib/permissions.js';
 import { audit, taskHistory } from './audit.js';
 import { today, effectiveStatus, localDate } from './metrics.js';
 import { insertTask, listVisible, loadVisible } from './tasks.js';
@@ -103,6 +103,11 @@ function projectFor(ctx, projectId) {
 const typeVisible = (ctx, t) => !(t.internal && ctx.user.is_external);
 const isManager = (ctx, projectId) => canManageProject(ctx, projectId);
 const canCreateType = (ctx, t) => !!t.active && typeVisible(ctx, t) && (isAdmin(ctx.user) || isManagerRole(ctx.user) || !!t.allow_colab);
+
+// Tipos que podem nascer junto com outra ação (ex.: retroceder etapa na Lista Mestra): sem ata, que tem pauta e participantes próprios
+export const quickRecordTypes = ctx => (hasSection(ctx.user, 'projetos') ? all('SELECT * FROM record_types WHERE active = 1 ORDER BY sort_order, id') : [])
+  .filter(t => t.behavior !== 'reuniao' && canCreateType(ctx, t))
+  .map(t => ({ id: t.id, name: t.name, behavior: t.behavior, needs_approval: !!t.requires_approval && !isAdmin(ctx.user) }));
 
 const BASE = `SELECT r.*, t.name AS type_name, t.behavior, t.color, t.icon AS type_icon, t.internal, t.in_report, t.requires_approval,
     cu.name AS created_by_name, au.name AS assignee_name, ap.name AS approved_by_name, eu.name AS emitted_by_name, xu.name AS cancelled_by_name,

@@ -3,9 +3,10 @@
 // Alteram datas: administrador, gestor/coordenador com acesso à obra e o responsável (líder) da obra. A alteração vale na hora.
 import { all, one, run, tx } from '../db.js';
 import { badRequest, forbidden, notFound, str, date, intOrNull } from '../lib/http.js';
-import { canAccessProject, isAdmin, isManagerRole, requireSettingsManager, canManageSettings } from '../lib/permissions.js';
+import { canAccessProject, isAdmin, isManagerRole, requireSettingsManager, canManageSettings, hasSection } from '../lib/permissions.js';
 import { audit } from './audit.js';
 import { today } from './metrics.js';
+import { createRecord, quickRecordTypes } from './records.js';
 import { writeXlsx } from '../lib/xlsx-write.js';
 
 // Motivos de alteração (padrão de mercado: código do motivo + explicação)
@@ -168,6 +169,7 @@ function loadItems(ctx, { projectId = null, itemId = null } = {}) {
   const chg = all(`SELECT item_id, COUNT(*) AS n, MAX(created_at) AS last_at FROM ml_changes
     WHERE kind IN ('previsto', 'base') AND old_date IS NOT NULL AND cascade = 0 AND item_id IN (${ids.map(() => '?').join(',')}) GROUP BY item_id`, ...ids);
   const chgBy = new Map(chg.map(c => [c.item_id, c]));
+  const backs = new Map(all(`SELECT item_id, COUNT(*) AS n FROM ml_changes WHERE back = 1 AND cascade = 0 AND item_id IN (${ids.map(() => '?').join(',')}) GROUP BY item_id`, ...ids).map(c => [c.item_id, c.n]));
   const lastReason = new Map(all(`SELECT c.item_id, c.reason, c.explanation, c.created_at FROM ml_changes c
     WHERE c.id IN (SELECT MAX(id) FROM ml_changes WHERE reason IS NOT NULL AND cascade = 0 AND item_id IN (${ids.map(() => '?').join(',')}) GROUP BY item_id)`, ...ids).map(r => [r.item_id, r]));
   return rows.map(r => {
@@ -194,7 +196,7 @@ function loadItems(ctx, { projectId = null, itemId = null } = {}) {
       current: current ? { id: current.id, name: current.name, planned_date: current.planned_date, base_date: current.base_date, shift: current.shift, status: current.status } : null,
       next: current ? stages.slice(stages.indexOf(current) + 1).find(s => s.planned_date) || null : null,
       finish: last ? { name: last.name, base_date: last.base_date, date: last.done_date || last.planned_date, done: !!last.done_date, shift: last.shift } : null,
-      changes: c?.n || 0, last_change: lr ? { reason: lr.reason, explanation: lr.explanation, at: lr.created_at } : null,
+      changes: c?.n || 0, backs: backs.get(r.id) || 0, last_change: lr ? { reason: lr.reason, explanation: lr.explanation, at: lr.created_at } : null,
       can_edit: canEditProject(ctx, { id: r.project_id, lead_id: r.project_lead_id }),
     };
   });
@@ -202,11 +204,12 @@ function loadItems(ctx, { projectId = null, itemId = null } = {}) {
 
 function summarize(items, t) {
   const in30 = new Date(Date.parse(t) + 30 * 86400e3).toISOString().slice(0, 10);
-  const s = { total: items.length, concluido: 0, atrasado: 0, em_dia: 0, sem_datas: 0, alterados: 0, next30: 0, by_stage: [], reasons: [] };
+  const s = { total: items.length, concluido: 0, atrasado: 0, em_dia: 0, sem_datas: 0, alterados: 0, retrocessos: 0, next30: 0, by_stage: [], reasons: [] };
   const stageCount = new Map();
   for (const i of items) {
     s[i.status]++;
-    if (i.changes) s.alterados++;
+    if (i.changes || i.backs) s.alterados++;
+    s.retrocessos += i.backs;
     s.next30 += i.stages.filter(x => !x.done_date && x.planned_date && x.planned_date >= t && x.planned_date <= in30).length;
     const k = i.current ? i.current.name : 'Concluído';
     stageCount.set(k, (stageCount.get(k) || 0) + 1);
@@ -214,7 +217,7 @@ function summarize(items, t) {
   s.by_stage = [...stageCount].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n);
   if (items.length) {
     const ids = items.map(i => i.id);
-    s.reasons = all(`SELECT reason, COUNT(*) AS n FROM ml_changes WHERE reason IS NOT NULL AND cascade = 0 AND kind IN ('previsto', 'base') AND old_date IS NOT NULL
+    s.reasons = all(`SELECT reason, COUNT(*) AS n FROM ml_changes WHERE reason IS NOT NULL AND cascade = 0 AND (back = 1 OR kind IN ('previsto', 'base')) AND old_date IS NOT NULL
       AND item_id IN (${ids.map(() => '?').join(',')}) GROUP BY reason ORDER BY n DESC, reason`, ...ids);
   }
   return s;
@@ -236,7 +239,7 @@ export function list(ctx, { projectId = null, withHistory = false } = {}) {
     enabled: true, project: project ? { id: project.id, code: project.code, name: project.name, client: project.client, can_edit: canEditProject(ctx, project) } : null,
     today: t, reasons: REASONS, types: listTypes({ projectId: project?.id || null }), items, summary: summarize(items, t),
     projects, can_add: projects.some(p => p.can_edit), can_manage_types: project ? canEditProject(ctx, project) : canManageSettings(ctx.user), can_rebase: canRebase(ctx),
-    ...(withHistory ? { history: items.length ? all(`SELECT c.id, c.item_id, c.kind, c.old_date, c.new_date, c.reason, c.explanation, c.cascade, c.created_at, u.name AS user_name, s.name AS stage_name
+    ...(withHistory ? { history: items.length ? all(`SELECT c.id, c.item_id, c.stage_id, c.kind, c.back, c.old_date, c.new_date, c.reason, c.explanation, c.cascade, c.created_at, u.name AS user_name, s.name AS stage_name
       FROM ml_changes c LEFT JOIN users u ON u.id = c.created_by LEFT JOIN ml_type_stages s ON s.id = c.stage_id
       WHERE c.reason IS NOT NULL AND c.item_id IN (${items.map(() => '?').join(',')}) ORDER BY c.id DESC LIMIT 500`, ...items.map(i => i.id)) : [] } : {}),
   };
@@ -245,10 +248,15 @@ export function list(ctx, { projectId = null, withHistory = false } = {}) {
 export function history(ctx, id) {
   const it = loadItems(ctx, { itemId: id })[0];
   if (!it) throw notFound('Projeto da Lista Mestra não encontrado.');
-  const rows = all(`SELECT c.id, c.kind, c.old_date, c.new_date, c.reason, c.explanation, c.cascade, c.created_at, u.name AS user_name, s.name AS stage_name
+  // Registro criado no retrocesso: o link só aparece para quem pode abrir os registros do projeto
+  const seeRec = hasSection(ctx.user, 'projetos') ? 1 : 0;
+  const rows = all(`SELECT c.id, c.kind, c.back, c.old_date, c.new_date, c.reason, c.explanation, c.cascade, c.created_at, u.name AS user_name, s.name AS stage_name,
+      r.id AS record_id, r.code AS record_code, rt.name AS record_type
     FROM ml_changes c LEFT JOIN users u ON u.id = c.created_by LEFT JOIN ml_type_stages s ON s.id = c.stage_id
-    WHERE c.item_id = ? ORDER BY c.id DESC`, id);
-  return { item: it, changes: rows };
+    LEFT JOIN record_types rt ON ? = 1 AND rt.id = (SELECT type_id FROM project_records WHERE id = c.record_id) AND (rt.internal = 0 OR ? = 0)
+    LEFT JOIN project_records r ON r.id = c.record_id AND rt.id IS NOT NULL
+    WHERE c.item_id = ? ORDER BY c.id DESC`, seeRec, ctx.user.is_external ? 1 : 0, id);
+  return { item: it, changes: rows, record_types: it.can_edit ? quickRecordTypes(ctx) : [] };
 }
 
 // ---------- Cadastro ----------
@@ -408,6 +416,79 @@ export function updateStages(ctx, id, body, ip) {
   return loadItems(ctx, { itemId: id })[0];
 }
 
+// ---------- Retroceder etapa ----------
+// Volta o projeto para uma etapa já concluída: ela e as concluídas depois dela são reabertas (a data realizada sai da etapa e
+// fica no histórico). A data base não muda. Motivo, explicação e a nova previsão da etapa são obrigatórios, e a pessoa responde
+// se cria ou não um registro no projeto (sem padrão).
+// body: { stage_id, stages: [{ stage_id, planned_date }], reason, explanation, create_record: 'sim' | 'nao', record: { type_id, title, files } }
+export function stepBack(ctx, id, body, ip) {
+  const b = body || {};
+  const item = loadItems(ctx, { itemId: id })[0];
+  if (!item) throw notFound('Projeto da Lista Mestra não encontrado.');
+  const p = projectRow(ctx, item.project_id);
+  requireEdit(ctx, p);
+  const at = item.stages.findIndex(s => s.id === intOrNull(b.stage_id));
+  const target = item.stages[at];
+  if (!target || !target.active) throw badRequest('Escolha a etapa para a qual o projeto vai voltar.');
+  if (!target.done_date) throw badRequest(`A etapa "${target.name}" não está concluída. Atualize a página e escolha de novo.`);
+  const reason = str(b.reason, { max: 80, label: 'Motivo' });
+  if (!reason) throw badRequest('Informe o motivo do retrocesso.');
+  if (!REASONS.includes(reason)) throw badRequest('Motivo inválido.');
+  const explanation = str(b.explanation, { max: 1000, label: 'Explicação' });
+  if (!explanation) throw badRequest('Explique o porquê do retrocesso.');
+  // Etapas a partir da escolhida que ficam em aberto (inativas não são mexidas)
+  const open = item.stages.slice(at).filter(s => s.active);
+  const planned = new Map();
+  for (const s of Array.isArray(b.stages) ? b.stages.slice(0, 60) : []) {
+    const st = open.find(o => o.id === intOrNull(s?.stage_id));
+    if (!st) throw badRequest('Etapa inválida para este retrocesso.');
+    planned.set(st.id, date(s.planned_date || null, `Nova previsão (${st.name})`));
+  }
+  const newDate = planned.get(target.id);
+  if (!newDate) throw badRequest(`Informe a nova previsão da etapa "${target.name}".`);
+  if (newDate < today()) throw badRequest(`A nova previsão da etapa "${target.name}" não pode ser anterior a hoje.`);
+  const types = quickRecordTypes(ctx);
+  let rec = null;
+  if (types.length) {
+    if (!['sim', 'nao'].includes(b.create_record)) throw badRequest('Responda se deseja criar um registro no projeto.');
+    if (b.create_record === 'sim') {
+      const type = types.find(x => x.id === intOrNull(b.record?.type_id));
+      if (!type) throw badRequest('Escolha o tipo de registro.');
+      rec = { type, title: str(b.record?.title, { max: 160, required: true, label: 'Título do registro' }), files: Array.isArray(b.record.files) ? b.record.files : [] };
+    }
+  }
+  const from = item.current ? item.current.name : 'Todas concluídas';
+  const reopened = open.filter(s => s.done_date);
+  const moves = open.filter(s => planned.has(s.id) && planned.get(s.id) !== s.planned_date);
+  let recordId = null;
+  tx(() => {
+    if (rec) {
+      const text = [`Projeto: ${item.title}`, `Estava em: ${from}`, `Voltou para: ${target.name}`,
+        `Etapas reabertas: ${reopened.map(s => `${s.name} (concluída em ${fmtD(s.done_date)})`).join(', ')}`,
+        `Nova previsão de ${target.name}: ${fmtD(newDate)}`, `Motivo: ${reason}`, '', explanation].join('\n');
+      recordId = createRecord(ctx, p.id, { type_id: rec.type.id, title: rec.title, body: text, origin: 'Lista Mestra', files: rec.files }, ip);
+    }
+    const log = (s, kind, from_, to, main) => run(`INSERT INTO ml_changes (item_id, stage_id, kind, old_date, new_date, reason, explanation, cascade, back, record_id, created_by) VALUES (?,?,?,?,?,?,?,?,1,?,?)`,
+      id, s.id, kind, from_, to, reason, explanation, main ? 0 : 1, main ? recordId : null, ctx.user.id);
+    // A linha principal entra por último: é a primeira que aparece no histórico
+    for (const s of [...moves].reverse()) log(s, 'previsto', s.planned_date, planned.get(s.id), false);
+    for (const s of [...reopened].reverse()) log(s, 'realizado', s.done_date, null, s === target);
+    for (const s of open) {
+      if (!s.done_date && !moves.includes(s)) continue;
+      const pl = planned.has(s.id) ? planned.get(s.id) : s.planned_date;
+      run(`INSERT INTO ml_item_stages (item_id, stage_id, base_date, planned_date, done_date, updated_at) VALUES (?,?,?,?,NULL, datetime('now'))
+        ON CONFLICT (item_id, stage_id) DO UPDATE SET base_date = excluded.base_date, planned_date = excluded.planned_date, done_date = NULL, updated_at = excluded.updated_at`,
+      id, s.id, s.base_date || pl, pl);
+    }
+    run(`UPDATE ml_items SET updated_at = datetime('now') WHERE id = ?`, id);
+    audit(ctx.user.id, 'project', p.id, 'Lista Mestra: etapa retrocedida', {
+      projeto: item.title, de: from, para: target.name, reabertas: reopened.map(s => `${s.name} (${fmtD(s.done_date)})`),
+      previsoes: moves.map(s => `${s.name}: ${fmtD(s.planned_date) || '—'} → ${fmtD(planned.get(s.id)) || '—'}`), motivo: reason, explicacao: explanation, registro: recordId ? rec.title : null,
+    }, ip);
+  });
+  return { item: loadItems(ctx, { itemId: id })[0], record_id: recordId };
+}
+
 // ---------- Excel ----------
 export function exportXlsx(ctx, { projectId = null } = {}) {
   const d = list(ctx, { projectId });
@@ -416,27 +497,28 @@ export function exportXlsx(ctx, { projectId = null } = {}) {
   const title = `LISTA MESTRA DE PROJETOS${proj ? ` — ${proj.code} · ${proj.name}` : ''} — ${fmtD(t)}`;
   const n = v => (v === null || v === undefined ? '' : v);
   const main = [[title], [],
-    ['Obra', 'Projeto', 'Complemento', 'Projetista', 'Revisão', 'Etapa atual', 'Situação', 'Previsto (etapa atual)', 'Base (etapa atual)', 'Desvio (dias)', 'Término previsto', 'Término base', 'Desvio do término (dias)', 'Etapas concluídas', 'Alterações', 'Último motivo']];
+    ['Obra', 'Projeto', 'Complemento', 'Projetista', 'Revisão', 'Etapa atual', 'Situação', 'Previsto (etapa atual)', 'Base (etapa atual)', 'Desvio (dias)', 'Término previsto', 'Término base', 'Desvio do término (dias)', 'Etapas concluídas', 'Alterações', 'Retrocessos', 'Último motivo']];
   for (const i of d.items) {
     main.push([`${i.project_code} · ${i.project_name}`, i.type_name, i.name || '', i.designer || '', i.revision || '', i.current ? i.current.name : 'Concluído', SIT[i.status],
       fmtD(i.current?.planned_date), fmtD(i.current?.base_date), n(i.current?.shift), fmtD(i.finish?.date), fmtD(i.finish?.base_date), n(i.finish?.shift),
-      `${i.done_count}/${i.stages.length}`, i.changes, i.last_change ? `${i.last_change.reason}: ${i.last_change.explanation || ''}` : '']);
+      `${i.done_count}/${i.stages.length}`, i.changes, i.backs, i.last_change ? `${i.last_change.reason}: ${i.last_change.explanation || ''}` : '']);
   }
   const st = [['Obra', 'Projeto', 'Etapa', 'Data base', 'Data prevista', 'Data realizada', 'Desvio (dias)', 'Situação']];
   for (const i of d.items) for (const s of i.stages) st.push([`${i.project_code} · ${i.project_name}`, i.title, s.name, fmtD(s.base_date), fmtD(s.planned_date), fmtD(s.done_date), n(s.shift), STAGE_SIT[s.status]]);
   const hs = [['Data', 'Obra', 'Projeto', 'Etapa', 'Alteração', 'De', 'Para', 'Motivo', 'Explicação', 'Por']];
   const KIND = { previsto: 'Data prevista', realizado: 'Data realizada', base: 'Nova linha de base', cadastro: 'Projeto incluído' };
+  const kindOf = c => (c.back ? (c.kind === 'previsto' ? 'Nova previsão (retrocesso)' : c.cascade ? 'Etapa reaberta junto' : 'Retrocesso de etapa') : `${KIND[c.kind]}${c.cascade ? ' (deslocada junto)' : ''}`);
   if (d.items.length) {
     const byId = new Map(d.items.map(i => [i.id, i]));
     const rows = all(`SELECT c.*, u.name AS user_name, s.name AS stage_name FROM ml_changes c LEFT JOIN users u ON u.id = c.created_by LEFT JOIN ml_type_stages s ON s.id = c.stage_id
       WHERE c.item_id IN (${d.items.map(() => '?').join(',')}) ORDER BY c.id DESC`, ...d.items.map(i => i.id));
     for (const c of rows) {
       const i = byId.get(c.item_id);
-      hs.push([fmtD(c.created_at.slice(0, 10)), `${i.project_code} · ${i.project_name}`, i.title, c.stage_name || '', `${KIND[c.kind]}${c.cascade ? ' (deslocada junto)' : ''}`, fmtD(c.old_date), fmtD(c.new_date), c.reason || '', c.explanation || '', c.user_name || '']);
+      hs.push([fmtD(c.created_at.slice(0, 10)), `${i.project_code} · ${i.project_name}`, i.title, c.stage_name || '', kindOf(c), fmtD(c.old_date), fmtD(c.new_date), c.reason || '', c.explanation || '', c.user_name || '']);
     }
   }
   const buffer = writeXlsx([
-    { name: 'Lista Mestra', rows: main, widths: [30, 24, 16, 22, 9, 24, 12, 14, 14, 10, 14, 14, 12, 11, 11, 50], rowStyles: { 0: 4, 2: 9 }, heights: { 2: 32 }, styles: { 15: 2 }, freezeRows: 3, landscape: true },
+    { name: 'Lista Mestra', rows: main, widths: [30, 24, 16, 22, 9, 24, 12, 14, 14, 10, 14, 14, 12, 11, 11, 12, 50], rowStyles: { 0: 4, 2: 9 }, heights: { 2: 32 }, styles: { 16: 2 }, freezeRows: 3, landscape: true },
     { name: 'Etapas', rows: st, header: true, freeze: true, widths: [30, 34, 30, 13, 13, 13, 11, 12] },
     { name: 'Histórico', rows: hs, header: true, freeze: true, widths: [11, 30, 34, 28, 26, 11, 11, 30, 60, 22], styles: { 8: 2 } },
   ]);

@@ -4743,6 +4743,51 @@ async function main() {
       ok(ar2.status === 200 && ar3.data.stages[0].done_date === mAdd(-9) && ar3.data.stages[3].done_date === mAdd(-1) && ar3.data.stages[4].done_date === mAdd(-1), 'etapas já concluídas mantêm a data; só as vazias recebem a nova');
       await mA('DELETE', `/master-list/items/${ax.id}`);
     }
+    // Retroceder etapa: motivo, explicação, nova previsão e a resposta sobre o registro são obrigatórios
+    {
+      const bx = (await mA('POST', '/master-list/items', { project_id: 1, type_id: mArq.id, name: 'Retorno (teste)', stages: mArq.stages.map((s, i) => ({ stage_id: s.id, planned_date: mAdd(-30 + i * 10) })) })).data;
+      const S = bx.stages;
+      await mA('PUT', `/master-list/items/${bx.id}/stages`, { stages: S.map((s, i) => ({ stage_id: s.id, planned_date: s.planned_date, done_date: i < 3 ? mAdd(-29 + i * 10) : null })) });
+      const back = (b, who = mA) => who('POST', `/master-list/items/${bx.id}/back`, b);
+      const good = { stage_id: S[1].id, reason: 'Cliente (solicitação ou decisão)', explanation: 'Cliente mudou o programa (teste)', create_record: 'nao',
+        stages: S.slice(1).map((s, i) => ({ stage_id: s.id, planned_date: mAdd(10 + i * 10) })) };
+      const st = [];
+      for (const bad of [{ reason: '' }, { reason: 'Inventado' }, { explanation: ' ' }, { create_record: null }, { stage_id: S[4].id }, { stage_id: 999999 }, { stages: [] }, { stages: [{ stage_id: S[1].id, planned_date: mAdd(-1) }] },
+        { stages: [...good.stages, { stage_id: S[0].id, planned_date: mAdd(5) }] }, { create_record: 'sim' }, { create_record: 'sim', record: { type_id: 1, title: '' } }]) st.push((await back({ ...good, ...bad })).status);
+      const same0 = (await mA('GET', `/master-list/items/${bx.id}/history`)).data;
+      ok(st.every(x => x === 400) && same0.item.done_count === 3 && !same0.item.backs, 'retroceder exige motivo, explicação, nova previsão, etapa concluída e a resposta sobre o registro (nada muda na recusa)');
+      ok(same0.record_types.length >= 5 && same0.record_types.every(t => t.behavior !== 'reuniao'), 'tipos de registro oferecidos no retrocesso (sem ata)');
+      const recs = async () => (await mA('GET', '/projects/1/records')).data;
+      const nRec = JSON.stringify(await recs()).split('Lista Mestra').length;
+      const b1 = await back(good);
+      const i1 = b1.data.item;
+      ok(b1.status === 200 && b1.data.record_id === null && i1.current.id === S[1].id && i1.done_count === 1 && i1.stages[0].done_date === mAdd(-29) && !i1.stages[2].done_date && i1.status === 'em_dia', 'retrocesso: volta à etapa escolhida, reabre as seguintes e mantém as anteriores');
+      ok(i1.stages.every((s, i) => s.base_date === S[i].base_date) && i1.backs === 1 && i1.changes === 0 && i1.stages[1].planned_date === mAdd(10) && i1.current.shift === 30, 'data base intacta, nova previsão com desvio e 1 retrocesso contado');
+      const h1 = (await mA('GET', `/master-list/items/${bx.id}/history`)).data.changes;
+      ok(h1[0].back === 1 && !h1[0].cascade && h1[0].stage_name === S[1].name && h1[0].old_date === mAdd(-19) && h1[0].new_date === null && h1[0].explanation.includes('programa') && h1.filter(c => c.back && c.kind === 'realizado').length === 2,
+        'histórico: datas realizadas guardadas, com o motivo e a explicação');
+      ok(JSON.stringify(await recs()).split('Lista Mestra').length === nRec, 'com "Não", nenhum registro é criado');
+      await mA('PUT', `/master-list/items/${bx.id}/stages`, { stages: i1.stages.map((s, i) => ({ stage_id: s.id, planned_date: s.planned_date, done_date: i < 2 ? s.done_date || mAdd(0) : null })) });
+      const nT = (await mA('GET', '/tasks?project=1&per=1')).data.total;
+      const typeN = same0.record_types.find(t => t.behavior === 'pendencia');
+      const b2 = await back({ ...good, create_record: 'sim', record: { type_id: typeN.id, title: 'Retorno do estudo (teste)', files: [{ data: tinyPng(), name: 'layout.png' }, { data: tinyPng() }] } });
+      const rc = await mA('GET', `/records/${b2.data.record_id}`);
+      const rcD = rc.data.record || rc.data;
+      ok(b2.status === 200 && rc.status === 200 && rcD.title === 'Retorno do estudo (teste)' && rcD.origin === 'Lista Mestra' && rcD.body.includes('Voltou para: Estudo preliminar') && rcD.body.includes('Cliente mudou o programa'), 'com "Sim", o registro nasce no projeto com o motivo e as etapas');
+      ok(rcD.files.length === 2 && (await mA('GET', `/record-files/${rcD.files[0].id}`)).status === 200, 'imagens anexadas no retrocesso ficam no registro');
+      const bBad = await back({ ...good, stage_id: S[0].id, stages: [{ stage_id: S[0].id, planned_date: mAdd(5) }], create_record: 'sim', record: { type_id: typeN.id, title: 'Anexo ruim', files: [{ data: 'x' }] } });
+      ok(bBad.status === 400 && (await mA('GET', `/master-list/items/${bx.id}/history`)).data.item.stages[0].done_date, 'anexo inválido é recusado sem retroceder a etapa');
+      ok(!rcD.task_id && (await mA('GET', '/tasks?project=1&per=1')).data.total === nT, 'o registro do retrocesso não cria tarefa');
+      const h2 = (await mA('GET', `/master-list/items/${bx.id}/history`)).data;
+      ok(h2.changes[0].record_id === b2.data.record_id && h2.changes[0].record_type === typeN.name && h2.item.backs === 2, 'o histórico leva ao registro criado');
+      const sm = (await mA('GET', '/master-list?project=1&history=1')).data;
+      ok(sm.summary.retrocessos === 2 && sm.summary.reasons.some(x => x.reason.startsWith('Cliente')) && sm.history.some(c => c.back && !c.cascade), 'resumo e PDF da obra contam os retrocessos e os motivos');
+      ok((await mA('GET', '/master-list/export.xlsx?project=1')).status === 200, 'Excel com retrocessos');
+      const bF = await login('felipe@charao.eng.br');
+      ok([403, 404].includes((await back(good, bF)).status), 'quem não altera as datas não retrocede etapas');
+      await mA('DELETE', `/master-list/items/${bx.id}`);
+      ok((await mA('GET', `/records/${b2.data.record_id}`)).status === 200, 'excluir o projeto da Lista Mestra mantém o registro');
+    }
     // permissões: colaborador sem ser responsável da obra não altera
     const mF = await login('felipe@charao.eng.br');
     const mFl = await mF('GET', '/master-list?project=1');

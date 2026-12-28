@@ -529,6 +529,7 @@ api.post('/api/master-list/items', (req, res, { ctx, body }) => send(res, 201, M
 api.put('/api/master-list/items/:id', (req, res, { ctx, params, body }) => send(res, 200, MasterList.saveItem(ctx, intOrNull(params.id), body, clientIp(req))));
 api.delete('/api/master-list/items/:id', (req, res, { ctx, params }) => send(res, 200, MasterList.deleteItem(ctx, intOrNull(params.id), clientIp(req))));
 api.put('/api/master-list/items/:id/stages', (req, res, { ctx, params, body }) => send(res, 200, MasterList.updateStages(ctx, intOrNull(params.id), body, clientIp(req))));
+api.post('/api/master-list/items/:id/back', (req, res, { ctx, params, body }) => send(res, 200, MasterList.stepBack(ctx, intOrNull(params.id), body, clientIp(req))));
 api.get('/api/master-list/items/:id/history', (req, res, { ctx, params }) => send(res, 200, MasterList.history(ctx, intOrNull(params.id))));
 api.get('/api/projects/:id/master-list-types', (req, res, { ctx, params }) => send(res, 200, MasterList.projectTypes(ctx, intOrNull(params.id))));
 api.put('/api/projects/:id/master-list-types', (req, res, { ctx, params, body }) => send(res, 200, MasterList.saveProjectTypes(ctx, intOrNull(params.id), body.types, clientIp(req))));

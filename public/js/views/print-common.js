@@ -11,6 +11,7 @@ export const printToolbar = ({ back, title, extra }) => html`<div class="print-t
 
 async function imagesReady(root) {
   const imgs = [...root.querySelectorAll('img')];
+  imgs.forEach(img => { img.loading = 'eager'; }); // fotos ainda fora da tela também entram na impressão
   await Promise.all(imgs.map(img => (img.complete ? null : new Promise(r => { img.onload = img.onerror = r; }))));
 }
 

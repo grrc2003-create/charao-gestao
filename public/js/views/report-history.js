@@ -4,6 +4,7 @@ import { html, api, fmtDate, fmtDateTime, fmtPct, STATUS } from '../core.js';
 import { recBadge } from './record-icons.js';
 import { clientSheet, pickSheet, recordPickItem } from './records.js';
 import { printToolbar, bindPrintToolbar, setPageFooter } from './print-common.js';
+import { lightbox } from '../ui.js';
 import { ganttChart, drawGanttLinks } from './gantt.js';
 import { loadSignatures, sigLine, sigInfo, bindSignatures, signedDate } from './signatures.js';
 
@@ -49,11 +50,11 @@ export async function view({ params, query, setQuery, render, state }) {
   // Fotos do mês: agrupadas pelo item (registro ou tarefa) em que foram anexadas
   const monthPhotos = c => (c.photos?.length ? html`<div class="hist-det">
     <h5 class="hist-dh">Fotos do mês (${c.photos.reduce((n, it) => n + it.photos.length, 0)})</h5>
-    ${c.photos.map(it => html`<div class="hist-ph avoid">
+    ${c.photos.map(it => html`<div class="hist-ph">
       <div class="hist-ph-h">${it.kind === 'registro' ? html`${recBadge(it.icon, it.color, 'rg-ic-xs')} ${it.type_name}` : it.checklist ? 'Check-list' : it.sub ? 'Subtarefa' : 'Tarefa'}
         · <span class="mono">${it.code || '—'}</span> · <b>${it.title}</b>
         <span class="muted">· ${it.kind === 'registro' ? dd(it.date) : `${it.done ? 'concluída' : 'aberta'} em ${dd(it.date)}`}</span></div>
-      <div class="r-photos">${it.photos.map(f => html`<figure><img src="${f.url}" alt="" loading="lazy"><figcaption>${f.label} · ${dd(f.date)}${f.caption ? ` · ${f.caption}` : ''}</figcaption></figure>`)}</div>
+      <div class="r-photos ${it.photos.length === 1 ? 'is-one' : ''}">${it.photos.map(f => html`<figure><img src="${f.url}" alt="" loading="lazy" data-zoom="${f.label}${f.caption ? ` · ${f.caption}` : ''}" title="Toque para ampliar"><figcaption>${f.label} · ${dd(f.date)}${f.caption ? ` · ${f.caption}` : ''}</figcaption></figure>`)}</div>
     </div>`)}
   </div>` : '');
   const [h, g] = await Promise.all([api(`/projects/${params.id}/history`, withPhotos ? { query: { fotos: '1' } } : undefined), withGantt ? api('/gantt', { query: { project: params.id } }) : null]);
@@ -176,6 +177,7 @@ export async function view({ params, query, setQuery, render, state }) {
       bindSignatures(root, S, () => ctx.render());
       setPageFooter(`Charão · História do projeto · ${p.code} · ${p.name}`);
       drawGanttLinks(root);
+      root.querySelectorAll('img[data-zoom]').forEach(i => i.addEventListener('click', () => lightbox(i.getAttribute('src'), i.dataset.zoom)));
       bindPrintToolbar(root);
       root.querySelector('#h-gantt').addEventListener('change', e => { setQuery(q({ gantt: e.target.checked ? '' : '0' })); render(); });
       root.querySelector('#h-gsub')?.addEventListener('change', e => { setQuery(q({ gsub: e.target.checked ? '' : '0' })); render(); });

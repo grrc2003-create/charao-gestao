@@ -17,8 +17,9 @@ export async function view({ params, query, setQuery, render, state }) {
   const withPhotos = query.get('fotos') === '1';
   const withClient = query.get('cliente') !== '0';
   const q = over => ({ cliente: withClient ? '' : '0', gantt: withGantt ? '' : '0', gsub: gSubs ? '' : '0', linha: withTimeline ? '1' : '', detalhe: withDetail ? '' : '0', fotos: withPhotos ? '1' : '', ...over });
-  const cliTag = on => (on && withClient ? html` <span class="hist-cli-tag">Causado pelo cliente</span>` : '');
-  const cliRow = on => (on && withClient ? 'is-cli' : '');
+  // Vermelho: causou atraso ou impacto · laranja: solicitação ou alteração feita pelo cliente
+  const cliTag = (on, req) => (!withClient ? '' : on ? html` <span class="hist-cli-tag">Causado pelo cliente</span>` : req ? html` <span class="hist-cli-tag is-req">Solicitação do cliente</span>` : '');
+  const cliRow = (on, req) => (!withClient ? '' : on ? 'is-cli' : req ? 'is-cli is-req' : '');
   const dd = d => (d ? fmtDate(d).slice(0, 5) : '—');
   // Detalhe do mês: tarefas abertas, concluídas, reagendamentos e registros
   const monthDetail = c => {
@@ -27,8 +28,8 @@ export async function view({ params, query, setQuery, render, state }) {
     return html`<div class="hist-det">
       ${d.records.length ? html`<h5 class="hist-dh">Registros do mês (${d.records.length})</h5>
         <table class="r-table hist-t"><thead><tr><th>Data</th><th>Tipo</th><th>Código</th><th>Registro</th></tr></thead>
-        <tbody>${d.records.map(r => html`<tr class="${cliRow(r.client)}"><td class="small nowrap">${dd(r.date)}</td><td class="small nowrap">${recBadge(r.icon, r.color, 'rg-ic-xs')} ${r.type_name}</td>
-          <td class="mono small nowrap">${r.code || '—'}</td><td>${r.title}${cliTag(r.client)}</td></tr>`)}</tbody></table>` : ''}
+        <tbody>${d.records.map(r => html`<tr class="${cliRow(r.client, r.request)}"><td class="small nowrap">${dd(r.date)}</td><td class="small nowrap">${recBadge(r.icon, r.color, 'rg-ic-xs')} ${r.type_name}</td>
+          <td class="mono small nowrap">${r.code || '—'}</td><td>${r.title}${cliTag(r.client, r.request)}</td></tr>`)}</tbody></table>` : ''}
       ${d.opened.length ? html`<h5 class="hist-dh">Tarefas abertas (${d.opened.length})</h5>
         <table class="r-table hist-t"><thead><tr><th>Aberta</th><th>Código</th><th>Tarefa</th><th>Classificação</th><th>Responsável</th><th>Prazo</th><th>Situação hoje</th></tr></thead>
         <tbody>${d.opened.map(t => html`<tr><td class="small nowrap">${dd(t.opened)}</td><td class="mono small nowrap">${t.code}</td><td>${t.sub ? '↳ ' : ''}${t.title}${t.origin ? html` <span class="small muted">(de registro)</span>` : ''}</td>
@@ -61,6 +62,17 @@ export async function view({ params, query, setQuery, render, state }) {
   const S = await loadSignatures([{ type: 'historia', key: String(p.id), fp: `${h.timeline.length}|${JSON.stringify(s)}${h.client.records.length ? `|cliente:${h.client.records.map(r => `${r.id}${r.days || r.effect ? `:${r.days || ''}:${r.effect}` : ''}`).join(',')}` : ''}` }]);
   const sD = (slot, label, name = '', userId = '') => ({ type: 'historia', key: String(p.id), slot, label, name, userId });
   const kpi = (l, v, sub, c = '#2A3D50') => html`<div class="r-kpi" style="--c:${c}"><div class="r-kpi-l">${l}</div><div class="r-kpi-v">${v}</div>${sub ? html`<div class="r-kpi-s">${sub}</div>` : ''}</div>`;
+  const changesTable = list => html`<table class="r-table"><thead><tr><th>Data</th><th>Onde</th><th>Prazo</th><th class="num">Diferença</th><th>Motivo</th></tr></thead>
+          <tbody>${list.map(c => html`<tr><td class="small nowrap">${fmtDate(c.date)}</td><td><span class="mono small">${c.code}</span> ${c.title}</td><td class="small nowrap">${fmtDate(c.old)} → ${c.new ? fmtDate(c.new) : 'a refazer'}</td>
+            <td class="num nowrap ${c.days > 0 ? 'late' : ''}">${c.days === null ? '—' : `${c.days > 0 ? '+' : ''}${c.days} d`}</td><td class="small">${c.reason}</td></tr>`)}</tbody></table>`;
+  const CLI_KIND = { impacto: 'Causado pelo cliente', pedido: 'Solicitação do cliente', prazo: 'Alterado pelo cliente' };
+  const cliPar = (c, t, i) => {
+    const k = withClient ? c.client_paragraphs.indexOf(i) : -1;
+    if (k < 0) return html`<p class="r-p">${t}</p>`;
+    const req = c.client_kinds[k] === 'impacto' ? '' : 'is-req';
+    return html`<p class="r-p hist-cli-p ${req}"><span class="hist-cli-tag ${req}">${CLI_KIND[c.client_kinds[k]]}</span> ${t}${c.client_notes[k] ? html` <b>Impacto: ${c.client_notes[k]}</b>` : ''}</p>`;
+  };
+  const nCli = h.client.records.length + h.client.requests.length + h.client.changes.length + h.client.other_changes.length;
   const chapters = h.chapters.filter(c => c.paragraphs.length);
   return {
     title: `História do projeto · ${p.code}`,
@@ -71,7 +83,7 @@ export async function view({ params, query, setQuery, render, state }) {
         <label class="pt-opt"><input type="checkbox" id="h-det" ${withDetail ? 'checked' : ''}>Detalhar tarefas por mês</label>
         <label class="pt-opt"><input type="checkbox" id="h-fotos" ${withPhotos ? 'checked' : ''}>Fotos</label>
         <label class="pt-opt"><input type="checkbox" id="h-line" ${withTimeline ? 'checked' : ''}>Linha do tempo detalhada</label>
-        <label class="pt-opt"><input type="checkbox" id="h-cli" ${withClient ? 'checked' : ''}>Destacar o que foi causado pelo cliente${h.client.records.length ? ` (${h.client.records.length})` : ''}</label>`,
+        <label class="pt-opt"><input type="checkbox" id="h-cli" ${withClient ? 'checked' : ''}>Destacar o que veio do cliente${nCli ? ` (${nCli})` : ''}</label>`,
     })}
     <div class="doc-stage"><article class="doc a4 hist-doc" id="doc">
       <header class="r-header">
@@ -111,9 +123,13 @@ export async function view({ params, query, setQuery, render, state }) {
           <div class="hist-cli-t">${r.title}</div>${r.body ? html`<p class="hist-cli-b">${r.body}</p>` : ''}
           ${r.days || r.effect ? html`<p class="hist-cli-i"><b>Impacto no projeto:</b> ${r.days ? html`<b>${r.days} ${r.days === 1 ? 'dia' : 'dias'} de atraso</b>` : ''}${r.days && r.effect ? ' · ' : ''}${r.effect}</p>` : ''}
           ${r.tasks.length ? html`<p class="hist-cli-i"><b>Tarefas ligadas:</b> ${r.tasks.map(t => `${t.code} ${t.title}`).join('; ')}</p>` : ''}</li>`)}</ol>` : ''}
-        ${h.client.changes.length ? html`<h4 class="r-sub">Prazos adiados por causa do cliente</h4><table class="r-table"><thead><tr><th>Data</th><th>Onde</th><th>Prazo</th><th class="num">Diferença</th><th>Motivo</th></tr></thead>
-          <tbody>${h.client.changes.map(c => html`<tr><td class="small nowrap">${fmtDate(c.date)}</td><td><span class="mono small">${c.code}</span> ${c.title}</td><td class="small nowrap">${fmtDate(c.old)} → ${c.new ? fmtDate(c.new) : 'a refazer'}</td>
-            <td class="num nowrap ${c.days > 0 ? 'late' : ''}">${c.days === null ? '—' : `${c.days > 0 ? '+' : ''}${c.days} d`}</td><td class="small">${c.reason}</td></tr>`)}</tbody></table>` : ''}
+        ${h.client.changes.length ? html`<h4 class="r-sub">Prazos adiados por causa do cliente</h4>${changesTable(h.client.changes)}` : ''}
+      </section>` : ''}
+      ${withClient && (h.client.requests.length || h.client.other_changes.length) ? html`<section class="r-section hist-cli is-req"><h3 class="r-h">Solicitações e alterações feitas pelo cliente</h3>
+        <p class="r-p hist-cli-lead">Tudo o que foi pedido, definido ou alterado pelo <b>cliente${p.client ? ` (${p.client})` : ''}</b> ao longo do projeto.${h.client.requests_total > h.client.requests.length ? ' As que causaram atraso estão no quadro acima.' : ''}</p>
+        ${h.client.requests.length ? html`<ol class="hist-cli-l">${h.client.requests.map(r => html`<li class="avoid"><div class="hist-cli-h"><b>${fmtDate(r.date)}</b> · ${r.type_name}${r.code ? html` · <span class="mono">${r.code}</span>` : ''}${r.decided_by ? ` · ${r.decided_by}` : ''}</div>
+          <div class="hist-cli-t">${r.title}</div>${r.body ? html`<p class="hist-cli-b">${r.body}</p>` : ''}</li>`)}</ol>` : ''}
+        ${h.client.other_changes.length ? html`<h4 class="r-sub">Prazos alterados pelo cliente</h4>${changesTable(h.client.other_changes)}` : ''}
       </section>` : ''}
       ${withClient && h.client.candidates.length ? html`<div class="hist-cli-ask no-print"><span>${h.client.records.length ? 'Falta alguma ocorrência causada pelo cliente?' : 'Nenhum registro deste projeto está marcado como causado pelo cliente. Marque para ele aparecer em destaque aqui.'}</span>
         <button type="button" class="btn btn-ghost btn-sm" data-cli-pick>${h.client.records.length ? 'Marcar ou alterar registros' : 'Escolher registros'}</button></div>` : ''}
@@ -125,7 +141,7 @@ export async function view({ params, query, setQuery, render, state }) {
         ${chapters.length ? chapters.map(c => html`<div class="hist-ch">
           <h4 class="hist-month">${c.label[0].toUpperCase()}${c.label.slice(1)}
             <span class="hist-mc">${c.counts.created} aberta(s) · ${c.counts.done} concluída(s)${c.counts.records ? ` · ${c.counts.records} registro(s)` : ''}${c.counts.reschedules ? ` · ${c.counts.reschedules} reagendamento(s)` : ''}</span></h4>
-          ${c.paragraphs.map((t, i) => (withClient && c.client_paragraphs.includes(i) ? html`<p class="r-p hist-cli-p"><span class="hist-cli-tag">Causado pelo cliente</span> ${t}${c.client_notes[c.client_paragraphs.indexOf(i)] ? html` <b>Impacto: ${c.client_notes[c.client_paragraphs.indexOf(i)]}</b>` : ''}</p>` : html`<p class="r-p">${t}</p>`))}${withDetail ? monthDetail(c) : ''}${withPhotos ? monthPhotos(c) : ''}</div>`) : html`<p class="muted">Ainda não há acontecimentos registrados.</p>`}
+          ${c.paragraphs.map((t, i) => cliPar(c, t, i))}${withDetail ? monthDetail(c) : ''}${withPhotos ? monthPhotos(c) : ''}</div>`) : html`<p class="muted">Ainda não há acontecimentos registrados.</p>`}
       </section>
 
       <section class="r-section avoid"><h3 class="r-h">Onde estamos</h3>${h.current.map(t => html`<p class="r-p">${t}</p>`)}
@@ -144,8 +160,8 @@ export async function view({ params, query, setQuery, render, state }) {
 
       ${withTimeline ? html`<section class="r-section"><h3 class="r-h">Linha do tempo detalhada <span class="muted small">(${h.timeline.length})</span></h3>
         <table class="r-table"><thead><tr><th>Data</th><th>Tipo</th><th>Acontecimento</th><th>Detalhe</th></tr></thead>
-        <tbody>${h.timeline.map(e => html`<tr class="${cliRow(e.client)}"><td class="small nowrap">${fmtDate(e.date)}</td><td class="small nowrap">${e.kind === 'registro' ? recBadge(e.icon, e.color, 'rg-ic-xs') : html`<span class="r-dot" style="--c:${e.color}"></span>`} ${e.kind === 'registro' ? e.detail : KIND_LABEL[e.kind] || e.kind}</td>
-          <td>${e.title}${cliTag(e.client)}</td><td class="small">${e.detail}</td></tr>`)}</tbody></table></section>` : ''}
+        <tbody>${h.timeline.map(e => html`<tr class="${cliRow(e.client, e.request)}"><td class="small nowrap">${fmtDate(e.date)}</td><td class="small nowrap">${e.kind === 'registro' ? recBadge(e.icon, e.color, 'rg-ic-xs') : html`<span class="r-dot" style="--c:${e.color}"></span>`} ${e.kind === 'registro' ? e.detail : KIND_LABEL[e.kind] || e.kind}</td>
+          <td>${e.title}${cliTag(e.client, e.request)}</td><td class="small">${e.detail}</td></tr>`)}</tbody></table></section>` : ''}
 
       <section class="r-section r-sign avoid">
         <div>${sigLine(S, sD('emissor', 'Responsável pela emissão', state?.user?.name, state?.user?.id))}Responsável pela emissão${sigInfo(S, sD('emissor', 'Responsável pela emissão', state?.user?.name, state?.user?.id))}</div>

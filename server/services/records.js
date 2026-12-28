@@ -114,7 +114,8 @@ const BASE = `SELECT r.*, t.name AS type_name, t.behavior, t.color, t.icon AS ty
     rp.code AS replaces_code, rp.title AS replaces_title, rb.code AS replaced_by_code, rb.title AS replaced_by_title,
     sr.code AS source_code, sr.title AS source_title,
     tk.code AS task_code, tk.title AS task_title, tk.status AS task_status, tk.due_date AS task_due, tk.cancelled_at AS task_cancelled, tk.assignee_id AS task_assignee_id,
-    (SELECT COUNT(*) FROM record_files f WHERE f.record_id = r.id) AS file_count
+    (SELECT COUNT(*) FROM record_files f WHERE f.record_id = r.id) AS file_count,
+    (SELECT pj.client FROM projects pj WHERE pj.id = r.project_id) AS project_client
   FROM project_records r JOIN record_types t ON t.id = r.type_id
   LEFT JOIN users cu ON cu.id = r.created_by LEFT JOIN users au ON au.id = r.assignee_id LEFT JOIN users ap ON ap.id = r.approved_by
   LEFT JOIN users eu ON eu.id = r.emitted_by LEFT JOIN users xu ON xu.id = r.cancelled_by
@@ -153,6 +154,16 @@ function itemsOf(recordId, ref = today()) {
     .map(i => ({ ...i, task_eff: i.task_code ? taskState(i, i.task_project_id, ref) : null }));
 }
 
+// Solicitação ou alteração feita pelo cliente: vale a resposta da pessoa; sem resposta, reconhece pelo tipo, pela origem ou por quem definiu.
+// Ata não entra sozinha: reunião com o cliente não é, por si, um pedido dele.
+function isClientRequest(r) {
+  if (r.client_request !== null && r.client_request !== undefined) return !!r.client_request;
+  if (r.behavior === 'reuniao') return false;
+  const by = (r.decided_by || '').toLowerCase();
+  const name = (r.project_client || '').trim().toLowerCase();
+  return /cliente/i.test(r.type_name) || /^\s*cliente|(pedido|solicita\S*|exig\S*|decis\S*|altera\S*) d[oe] cliente/i.test(r.origin || '') || by.includes('cliente') || (name.length > 3 && by.includes(name));
+}
+
 function shape(ctx, r, { full = false } = {}) {
   const ref = today();
   const manager = isManager(ctx, r.project_id);
@@ -161,6 +172,8 @@ function shape(ctx, r, { full = false } = {}) {
   const locked = ['cancelada', 'substituida', 'reprovada', 'emitida'].includes(st);
   const out = {
     ...r,
+    project_client: undefined,
+    client_req: isClientRequest(r),
     participants: r.participants ? JSON.parse(r.participants) : [],
     eff_status: effStatus(r, ref),
     task_eff: taskEff(r, ref),
@@ -302,6 +315,7 @@ function readBody(ctx, body, type, projectId) {
     decided_by: str(body.decided_by, { max: 160, label: type.behavior === 'pendencia' ? 'Solicitante' : 'Quem definiu' }),
     pinned: body.pinned ? 1 : 0,
     ...readClient(body),
+    client_request: body.client_request === undefined || body.client_request === null ? null : flag(body.client_request),
     assignee_id: null, due_date: null, meeting_time: null, location: null, participants: null, agenda: null,
     create_task: type.behavior === 'pendencia' ? flag(body.create_task) : 0,
   };
@@ -428,10 +442,10 @@ export function createRecord(ctx, projectId, body, ip) {
   const id = tx(() => {
     const { seq, code } = nextCode(project, type);
     const r = run(`INSERT INTO project_records (project_id, type_id, seq, code, title, body, record_date, status, pinned, origin, decided_by, replaces_id,
-        assignee_id, due_date, meeting_time, location, participants, agenda, create_task, client_impact, client_days, client_effect, approved_by, approved_at, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        assignee_id, due_date, meeting_time, location, participants, agenda, create_task, client_impact, client_days, client_effect, client_request, approved_by, approved_at, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       project.id, type.id, seq, code, d.title, d.body, d.record_date, status, d.pinned, d.origin, d.decided_by, replaces?.id ?? null,
-      d.assignee_id, d.due_date, d.meeting_time, d.location, d.participants, d.agenda, d.create_task, d.client_impact, d.client_days, d.client_effect,
+      d.assignee_id, d.due_date, d.meeting_time, d.location, d.participants, d.agenda, d.create_task, d.client_impact, d.client_days, d.client_effect, d.client_request,
       type.requires_approval && !needsApproval ? ctx.user.id : null, type.requires_approval && !needsApproval ? nowIso() : null, ctx.user.id);
     const rid = Number(r.lastInsertRowid);
     if (items.length) insertItemsFor(ctx, rid, items);
@@ -455,13 +469,14 @@ export function updateRecord(ctx, id, body, ip) {
   const type = one('SELECT * FROM record_types WHERE id = ?', r.type_id);
   const d = readBody(ctx, body, type, project.id);
   Object.assign(d, readClient(body, r));
+  if (body.client_request === undefined) d.client_request = r.client_request;
   // Pendência já aberta: responsável e prazo são cuidados na própria tarefa
   if (r.behavior === 'pendencia' && r.task_id) { d.assignee_id = r.assignee_id; d.due_date = r.due_date; }
   tx(() => {
     const createTask = r.behavior === 'pendencia' && !r.task_id ? d.create_task : r.create_task;
     run(`UPDATE project_records SET title=?, body=?, record_date=?, pinned=?, origin=?, decided_by=?, assignee_id=?, due_date=?, meeting_time=?, location=?,
-      participants=?, agenda=?, create_task=?, client_impact=?, client_days=?, client_effect=?, updated_at=datetime('now') WHERE id=?`,
-      d.title, d.body, d.record_date, d.pinned, d.origin, d.decided_by, d.assignee_id, d.due_date, d.meeting_time, d.location, d.participants, d.agenda, createTask, d.client_impact, d.client_days, d.client_effect, id);
+      participants=?, agenda=?, create_task=?, client_impact=?, client_days=?, client_effect=?, client_request=?, updated_at=datetime('now') WHERE id=?`,
+      d.title, d.body, d.record_date, d.pinned, d.origin, d.decided_by, d.assignee_id, d.due_date, d.meeting_time, d.location, d.participants, d.agenda, createTask, d.client_impact, d.client_days, d.client_effect, d.client_request, id);
     if (r.behavior === 'pendencia' && r.status === 'aberta' && !r.task_id && createTask) {
       if (!openProject(project)) throw badRequest('Projeto encerrado não recebe novas tarefas.');
       openPendencia(ctx, project, one(`${BASE} WHERE r.id = ?`, id));
@@ -542,6 +557,10 @@ export function recordAction(ctx, id, action, body = {}, ip) {
     } else if (action === 'pin' || action === 'unpin') {
       if (!v.can.pin) throw forbidden('Você não pode fixar este registro.');
       run('UPDATE project_records SET pinned = ? WHERE id = ?', action === 'pin' ? 1 : 0, id);
+    } else if (action === 'request' || action === 'unrequest') {
+      if (!v.can.client) throw forbidden('Você não pode marcar este registro.');
+      run(`UPDATE project_records SET client_request = ?, updated_at = datetime('now') WHERE id = ?`, action === 'request' ? 1 : 0, id);
+      audit(ctx.user.id, 'record', id, action === 'request' ? 'Registro marcado como solicitação do cliente' : 'Registro desmarcado como solicitação do cliente', { codigo: r.code, titulo: r.title }, ip);
     } else if (action === 'client' || action === 'unclient') {
       // Vale também para registro já travado (ata emitida, definição substituída): a marca não altera o conteúdo
       if (!v.can.client) throw forbidden('Você não pode marcar este registro.');

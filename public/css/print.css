@@ -358,6 +358,13 @@
 .hist-cli-p { border-left: 3px solid #C0392B; background: #FDF4F2; padding: 3px 8px; }
 .r-table tr.is-cli td { background: #FDF4F2; }
 .hist-doc .hist-cli, .hist-doc .hist-cli * , .hist-cli-tag, .hist-cli-p, .r-table tr.is-cli td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.hist-cli.is-req { border-color: #D9822B; background: #FEF7EE; }
+.hist-cli.is-req .r-h { color: #9A4F0B; }
+.hist-cli.is-req .hist-cli-l li { border-left-color: #D9822B; }
+.hist-cli.is-req .hist-cli-h { color: #6B5A45; }
+.hist-cli-tag.is-req { background: #B35C0E; }
+.hist-cli-p.is-req { border-left-color: #D9822B; background: #FEF7EE; }
+.r-table tr.is-cli.is-req td { background: #FEF7EE; }
 .hist-counts span { display: inline-flex; align-items: center; gap: 5px; }
 .hist-det { margin: 4px 0 8px; }
 .hist-dh { margin: 8px 0 3px; font-size: 7.8pt; font-weight: 700; color: #46535F; text-transform: uppercase; letter-spacing: .05em; break-after: avoid; }

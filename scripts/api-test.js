@@ -1897,11 +1897,11 @@ async function main() {
   {
     const nota = rgTid('Ocorrência / incidente');
     const cid = (await rgRic('POST', '/projects/1/records', { type_id: nota, title: 'Cliente atrasou a liberação da fachada', body: 'Obra parada na frente norte.', client_impact: true })).data.id;
-    ok((await rgRic('GET', `/records/${cid}`)).data.client_impact === 1 && !rgH.client.records.length && rgH.chapters.every(c => !c.client_paragraphs.length), 'registro marcado como interferência do cliente; nenhum antigo é marcado sozinho');
+    ok((await rgRic('GET', `/records/${cid}`)).data.client_impact === 1 && !rgH.client.records.length && rgH.chapters.every(c => !c.client_kinds.includes('impacto')), 'registro marcado como interferência do cliente; nenhum antigo é marcado sozinho');
     const hh = async () => (await rgRic('GET', '/projects/1/history')).data;
     let hc = await hh();
     const ch = hc.chapters.at(-1);
-    ok(hc.client.records.length === 1 && hc.client.records[0].body.includes('frente norte') && ch.client_paragraphs.length === 1 && ch.paragraphs[ch.client_paragraphs[0]].includes('liberação da fachada'), 'história destaca a interferência no resumo e no parágrafo do mês');
+    ok(hc.client.records.length === 1 && hc.client.records[0].body.includes('frente norte') && ch.client_kinds.filter(k => k === 'impacto').length === 1 && ch.paragraphs[ch.client_paragraphs[ch.client_kinds.indexOf('impacto')]].includes('liberação da fachada'), 'história destaca a interferência no resumo e no parágrafo do mês');
     ok(ch.detail.records.filter(r => r.client).length === 1 && hc.timeline.filter(e => e.kind === 'registro' && e.client).length === 1, 'destaque também na tabela do mês e na linha do tempo');
     await rgRic('PUT', `/records/${cid}`, { title: 'Cliente atrasou a liberação', record_date: undefined });
     ok((await rgRic('GET', `/records/${cid}`)).data.client_impact === 1, 'editar sem informar a marca mantém como estava');
@@ -1921,6 +1921,23 @@ async function main() {
     ok(un.data.client_days === null && un.data.client_effect === null, 'tirar a marca limpa o impacto');
     ok((await rgLia('POST', `/records/${cid}/actions/client`)).status === 403, 'quem não criou nem gerencia não marca');
     await rgRic('POST', `/records/${rgAv.id}/actions/unclient`);
+    // Solicitações e alterações do cliente: reconhecidas sozinhas, com a resposta da pessoa prevalecendo
+    const mk = async x => (await rgRic('POST', '/projects/1/records', { type_id: nota, title: 'Pedido (teste)', ...x })).data.id;
+    const ids = [await mk({ origin: 'Cliente' }), await mk({ decided_by: 'Cliente — Fulano' }), await mk({ origin: 'Pedido do cliente' }), await mk({ client_request: true })];
+    const non = [await mk({ origin: 'Obra' }), await mk({ origin: 'Reunião com o cliente' }), await mk({ origin: 'Cliente', client_request: false })];
+    const hq = (await hh());
+    const rqs = hq.client.requests.map(r => r.id);
+    ok(ids.every(i => rqs.includes(i)) && non.every(i => !rqs.includes(i)), 'pedidos do cliente destacados sozinhos (origem, quem definiu ou marcado); os demais não');
+    ok(hq.chapters.at(-1).client_kinds.filter(k => k === 'pedido').length >= 4 && hq.timeline.filter(e => e.request).length >= 4, 'pedido do cliente destacado no mês e na linha do tempo');
+    await rgRic('POST', `/records/${ids[0]}/actions/unrequest`);
+    await rgRic('POST', `/records/${non[0]}/actions/request`);
+    await rgRic('PUT', `/records/${ids[0]}`, { title: 'Pedido (teste)', origin: 'Cliente' });
+    const rq2 = (await hh()).client.requests.map(r => r.id);
+    ok(!rq2.includes(ids[0]) && rq2.includes(non[0]) && (await rgLia('POST', `/records/${ids[1]}/actions/request`)).status === 403, 'a escolha da pessoa prevalece e se mantém ao editar; quem não pode marcar é recusado');
+    await rgRic('POST', `/records/${ids[1]}/actions/client`, {});
+    const hr = (await hh()).client;
+    ok(!hr.requests.some(r => r.id === ids[1]) && hr.records.some(r => r.id === ids[1]) && hr.requests_total > hr.requests.length, 'pedido que causou atraso aparece só no quadro de atrasos');
+    for (const i of [...ids, ...non]) await rgRic('POST', `/records/${i}/actions/cancel`, { reason: 'Teste' });
     await rgRic('POST', `/records/${cid}/actions/client`);
     await rgRic('POST', `/records/${cid}/actions/cancel`, { reason: 'Teste' });
     ok(!(await hh()).client.records.length, 'registro cancelado não aparece');
@@ -4827,7 +4844,7 @@ async function main() {
       ok(i1.stages.every((s, i) => s.base_date === S[i].base_date) && i1.backs === 1 && i1.changes === 0 && i1.stages[1].planned_date === mAdd(10) && i1.current.shift === 30, 'data base intacta, nova previsão com desvio e 1 retrocesso contado');
       const h1 = (await mA('GET', `/master-list/items/${bx.id}/history`)).data.changes;
       const hcl = (await mA('GET', '/projects/1/history')).data.client.changes.filter(c => c.code === 'Lista Mestra' && c.title.includes('Retorno (teste)'));
-      ok(hcl.length === 1 && hcl[0].title.endsWith(S[1].name) && hcl[0].old === mAdd(-19) && hcl[0].new === mAdd(10) && hcl[0].days === 29 && hcl[0].reason.startsWith('Etapa retrocedida.'), 'história do projeto: etapa retrocedida por causa do cliente com o impacto em dias');
+      ok(hcl.length === 1 && hcl[0].title.endsWith(S[1].name) && hcl[0].old === mAdd(-19) && hcl[0].new === mAdd(10) && hcl[0].days === 29 && hcl[0].reason.startsWith('Etapa retrocedida.') && (await mA('GET', '/projects/1/history')).data.chapters.at(-1).paragraphs.some(t => t.startsWith('Prazos alterados pelo cliente') && t.includes('Retorno (teste)')), 'história do projeto: etapa retrocedida por causa do cliente com o impacto em dias');
       ok(h1[0].back === 1 && !h1[0].cascade && h1[0].stage_name === S[1].name && h1[0].old_date === mAdd(-19) && h1[0].new_date === null && h1[0].explanation.includes('programa') && h1.filter(c => c.back && c.kind === 'realizado').length === 2,
         'histórico: datas realizadas guardadas, com o motivo e a explicação');
       ok(JSON.stringify(await recs()).split('Lista Mestra').length === nRec, 'com "Não", nenhum registro é criado');
@@ -4837,7 +4854,7 @@ async function main() {
       const b2 = await back({ ...good, create_record: 'sim', record: { type_id: typeN.id, title: 'Retorno do estudo (teste)', files: [{ data: tinyPng(), name: 'layout.png' }, { data: tinyPng() }] } });
       const rc = await mA('GET', `/records/${b2.data.record_id}`);
       const rcD = rc.data.record || rc.data;
-      ok(b2.status === 200 && rc.status === 200 && rcD.title === 'Retorno do estudo (teste)' && rcD.origin === 'Lista Mestra' && rcD.body.includes('Voltou para: Estudo preliminar') && rcD.body.includes('Cliente mudou o programa'), 'com "Sim", o registro nasce no projeto com o motivo e as etapas');
+      ok(b2.status === 200 && rc.status === 200 && rcD.title === 'Retorno do estudo (teste)' && rcD.origin === 'Lista Mestra' && rcD.client_req === true && rcD.body.includes('Voltou para: Estudo preliminar') && rcD.body.includes('Cliente mudou o programa'), 'com "Sim", o registro nasce no projeto com o motivo e as etapas');
       ok(rcD.files.length === 2 && (await mA('GET', `/record-files/${rcD.files[0].id}`)).status === 200, 'imagens anexadas no retrocesso ficam no registro');
       const bBad = await back({ ...good, stage_id: S[0].id, stages: [{ stage_id: S[0].id, planned_date: mAdd(5) }], create_record: 'sim', record: { type_id: typeN.id, title: 'Anexo ruim', files: [{ data: 'x' }] } });
       ok(bBad.status === 400 && (await mA('GET', `/master-list/items/${bx.id}/history`)).data.item.stages[0].done_date, 'anexo inválido é recusado sem retroceder a etapa');

@@ -38,7 +38,7 @@ function recordRow(r, pid) {
     <a class="row-link rg-row" href="${recHref(pid, r.id)}" style="--c:${r.color}">
       <div class="rg-date"><b>${r.record_date.slice(8, 10)}</b><small>${MONTHS[Number(r.record_date.slice(5, 7)) - 1].slice(0, 3)}</small></div>
       <div class="grow">
-        <div class="rg-tags">${recType(r)}${r.code ? html`<span class="mono muted rg-code">${r.code}</span>` : ''}${r.pinned ? html`<span class="rg-pin" title="Fixado">📌</span>` : ''}${r.client_impact ? html`<span class="rg-cli" title="Atraso ou impacto de responsabilidade do cliente">Causado pelo cliente</span>` : ''}</div>
+        <div class="rg-tags">${recType(r)}${r.code ? html`<span class="mono muted rg-code">${r.code}</span>` : ''}${r.pinned ? html`<span class="rg-pin" title="Fixado">📌</span>` : ''}${r.client_impact ? html`<span class="rg-cli" title="Atraso ou impacto de responsabilidade do cliente">Causado pelo cliente</span>` : r.client_req ? html`<span class="rg-cli is-req">Solicitação do cliente</span>` : ''}</div>
         <div class="row-title rg-title ${['substituida', 'cancelada', 'reprovada'].includes(r.status) ? 'is-off' : ''}">${r.title}</div>
         ${meta.length ? html`<div class="row-meta">${meta}</div>` : ''}
       </div>
@@ -225,6 +225,7 @@ export async function detail({ params, navigate, render }) {
   add('Tipo', recType(r));
   add('Situação', recStatus(r.eff_status));
   if (isAta) add('Local', r.location);
+  if (r.client_req) add('Cliente', html`<span class="rg-cli is-req">Solicitação do cliente</span>`);
   add('Origem', r.origin);
   add(r.behavior === 'pendencia' ? 'Solicitante' : 'Quem definiu', r.decided_by);
   if (r.behavior === 'pendencia') {
@@ -273,6 +274,7 @@ export async function detail({ params, navigate, render }) {
         <section class="card">
           <div class="card-head rg-det-head"><h2>Detalhes</h2>
             <span class="sub rg-head-acts">${c.pin ? html`<button type="button" class="btn btn-ghost btn-sm" data-act="${r.pinned ? 'unpin' : 'pin'}">📌 ${r.pinned ? 'Desafixar' : 'Fixar no topo'}</button>` : ''}
+              ${c.client ? html`<button type="button" class="btn btn-ghost btn-sm" data-act="${r.client_req ? 'unrequest' : 'request'}">${r.client_req ? 'Não é pedido do cliente' : 'É pedido do cliente'}</button>` : ''}
               ${c.cancel ? html`<button type="button" class="btn btn-ghost btn-sm" data-act="cancel">${icon('x')}Cancelar</button>` : ''}</span></div>
           <div class="card-body"><dl class="kv">${kv}</dl>
             ${r.body ? html`<div class="sub-label" style="margin-top:14px">${isAta ? 'Resumo da reunião' : 'Descrição'}</div><div class="text-content rg-body">${r.body}</div>` : ''}</div>
@@ -351,6 +353,8 @@ export async function detail({ params, navigate, render }) {
               submitLabel: 'Cancelar registro', danger: true, onSubmit: d => api(`/records/${r.id}/actions/cancel`, { method: 'POST', body: d }) });
             if (res) { toast('Registro cancelado.'); render(); }
           } else if (a === 'pin' || a === 'unpin') {
+            await act(a);
+          } else if (a === 'request' || a === 'unrequest') {
             await act(a);
           } else if (a === 'client') {
             if (await clientSheet(r)) render();
@@ -501,7 +505,9 @@ export async function form({ params, query, state, navigate }) {
           <span class="hint">Informação: apenas registro · Definição: passa a valer no projeto · Demanda: responsável e prazo (marque “Gerar tarefa” para criar a tarefa). Definições e tarefas são criadas quando a ata é emitida.</span>
           <ul class="rg-items-edit" id="rg-items">${(r.items?.length ? r.items : [{ kind: 'info' }]).map(i => itemEditor(i, users))}</ul>
           <button type="button" class="btn btn-ghost btn-sm" id="rg-add-item">${icon('plus')}Adicionar item</button></fieldset>` : ''}
-        <fieldset class="fieldset form rg-cli-fs"><legend>Culpa do cliente</legend>
+        <fieldset class="fieldset form rg-cli-fs"><legend>Cliente</legend>
+          <label class="switch"><input type="checkbox" name="client_request" ${r.client_req ? 'checked' : ''}>Solicitação ou alteração feita pelo cliente</label>
+          <span class="hint">Marcado sozinho quando o tipo, a origem ou quem definiu é o cliente. Mude se precisar.</span>
           <label class="switch"><input type="checkbox" name="client_impact" ${r.client_impact ? 'checked' : ''}>Atrasou ou atrapalhou o projeto por culpa do cliente</label>
           <span class="hint">Aparece em destaque na História do projeto.</span>
           <div data-cli ${r.client_impact ? '' : 'hidden'}>${clientFields(r)}</div>
@@ -533,6 +539,13 @@ export async function form({ params, query, state, navigate }) {
           ul.lastElementChild.querySelector('textarea').focus();
         });
       }
+      // Reconhece o cliente enquanto a pessoa preenche; depois que ela mexe na opção, vale a escolha dela
+      const rq = f.client_request;
+      rq.dataset.own = r.client_request === null || r.client_request === undefined ? '' : '1';
+      const guess = () => { if (!rq.dataset.own && b !== 'reuniao') rq.checked = /cliente/i.test(type.name) || /^\s*cliente|(pedido|solicita\S*|exig\S*|decis\S*|altera\S*) d[oe] cliente/i.test(f.origin?.value || '') || /cliente/i.test(f.decided_by?.value || ''); };
+      rq.addEventListener('change', () => { rq.dataset.own = '1'; });
+      [f.origin, f.decided_by].forEach(el => el?.addEventListener('input', guess));
+      if (!rec) guess();
       f.client_impact.addEventListener('change', () => { f.querySelector('[data-cli]').hidden = !f.client_impact.checked; });
       const tq = root.querySelector('#rg-tq');
       tq?.addEventListener('input', () => { const v = tq.value.trim().toLowerCase(); root.querySelectorAll('.rg-tlist li').forEach(li => { li.hidden = !!v && !li.dataset.text.includes(v) && !li.querySelector('input').checked; }); });
@@ -545,6 +558,8 @@ export async function form({ params, query, state, navigate }) {
         const d = Object.fromEntries(new FormData(f));
         d.pinned = f.pinned.checked;
         d.client_impact = f.client_impact.checked;
+        if (f.client_request.dataset.own) d.client_request = f.client_request.checked;
+        else delete d.client_request;
         d.task_ids = [...f.querySelectorAll('[name=task_link]:checked')].map(c => Number(c.value));
         delete d.task_link;
         d.type_id = type.id;

@@ -481,6 +481,16 @@ function planAccounts() {
 // ---------- Planejamento anual: tarefas x 12 meses (previsto e real) ----------
 // Cada célula: parcela existente (pendente / atrasada / paga, com o valor real) ou mês projetado pela recorrência
 // (previsto = ajuste do mês no planejamento, ou o valor da tarefa).
+// Anos para navegar no planejamento: do primeiro com informação até o próximo ano (e o que estiver aberto)
+function yearsWithData(open) {
+  const now = Number(today().slice(0, 4));
+  const r = one(`SELECT MIN(y) AS a, MAX(y) AS b FROM (SELECT substr(ref_month, 1, 4) AS y FROM finance_items UNION SELECT substr(ref_month, 1, 4) FROM finance_plan
+    UNION SELECT substr(ref_month, 1, 4) FROM ext_payments WHERE source = 'maiscontrole')`);
+  const a = Math.min(now, Number(r?.a) || now), b = Math.max(now + 1, Number(r?.b) || 0);
+  const list = Array.from({ length: b - a + 1 }, (_, i) => String(a + i));
+  return list.includes(open) ? list : [...list, open].sort();
+}
+
 export function financeYear(ctx, y) {
   requireFinance(ctx.user);
   pruneOutOfRange(ctx.user.id);
@@ -543,7 +553,7 @@ export function financeYear(ctx, y) {
   });
   const late = rows.flatMap(r => r.cells.filter(c => c && c.status === 'atrasada'));
   return {
-    year, current: ref.slice(0, 7), months: keys,
+    year, years: yearsWithData(year), current: ref.slice(0, 7), months: keys,
     groups: cats.map(g => ({ ...g, planned: r2(g.rows.reduce((s, r) => s + r.planned, 0)), real: r2(g.rows.reduce((s, r) => s + r.real, 0)),
       months: keys.map((k, i) => ({ planned: r2(g.rows.reduce((s, r) => s + (r.cells[i]?.planned || 0), 0)), real: r2(g.rows.reduce((s, r) => s + (r.cells[i]?.real || 0), 0)) })) })),
     totals: { planned: r2(monthTot.reduce((s, m) => s + m.planned, 0)), real: r2(monthTot.reduce((s, m) => s + m.real, 0)),

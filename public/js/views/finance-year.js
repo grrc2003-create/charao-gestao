@@ -34,6 +34,10 @@ function cellHtml(row, c, i, cur) {
 
 // Detalhamento dos quadros de Projetos e de Clientes: fechado por padrão; aberto fica aberto enquanto a página estiver aberta
 const FOLD = { pj: false, cl: false, obras: new Set() };
+// Categorias do planejamento com o detalhamento oculto: a escolha fica guardada neste aparelho e vale para todos os anos
+const CATS_KEY = 'charao.fin.categorias-ocultas';
+const hiddenCats = () => { try { return new Set(JSON.parse(localStorage.getItem(CATS_KEY) || '[]')); } catch { return new Set(); } };
+const saveCats = s => { try { localStorage.setItem(CATS_KEY, JSON.stringify([...s])); } catch { /* sem armazenamento: vale só nesta tela */ } };
 
 export async function view({ state, query, setQuery, render }) {
   if (!state.meta.can.finance) throw new Error('Acesso restrito: solicite ao administrador a liberação do Financeiro (Usuários → Editar).');
@@ -73,16 +77,25 @@ export async function view({ state, query, setQuery, render }) {
   const realToDate = d.month_totals.filter(m => m.ym <= d.current).reduce((s, m) => s + m.real, 0);
   const execPct = T.planned_to_date ? Math.round((realToDate / T.planned_to_date) * 100) : 0;
 
+  const off = hiddenCats();
+  const catTog = g => html`<button type="button" class="fy-tog fy-cat" data-cat="${g.category}" aria-expanded="${String(!off.has(g.category))}" title="Mostrar ou ocultar as tarefas desta categoria"><i>▸</i>${g.category}</button>`;
+  const allOff = () => d.groups.every(g => off.has(g.category));
+  const allTog = () => html`<button type="button" class="btn btn-ghost btn-sm" data-cat-all>${allOff() ? 'Mostrar detalhamento' : 'Ocultar detalhamento'}</button>`;
+  const yearNav = () => html`<div class="fy-year"><button type="button" class="icon-btn" data-y="${Number(d.year) - 1}" aria-label="Ano anterior" title="Ano anterior">‹</button>
+      <select data-y-sel aria-label="Ano do planejamento">${d.years.map(y => html`<option value="${y}" ${y === d.year ? 'selected' : ''}>${y}</option>`)}</select>
+      <button type="button" class="icon-btn" data-y="${Number(d.year) + 1}" aria-label="Próximo ano" title="Próximo ano">›</button></div>`;
+
   const mobileMonth = k => {
     const m = d.month_totals[k];
-    return html`<div class="fy-mnav"><button type="button" class="icon-btn" data-mm="-1" aria-label="Mês anterior" aria-disabled="${k === 0 ? 'true' : 'false'}" data-why="${k === 0 ? 'Janeiro é o primeiro mês deste ano.' : ''}">‹</button>
-        <b>${MESES[k]} ${d.year}</b><button type="button" class="icon-btn" data-mm="1" aria-label="Próximo mês" aria-disabled="${k === 11 ? 'true' : 'false'}" data-why="${k === 11 ? 'Dezembro é o último mês deste ano.' : ''}">›</button></div>
+    return html`<div class="fy-mnav"><button type="button" class="icon-btn" data-mm="-1" aria-label="Mês anterior">‹</button>
+        <b>${MESES[k]} ${d.year}</b><button type="button" class="icon-btn" data-mm="1" aria-label="Próximo mês">›</button></div>
       <div class="fy-mtot"><span>Previsto <b>${money(m.planned)}</b></span><span>Real <b>${money(m.real)}</b></span><span>${m.paid} de ${m.count} pago(s)</span>
         ${(() => { const b = bal(m.planned, m.real, k); return b ? html`<span class="fy-mbal ${b.cls}">${b.label === 'mês em andamento' ? 'Em andamento · falta do previsto' : b.cls === 'is-over' ? 'Estourou' : 'Positivo'} <b>${b.cls === 'is-over' ? money(-b.v) : money(b.v)}</b></span>` : ''; })()}</div>
+      <div class="fy-mall">${allTog()}</div>
       ${d.groups.map(g => {
         const rows = g.rows.filter(r => r.cells[k]);
         if (!rows.length) return '';
-        return html`<div class="fy-mgrp"><h3>${g.category}</h3>${rows.map(r => { const c = r.cells[k];
+        return html`<div class="fy-mgrp ${off.has(g.category) ? 'is-fold' : ''}" data-grp="${g.category}"><h3>${catTog(g)}<span>${money(g.months[k].real)} de ${money(g.months[k].planned)}</span></h3>${rows.map(r => { const c = r.cells[k];
           return html`<button type="button" class="fy-mrow is-${c.status}" data-o="${r.id}" data-i="${k}">
             <span class="fy-mrow-t"><b>${r.title}</b><small>vence ${fmtDate(c.due_date)} · ${r.frequency_label}</small></span>
             <span class="fy-mrow-v"><small>previsto ${money(c.planned)}</small>${c.status === 'pago' ? html`<b class="ok">✓ ${money(c.real)}</b>` : html`<em class="fy-st">${ST[c.status]}</em>`}</span></button>`; })}</div>`;
@@ -110,7 +123,7 @@ export async function view({ state, query, setQuery, render }) {
           <a class="btn btn-accent" href="#/financeiro/obrigacoes/nova">${icon('plus')}Nova tarefa financeira</a>` })}
       ${dataUntil(mc)}
       <div class="fy-top">
-        <div class="fy-year"><button type="button" class="icon-btn" data-y="${Number(d.year) - 1}" aria-label="Ano anterior">‹</button><b>${d.year}</b><button type="button" class="icon-btn" data-y="${Number(d.year) + 1}" aria-label="Próximo ano">›</button></div>
+        ${yearNav()}
         <div class="ct-tiles fy-tiles">
           <div class="ct-tile"><span>Previsto no ano</span><b>${money(T.planned)}</b><small>${d.groups.reduce((s, g) => s + g.rows.length, 0)} tarefa(s)</small></div>
           <div class="ct-tile"><span>Real lançado</span><b>${money(T.real)}</b><small>${T.planned ? Math.round((T.real / T.planned) * 100) : 0}% do previsto do ano</small></div>
@@ -122,12 +135,12 @@ export async function view({ state, query, setQuery, render }) {
       ${sugCard}
       ${weekCard}
       <section class="card fy-card">
-        <div class="card-head"><h2>${icon('calendar')}Planejamento anual ${d.year}</h2><span class="sub">previsto × real, mês a mês</span></div>
+        <div class="card-head"><h2>${icon('calendar')}Planejamento anual</h2><span class="sub">previsto × real, mês a mês</span><div class="fy-ctl">${yearNav()}${allTog()}</div></div>
         <div class="fy-legend"><span><i class="fy-k is-pago"></i>Pago (real)</span><span><i class="fy-k is-atrasada"></i>Atrasada</span><span><i class="fy-k is-pendente"></i>A pagar</span><span><i class="fy-k is-aguardando"></i>Paguei (aguardando Mais Controle)</span><span><i class="fy-k is-nao_ocorreu"></i>Não ocorreu (real 0)</span><span><i class="fy-k is-projetado"></i>Previsto (projetado)</span><span><i class="fy-k is-custom"></i>Previsto ajustado no mês</span><span><i class="fy-k is-over"></i>Estourou (real acima do previsto)</span><span><i class="fy-k is-under"></i>Positivo (real abaixo do previsto)</span></div>
         <div class="fy-wrap"><table class="fy">
           <thead><tr><th class="fy-name">Tarefa</th>${MES.map((m, i) => html`<th class="${i === curIdx ? 'is-cur' : ''}">${m}</th>`)}<th class="fy-tot">Ano</th></tr></thead>
-          ${d.groups.map(g => html`<tbody>
-            <tr class="fy-grp"><th class="fy-name">${g.category}<small>${g.rows.length}</small></th>${g.months.map((m, i) => { const b = bal(m.planned, m.real, i);
+          ${d.groups.map(g => html`<tbody class="${off.has(g.category) ? 'is-fold' : ''}" data-grp="${g.category}">
+            <tr class="fy-grp"><th class="fy-name">${catTog(g)}<small>${g.rows.length}</small></th>${g.months.map((m, i) => { const b = bal(m.planned, m.real, i);
               return html`<td class="${i === curIdx ? 'is-cur' : ''} ${b?.cls === 'is-over' ? 'is-over' : ''}" title="${b?.cls === 'is-over' ? `estourou ${short(-b.v)}` : ''}"><span>${m.planned ? short(m.planned) : ''}</span>${m.real ? html`<span class="ok">${b?.cls === 'is-over' ? '▲' : '✓'} ${short(m.real)}</span>` : ''}</td>`; })}
               <td class="fy-tot"><span>${short(g.planned)}</span>${g.real ? html`<span class="ok">✓ ${short(g.real)}</span>` : ''}</td></tr>
             ${g.rows.map(r => html`<tr class="${r.active ? '' : 'is-inactive'}"><th class="fy-name"><a href="#/financeiro/obrigacoes/${r.id}/editar" title="Editar a tarefa">${r.title}</a><small>${r.frequency_label} · dia ${r.due_day}${r.variable ? ' · variável' : ''}</small></th>
@@ -162,14 +175,30 @@ export async function view({ state, query, setQuery, render }) {
       </section>` : ''}`
       : html`<section class="card"><div class="card-body muted">Nenhuma tarefa financeira em ${d.year}. Comece em “Nova tarefa financeira” ou “Importar planilha”.</div></section>`}`,
     mount(root) {
-      root.querySelectorAll('[data-y]').forEach(b => b.addEventListener('click', () => { setQuery({ ano: b.dataset.y }); render(); }));
+      const goYear = (y, m = mobMonth) => { setQuery({ ano: y, m: String(m) }); render(); };
+      root.querySelectorAll('[data-y]').forEach(b => b.addEventListener('click', () => goYear(b.dataset.y)));
+      root.querySelectorAll('[data-y-sel]').forEach(s => s.addEventListener('change', () => goYear(s.value)));
+      // Ocultar / mostrar as tarefas da categoria (os totais dela continuam na linha)
+      const onCat = e => {
+        const one = e.target.closest('[data-cat]'), every = e.target.closest('[data-cat-all]');
+        if (!one && !every) return;
+        if (every) { const show = allOff(); d.groups.forEach(g => (show ? off.delete(g.category) : off.add(g.category))); }
+        else if (!off.delete(one.dataset.cat)) off.add(one.dataset.cat);
+        saveCats(off);
+        root.querySelectorAll('[data-grp]').forEach(g => g.classList.toggle('is-fold', off.has(g.dataset.grp)));
+        root.querySelectorAll('[data-cat]').forEach(b => b.setAttribute('aria-expanded', String(!off.has(b.dataset.cat))));
+        root.querySelectorAll('[data-cat-all]').forEach(b => { b.textContent = allOff() ? 'Mostrar detalhamento' : 'Ocultar detalhamento'; });
+      };
+      root.querySelectorAll('.fy-card, [data-fy-mob]').forEach(el => el.addEventListener('click', onCat));
       const mob = root.querySelector('[data-fy-mob]');
       mob?.addEventListener('click', e => {
         const b = e.target.closest('[data-mm]');
         if (!b) return;
-        mobMonth = Math.min(11, Math.max(0, mobMonth + Number(b.dataset.mm)));
+        const next = mobMonth + Number(b.dataset.mm);
+        if (next < 0 || next > 11) return goYear(Number(d.year) + (next < 0 ? -1 : 1), next < 0 ? 11 : 0); // passa para o ano vizinho
+        mobMonth = next;
         mob.innerHTML = mobileMonth(mobMonth).toString();
-        setQuery({ ano: d.year, m: mobMonth });
+        setQuery({ ano: d.year, m: String(mobMonth) });
       });
       // Célula (grade ou lista do celular): previsto do mês e lançamento do real.
       // Liga nos quadros desta renderização (o #view é reaproveitado: ligar nele acumulava um clique por recarga
@@ -181,7 +210,7 @@ export async function view({ state, query, setQuery, render }) {
         const i = Number(b.dataset.i);
         const c = r?.cells[i];
         if (!c) return;
-        const reload = () => { setQuery({ ano: d.year, m: mobMonth }); render(); };
+        const reload = () => { setQuery({ ano: d.year, m: String(mobMonth) }); render(); };
         if (done(c) && c.source === 'maiscontrole') {
           const pays = await api('/finance/maiscontrole/payments', { query: { tarefa: r.id, mes: c.ym } }).catch(() => []);
           const p = sheet({
@@ -287,7 +316,7 @@ export async function view({ state, query, setQuery, render }) {
         if (open) FOLD.obras.add(k); else FOLD.obras.delete(k);
         b.closest('tbody').classList.toggle('is-open', open); b.setAttribute('aria-expanded', open);
       }));
-      const wReload = () => { setQuery({ ano: d.year, m: mobMonth }); render(); };
+      const wReload = () => { setQuery({ ano: d.year, m: String(mobMonth) }); render(); };
       const wItem = id => wItems.find(i => i.id === Number(id));
       root.querySelectorAll('[data-w-mark]').forEach(b => b.addEventListener('click', async () => {
         const i = wItem(b.dataset.wMark);

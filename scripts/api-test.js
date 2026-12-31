@@ -2775,6 +2775,49 @@ async function main() {
     await fo('POST', '/finance/maiscontrole/sync', {});
     const gy2 = await grid(y);
     ok(row(gy2, cont).cells[0].status !== 'pago' && row(gy2, outra).cells[0].real === 300 && row((await grid(yp)), cont).cells[0].real === 280, 'sincronizar: realocação feita sozinha; o histórico dos outros meses fica');
+    // Meses que a atualização já passou: sem pagamento = não ocorreu; mudança no passado fica em destaque até a próxima
+    {
+      const jan2 = async (...rows) => { const x = writeXlsx([{ name: 'Pagamentos', header: true, rows: [['Data de Vencimento', 'Data de Pagamento', 'Valor Total Pago', 'Fornecedor', 'Descrição', 'Categoria', 'Conta Bancária', 'Centro de Custo'], ...rows] }]).toString('base64');
+        await fo('POST', '/finance/maiscontrole/upload', { file: { name: 'passado.xlsx', data: x } }); return (await fo('POST', '/finance/maiscontrole/sync', {})).data; };
+      const fj = ym => { const [a, b] = ym.split('-').map(Number); return `${String(new Date(Date.UTC(a, b, 0)).getUTCDate()).padStart(2, '0')}/${ym.slice(5)}/${ym.slice(0, 4)}`; };
+      const pm = `${yp}-11`, d1 = fj(pm);
+      const base = [d1, d1, 50, 'Fornecedor Passado', 'Base', 'Outra coisa teste', 'Conta Teste PJ', 'Empresa'];
+      const oP = (await fo('POST', '/finance/obligations', { title: 'Passado MC teste', category: 'Outros', amount: 500, frequency: 'mensal', due_day: 10, start_month: `${yp}-10` })).data.id;
+      const oF = (await fo('POST', '/finance/obligations', { title: 'Folha fora do MC teste', category: 'Folha de pagamento', amount: 700, frequency: 'unica', due_day: 10, start_month: pm })).data.id;
+      const cell = async (id, m = 10) => row(await grid(yp), id)?.cells[m];
+      const mk = (await fo('GET', `/finance/obligations/${oP}`)).data.items.find(i => i.ref_month === `${yp}-12`) || { id: (await fo('POST', `/finance/obligations/${oP}/months/${yp}-12`)).data.id };
+      await fo('POST', `/finance/items/${mk.id}/mark`, { amount: 500 });
+      await fo('POST', `/finance/obligations/${oP}/months/${pm}`); await fo('POST', `/finance/obligations/${oF}/months/${pm}`);
+      const s1 = await jan2(base);
+      let c = await cell(oP);
+      ok(s1.nao_ocorreu >= 1 && c.status === 'nao_ocorreu' && c.auto && c.real === 0 && !c.changed && (await grid(yp)).closed_through >= `${yp}-12`, 'mês que a atualização já passou, sem pagamento: não ocorreu automático (sem contar como mudança)');
+      ok((await cell(oP, 11)).status !== 'nao_ocorreu' && (await cell(oF)).status !== 'nao_ocorreu', '"Paguei" sem confirmação e folha de pagamento fora do Mais Controle não viram "não ocorreu"');
+      ok(!(await fo('GET', `/finance/obligations/${oP}`)).data.items.some(i => i.status === 'paga' && i.ref_month >= mcY + '-' + mcM), 'mês em andamento não é fechado');
+      const s2 = await jan2(base, [d1, d1, 480, 'Fornecedor Passado', 'Atrasado', 'Passado MC teste', 'Conta Teste PJ', 'Empresa']);
+      c = await cell(oP); let g = await grid(yp);
+      ok(s2.passado >= 1 && c.status === 'pago' && c.real === 480 && c.changed?.before === 0 && c.changed.after === 480 && g.changes.list.some(x => x.obligation_id === oP && x.ym === pm), 'lançamento que aparece depois no Mais Controle corrige o passado e fica em destaque');
+      await fo('POST', '/finance/maiscontrole/sync', {});
+      ok((await cell(oP)).changed?.after === 480, 'recalcular a mesma busca mantém o destaque');
+      await jan2(base, [d1, d1, 450, 'Fornecedor Passado', 'Atrasado', 'Passado MC teste', 'Conta Teste PJ', 'Empresa']);
+      c = await cell(oP);
+      ok(c.real === 450 && c.changed?.before === 480 && c.changed.after === 450 && c.history.length === 2, 'valor alterado no Mais Controle: mostra o de antes e o de agora');
+      const s4 = await jan2(base, [d1, d1, 450, 'Fornecedor Passado', 'Atrasado', 'Passado MC teste', 'Conta Teste PJ', 'Empresa']);
+      c = await cell(oP); g = await grid(yp);
+      ok(s4.passado === 0 && c.real === 450 && !c.changed && c.history.length === 2 && !g.changes.list.length, 'na atualização seguinte a mudança vira definitiva (fica só no histórico da célula)');
+      await jan2(base);
+      c = await cell(oP);
+      ok(c.status === 'nao_ocorreu' && c.changed?.before === 450 && c.changed.after === 0, 'pagamento retirado no Mais Controle: volta a não ocorreu, em destaque');
+      await jan2(base, [d1, '', 450, 'Fornecedor Passado', 'Em aberto', 'Passado MC teste', 'Conta Teste PJ', 'Empresa']);
+      ok((await cell(oP)).status !== 'nao_ocorreu', 'conta lançada e ainda não paga no Mais Controle não é "não ocorreu"');
+      const itP = (await fo('GET', `/finance/obligations/${oP}`)).data.items.find(i => i.ref_month === `${yp}-10`);
+      if (itP?.status === 'paga') await fo('POST', `/finance/items/${itP.id}/unpay`);
+      const id10 = itP?.id || (await fo('POST', `/finance/obligations/${oP}/months/${yp}-10`)).data.id;
+      await fo('POST', `/finance/items/${id10}/pay`, { paid_date: `${yp}-10-20`, paid_amount: 333 });
+      await fo('POST', '/finance/maiscontrole/sync', {});
+      ok((await cell(oP, 9)).real === 333 && !(await cell(oP, 9)).auto, 'pagamento lançado à mão no mês fechado é mantido');
+      await fo('POST', `/finance/items/${mk.id}/unmark`);
+      for (const [id, t] of [[oP, 'Passado MC teste'], [oF, 'Folha fora do MC teste']]) await fo('PUT', `/finance/obligations/${id}`, { title: `${t} inativa`, category: 'Outros', amount: 1, frequency: 'mensal', due_day: 10, start_month: `${yp}-10`, active: false });
+    }
     // Não trazer: um pagamento, um fornecedor ou uma categoria inteira (e voltar a trazer)
     const pays = (await fo('GET', `/finance/maiscontrole/payments?tarefa=${outra}&mes=${y}-01`)).data;
     ok(pays.length === 1 && pays[0].amount === 300 && !pays[0].excluded, 'pagamentos que formam o realizado do mês');

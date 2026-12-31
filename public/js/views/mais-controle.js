@@ -340,7 +340,7 @@ export async function view({ state, render }) {
       const doSync = async (b, reset) => busy(b, async () => {
         if (reset && !(await confirmSheet('Refazer todo o previsto', 'O previsto de todos os meses das tarefas do Mais Controle volta a ser o realizado do ano anterior (no primeiro ano, o próprio realizado). Ajustes manuais do previsto dessas tarefas são descartados.', 'Refazer', true))) { b.disabled = false; return; }
         const r = await api('/finance/maiscontrole/sync', { method: 'POST', body: { reset_plans: reset } });
-        toast(`Sincronizado: ${r.pagos} mês(es) novo(s), ${r.alterados} alterado(s), ${r.removidos} retirado(s) · previsto de ${r.previstos} mês(es) atualizado${r.manual ? ` · ${r.manual} pago(s) à mão mantido(s)` : ''}.`); render();
+        toast(`Sincronizado: ${r.pagos} mês(es) novo(s), ${r.alterados} alterado(s), ${r.removidos} retirado(s)${r.nao_ocorreu ? ` · ${r.nao_ocorreu} não ocorreu(ram)` : ''}${r.passado ? ` · ${r.passado} mudança(s) em mês já fechado` : ''} · previsto de ${r.previstos} mês(es) atualizado${r.manual ? ` · ${r.manual} pago(s) à mão mantido(s)` : ''}.`); render();
       });
       root.querySelector('[data-mc-sync]')?.addEventListener('click', e => doSync(e.currentTarget, false));
       root.querySelector('[data-mc-reset]')?.addEventListener('click', e => doSync(e.currentTarget, true));

@@ -22,14 +22,22 @@ const DOW = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sába
 // Vence no fim do mês; o dia cadastrado é só o previsto para pagar
 const wNote = i => ({ no_prazo: `registrar até ${fmtDate(i.task_limit)}`, conferir: `sem pagamento no Mais Controle: justifique até ${fmtDate(i.task_limit)}`, no_mes: `vence ${fmtDate(i.conf_date)}`, a_pagar: `vence ${fmtDate(i.conf_date)}`, hoje: `previsto para hoje · vence ${fmtDate(i.conf_date)}` })[i.state] || WST[i.state][0];
 const dueLabel = i => (i.conf_date < today() ? `venceu ${fmtDate(i.conf_date)}` : i.days < 0 ? `previsto ${fmtDate(i.due_date)}` : i.days === 0 ? 'hoje' : i.days === 1 ? 'amanhã' : `${DOW[new Date(`${i.due_date}T12:00:00`).getDay()]} ${i.due_date.slice(8, 10)}/${i.due_date.slice(5, 7)}`);
+// Filtros da tabela: situação da célula e nome da tarefa (continuam ao trocar de mês, de ano ou depois de lançar)
+const FLT = { st: '', q: '' };
+const CHIPS = [['mudou', 'Mudou no Mais Controle'], ['atrasada', 'Atrasadas'], ['nao_encontrado', 'Não encontradas'], ['pendente', 'A pagar'], ['aguardando', 'Paguei, aguardando'], ['pago', 'Pagas'], ['nao_ocorreu', 'Não ocorreram']];
+const norm = v => String(v ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+const hits = (r, c) => !!c && (!FLT.st || (FLT.st === 'mudou' ? !!c.changed : c.status === FLT.st)) && (!FLT.q || norm(`${r.title} ${r.category}`).includes(norm(FLT.q)));
+const chgText = h => `${h.before ? money(h.before) : 'sem pagamento'} → ${h.after ? money(h.after) : 'sem pagamento'}`;
+const dayOf = t => (t ? new Date(/Z$|T/.test(t) ? t : `${t.replace(' ', 'T')}Z`).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '');
+const chgList = c => (c.history?.length ? html`<div class="fy-hist"><b>Mudanças vindas do Mais Controle</b><ul>${c.history.map(h => html`<li class="${h.current ? 'is-now' : ''}">${dayOf(h.at)} · ${chgText(h)}${h.current ? ' · nesta atualização' : ''}</li>`)}</ul></div>` : '');
 const done = c => c.status === 'pago' || c.status === 'nao_ocorreu';
 
 function cellHtml(row, c, i, cur) {
   if (!c) return html`<td class="fy-c is-none ${cur ? 'is-cur' : ''}"><span class="fy-dash">—</span></td>`;
-  return html`<td class="fy-c is-${c.status} ${cur ? 'is-cur' : ''}"><button type="button" class="fy-btn" data-o="${row.id}" data-i="${i}"
-      title="${row.title} · ${ymLabel(c.ym)} · ${ST[c.status]} · previsto ${money(c.planned)}${c.real != null ? ` · real ${money(c.real)}` : ''}">
+  return html`<td class="fy-c is-${c.status} ${c.changed ? 'is-changed' : ''} ${cur ? 'is-cur' : ''}"><button type="button" class="fy-btn" data-o="${row.id}" data-i="${i}"
+      title="${row.title} · ${ymLabel(c.ym)} · ${ST[c.status]} · previsto ${money(c.planned)}${c.real != null ? ` · real ${money(c.real)}` : ''}${c.changed ? ` · mudou no Mais Controle: ${chgText(c.changed)}` : ''}">
     <span class="fy-p ${c.custom ? 'is-custom' : ''}">${short(c.planned)}</span>
-    <span class="fy-r">${c.status === 'pago' ? html`✓ ${short(c.real)}` : c.status === 'nao_ocorreu' ? 'não ocorreu' : c.status === 'atrasada' ? 'atrasada' : c.status === 'aguardando' ? html`paguei${c.marked_amount != null ? ` ${short(c.marked_amount)}` : ''}?` : c.status === 'nao_encontrado' ? 'não achado' : ''}</span></button></td>`;
+    <span class="fy-r">${c.status === 'pago' ? html`✓ ${short(c.real)}` : c.status === 'nao_ocorreu' ? 'não ocorreu' : c.status === 'atrasada' ? 'atrasada' : c.status === 'aguardando' ? html`paguei${c.marked_amount != null ? ` ${short(c.marked_amount)}` : ''}?` : c.status === 'nao_encontrado' ? 'não achado' : ''}</span>${c.changed ? html`<span class="fy-chg">era ${c.changed.before ? short(c.changed.before) : '0'}</span>` : ''}</button></td>`;
 }
 
 // Detalhamento dos quadros de Projetos e de Clientes: fechado por padrão; aberto fica aberto enquanto a página estiver aberta
@@ -85,20 +93,30 @@ export async function view({ state, query, setQuery, render }) {
       <select data-y-sel aria-label="Ano do planejamento">${d.years.map(y => html`<option value="${y}" ${y === d.year ? 'selected' : ''}>${y}</option>`)}</select>
       <button type="button" class="icon-btn" data-y="${Number(d.year) + 1}" aria-label="Próximo ano" title="Próximo ano">›</button></div>`;
 
+  // Busca e situações (no celular a contagem é do mês aberto; no computador, do ano)
+  const chipsHtml = k => { const cells = d.groups.flatMap(g => g.rows).flatMap(r => (k === null ? r.cells : [r.cells[k]])).filter(Boolean);
+    const list = CHIPS.map(([key, label]) => [key, label, cells.filter(c => (key === 'mudou' ? !!c.changed : c.status === key)).length]).filter(x => x[2] || x[0] === FLT.st);
+    return html`<button type="button" class="chip" data-st="" aria-pressed="${String(!FLT.st)}">Todas</button>${list.map(([key, label, n]) => html`<button type="button" class="chip fy-ch-${key}" data-st="${key}" aria-pressed="${String(FLT.st === key)}">${label} <span class="n">${n}</span></button>`)}`; };
+  const bar = k => html`<div class="fy-bar"><input type="search" data-q placeholder="Buscar tarefa ou categoria" aria-label="Buscar tarefa ou categoria" value="${FLT.q}"><div class="fy-chips" role="group" aria-label="Filtrar por situação">${chipsHtml(k)}</div></div>`;
+  const chg = d.changes?.list || [];
+  const chgCard = !chg.length ? '' : html`<details class="card section fy-chgs"><summary>${icon('reschedule')}<span><b>${chg.length === 1 ? '1 valor de mês já fechado mudou' : `${chg.length} valores de meses já fechados mudaram`} no Mais Controle</b><small>Atualização de ${dayOf(d.changes.at)}. O realizado já foi corrigido; na próxima atualização o destaque sai e o valor fica definitivo.</small></span></summary>
+      <ul>${chg.map(c => html`<li><button type="button" data-goto="${c.ym}"><span><b>${c.title}</b><small>${ymLabel(c.ym)}</small></span><span>${chgText(c)}</span></button></li>`)}</ul></details>`;
+
   const mobileMonth = k => {
     const m = d.month_totals[k];
     return html`<div class="fy-mnav"><button type="button" class="icon-btn" data-mm="-1" aria-label="Mês anterior">‹</button>
         <b>${MESES[k]} ${d.year}</b><button type="button" class="icon-btn" data-mm="1" aria-label="Próximo mês">›</button></div>
-      <div class="fy-mtot"><span>Previsto <b>${money(m.planned)}</b></span><span>Real <b>${money(m.real)}</b></span><span>${m.paid} de ${m.count} pago(s)</span>
+      <div class="fy-mtot"><span>Previsto <b>${money(m.planned)}</b></span><span>Real <b>${money(m.real)}</b></span><span>${m.paid} de ${m.count} resolvida(s)</span>
         ${(() => { const b = bal(m.planned, m.real, k); return b ? html`<span class="fy-mbal ${b.cls}">${b.label === 'mês em andamento' ? 'Em andamento · falta do previsto' : b.cls === 'is-over' ? 'Estourou' : 'Positivo'} <b>${b.cls === 'is-over' ? money(-b.v) : money(b.v)}</b></span>` : ''; })()}</div>
+      ${bar(k)}
       <div class="fy-mall">${allTog()}</div>
       ${d.groups.map(g => {
         const rows = g.rows.filter(r => r.cells[k]);
         if (!rows.length) return '';
         return html`<div class="fy-mgrp ${off.has(g.category) ? 'is-fold' : ''}" data-grp="${g.category}"><h3>${catTog(g)}<span>${money(g.months[k].real)} de ${money(g.months[k].planned)}</span></h3>${rows.map(r => { const c = r.cells[k];
-          return html`<button type="button" class="fy-mrow is-${c.status}" data-o="${r.id}" data-i="${k}">
+          return html`<button type="button" class="fy-mrow is-${c.status} ${c.changed ? 'is-changed' : ''}" data-o="${r.id}" data-i="${k}">
             <span class="fy-mrow-t"><b>${r.title}</b><small>vence ${fmtDate(c.due_date)} · ${r.frequency_label}</small></span>
-            <span class="fy-mrow-v"><small>previsto ${money(c.planned)}</small>${c.status === 'pago' ? html`<b class="ok">✓ ${money(c.real)}</b>` : html`<em class="fy-st">${ST[c.status]}</em>`}</span></button>`; })}</div>`;
+            <span class="fy-mrow-v"><small>previsto ${money(c.planned)}</small>${c.status === 'pago' ? html`<b class="ok">✓ ${money(c.real)}</b>` : html`<em class="fy-st">${ST[c.status]}</em>`}${c.changed ? html`<span class="fy-chg">era ${c.changed.before ? money(c.changed.before) : 'R$ 0'}</span>` : ''}</span></button>`; })}</div>`;
       })}
       ${(d.clients || []).some(c => c.months[k]) ? html`<div class="fy-mgrp fy-mcli"><h3>Gastos dos clientes por obra</h3>${d.clients.filter(c => c.months[k]).map(c => html`<div class="fy-mrow fy-click" data-cl="" data-cc="${c.cost_center}" data-m="${k}" role="button" tabindex="0">
           <span class="fy-mrow-t"><b>${c.cost_center}</b>${c.accounts.filter(a => a.months[k]).map(a => html`<small>${a.client} · ${money(a.months[k])}</small>`)}</span>
@@ -134,9 +152,11 @@ export async function view({ state, query, setQuery, render }) {
       ${d.groups.length ? html`
       ${sugCard}
       ${weekCard}
+      ${chgCard}
       <section class="card fy-card">
         <div class="card-head"><h2>${icon('calendar')}Planejamento anual</h2><span class="sub">previsto × real, mês a mês</span><div class="fy-ctl">${yearNav()}${allTog()}</div></div>
-        <div class="fy-legend"><span><i class="fy-k is-pago"></i>Pago (real)</span><span><i class="fy-k is-atrasada"></i>Atrasada</span><span><i class="fy-k is-pendente"></i>A pagar</span><span><i class="fy-k is-aguardando"></i>Paguei (aguardando Mais Controle)</span><span><i class="fy-k is-nao_ocorreu"></i>Não ocorreu (real 0)</span><span><i class="fy-k is-projetado"></i>Previsto (projetado)</span><span><i class="fy-k is-custom"></i>Previsto ajustado no mês</span><span><i class="fy-k is-over"></i>Estourou (real acima do previsto)</span><span><i class="fy-k is-under"></i>Positivo (real abaixo do previsto)</span></div>
+        ${bar(null)}
+        <details class="fy-leg"><summary>${d.closed_through ? `Fechado até ${ymLabel(d.closed_through)}: o que não tem pagamento no Mais Controle fica como “não ocorreu”` : 'O que significam as cores'} · <u>ver cores</u></summary><div class="fy-legend"><span><i class="fy-k is-pago"></i>Pago (real)</span><span><i class="fy-k is-atrasada"></i>Atrasada</span><span><i class="fy-k is-pendente"></i>A pagar</span><span><i class="fy-k is-aguardando"></i>Paguei (aguardando Mais Controle)</span><span><i class="fy-k is-nao_ocorreu"></i>Não ocorreu (sem pagamento no mês)</span><span><i class="fy-k is-projetado"></i>Previsto (projetado)</span><span><i class="fy-k is-custom"></i>Previsto ajustado no mês</span><span><i class="fy-k is-changed"></i>Mudou na última atualização</span><span><i class="fy-k is-over"></i>Estourou (real acima do previsto)</span><span><i class="fy-k is-under"></i>Positivo (real abaixo do previsto)</span></div></details>
         <div class="fy-wrap"><table class="fy">
           <thead><tr><th class="fy-name">Tarefa</th>${MES.map((m, i) => html`<th class="${i === curIdx ? 'is-cur' : ''}">${m}</th>`)}<th class="fy-tot">Ano</th></tr></thead>
           ${d.groups.map(g => html`<tbody class="${off.has(g.category) ? 'is-fold' : ''}" data-grp="${g.category}">
@@ -147,6 +167,7 @@ export async function view({ state, query, setQuery, render }) {
               ${r.cells.map((c, i) => cellHtml(r, c, i, i === curIdx))}
               <td class="fy-tot"><span>${short(r.planned)}</span>${r.real ? html`<span class="ok">✓ ${short(r.real)}</span>` : ''}</td></tr>`)}
           </tbody>`)}
+          <tbody class="fy-none" hidden><tr><td colspan="14">Nenhuma tarefa com este filtro.</td></tr></tbody>
           <tfoot>
             <tr><th class="fy-name">Previsto</th>${d.month_totals.map((m, i) => html`<td class="${i === curIdx ? 'is-cur' : ''}">${m.planned ? short(m.planned) : '—'}</td>`)}<td class="fy-tot">${short(T.planned)}</td></tr>
             <tr class="fy-real"><th class="fy-name">Real</th>${d.month_totals.map((m, i) => html`<td class="${i === curIdx ? 'is-cur' : ''}">${m.real ? short(m.real) : '—'}</td>`)}<td class="fy-tot">${short(T.real)}</td></tr>
@@ -191,6 +212,38 @@ export async function view({ state, query, setQuery, render }) {
       };
       root.querySelectorAll('.fy-card, [data-fy-mob]').forEach(el => el.addEventListener('click', onCat));
       const mob = root.querySelector('[data-fy-mob]');
+      // Aplica busca e situação sem recarregar: some a tarefa sem resultado, apaga a célula que não é da situação
+      const applyFlt = () => {
+        const on = !!(FLT.st || FLT.q);
+        const card = root.querySelector('.fy-card');
+        for (const box of [card, mob]) {
+          if (!box) continue;
+          box.classList.toggle('is-filtered', on);
+          let any = false;
+          box.querySelectorAll('[data-grp]').forEach(g => {
+            let n = 0;
+            const rows = box === mob ? [...g.querySelectorAll('.fy-mrow')].map(el => [el, [el]]) : [...g.querySelectorAll('tr:not(.fy-grp)')].map(el => [el, [...el.querySelectorAll('[data-o]')]]);
+            for (const [el, btns] of rows) {
+              let ok = 0;
+              for (const b of btns) { const r = rowsById.get(Number(b.dataset.o)), h = hits(r, r?.cells[Number(b.dataset.i)]); if (h) ok++; if (box === card) b.classList.toggle('is-dim', on && !h); }
+              el.hidden = on && !ok; if (ok) n++;
+            }
+            g.hidden = on && !n; if (n) any = true;
+          });
+          const none = box.querySelector('.fy-none'); if (none) none.hidden = !on || any;
+          box.querySelectorAll('[data-st]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.st === FLT.st)));
+        }
+      };
+      const setBar = () => { root.querySelectorAll('.fy-card .fy-chips').forEach(x => { x.innerHTML = chipsHtml(null).toString(); }); const m = mob?.querySelector('.fy-chips'); if (m) m.innerHTML = chipsHtml(mobMonth).toString(); };
+      root.querySelectorAll('.fy-card, [data-fy-mob]').forEach(el => {
+        el.addEventListener('input', e => { if (!e.target.matches('[data-q]')) return; FLT.q = e.target.value; root.querySelectorAll('[data-q]').forEach(i => { if (i !== e.target) i.value = FLT.q; }); applyFlt(); });
+        el.addEventListener('click', e => { const b = e.target.closest('[data-st]'); if (!b) return; FLT.st = FLT.st === b.dataset.st ? '' : b.dataset.st; setBar(); applyFlt(); });
+      });
+      root.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => {
+        const [y, m] = b.dataset.goto.split('-'); FLT.st = 'mudou'; FLT.q = '';
+        goYear(y, Number(m) - 1);
+      }));
+      applyFlt();
       mob?.addEventListener('click', e => {
         const b = e.target.closest('[data-mm]');
         if (!b) return;
@@ -198,6 +251,7 @@ export async function view({ state, query, setQuery, render }) {
         if (next < 0 || next > 11) return goYear(Number(d.year) + (next < 0 ? -1 : 1), next < 0 ? 11 : 0); // passa para o ano vizinho
         mobMonth = next;
         mob.innerHTML = mobileMonth(mobMonth).toString();
+        applyFlt();
         setQuery({ ano: d.year, m: String(mobMonth) });
       });
       // Célula (grade ou lista do celular): previsto do mês e lançamento do real.
@@ -217,6 +271,7 @@ export async function view({ state, query, setQuery, render }) {
             title: `${r.title} · ${ymLabel(c.ym)}`, submitLabel: 'Fechar',
             body: html`<p style="margin:0 0 6px"><b class="ok">✓ Pago ${money(c.real)}</b> · Mais Controle · previsto ${money(c.planned)}</p>
               <p class="muted" style="margin:0 0 8px">Pagamentos do Mais Controle que formam o realizado do mês. Se algum não deve entrar, use “Não trazer”: o realizado é recalculado na hora.</p>
+              ${chgList(c)}
               <ul class="mc-pays">${pays.map(x => html`<li class="${x.excluded || x.standby ? 'is-off' : ''}"><span><b>${x.supplier || '(sem fornecedor)'}</b><small>${fmtDate(x.paid_date)}${x.description ? ` · ${x.description}` : ''}</small>
                   ${x.fixed_from ? html`<small class="mc-note">corrigida no sistema (no Mais Controle: ${x.fixed_from})</small>` : ''}${x.standby ? html`<small class="mc-note">em stand by: fora do realizado até ser corrigida no Mais Controle (veja em Mais Controle › Conferir categorias)</small>` : ''}
                   ${requestSlot(x)}</span>
@@ -237,37 +292,47 @@ export async function view({ state, query, setQuery, render }) {
           await p;
           return;
         }
-        if (done(c)) {
+        if (done(c) && !c.auto) {
           const ok = await sheet({
             title: `${r.title} · ${ymLabel(c.ym)}`, submitLabel: c.status === 'nao_ocorreu' ? 'Desfazer (voltar a pendente)' : 'Desfazer pagamento', danger: true,
             body: html`${c.status === 'nao_ocorreu' ? html`<p style="margin:0 0 6px"><b>Não ocorreu neste mês</b> (real lançado R$ 0,00)</p>` : html`<p style="margin:0 0 6px"><b class="ok">✓ Pago ${money(c.real)}</b> em ${fmtDate(c.paid_date)}</p>`}
               <p class="muted" style="margin:0">Previsto ${money(c.planned)}${c.real !== c.planned ? ` · diferença ${money(c.real - c.planned)}` : ''}${c.files ? ` · ${c.files} comprovante(s) na tarefa` : ''}.</p>
+              ${chgList(c)}
               <p class="hint" style="margin:10px 0 0">Para corrigir o valor real, desfaça o pagamento e lance de novo.</p>`,
             onSubmit: () => api(`/finance/items/${c.item_id}/unpay`, { method: 'POST' }),
           });
           if (ok) { toast('Pagamento desfeito.'); reload(); }
           return;
         }
-        const res = await sheet({
+        const p = sheet({
           title: `${r.title} · ${ymLabel(c.ym)}`, submitLabel: 'Salvar',
           body: html`<p class="muted" style="margin:0 0 10px">${r.category} · vence ${fmtDate(c.due_date)} · ${ST[c.status]}${c.estimated ? ' · valor estimado' : ''}</p>
+            ${c.auto ? html`<p class="hint" style="margin:0 0 10px">A atualização do Mais Controle já passou deste mês e não trouxe pagamento. Se ele aparecer numa próxima atualização, o valor entra sozinho. Se foi pago por fora, lance o valor real aqui.</p>` : ''}
+            ${chgList(c)}
+            <div class="fy-quick">${c.planned ? html`<button type="button" class="btn btn-ghost btn-sm" data-real="${numIn(c.planned)}">${icon('check')}Paguei o previsto (${money(c.planned)})</button>` : ''}${c.auto ? '' : html`<button type="button" class="btn btn-ghost btn-sm" data-real="0">Não ocorreu</button>`}</div>
             <div class="form-row"><div class="field"><label for="fy-p">Previsto (R$)</label><input type="text" id="fy-p" name="planned" inputmode="decimal" value="${numIn(c.planned)}">
               <span class="hint">Só deste mês${c.custom ? ' (já ajustado)' : ''}. Valor da tarefa: ${money(r.amount)}.</span></div>
               <div class="field"><label for="fy-r">Valor real pago (R$)</label><input type="text" id="fy-r" name="real" inputmode="decimal" placeholder="em branco = ainda não pago">
                 <span class="hint">Preencha quando pagar. <b>0</b> = não ocorreu neste mês (não fica atrasada).</span></div></div>
-            <div class="form-row"><div class="field"><label for="fy-d">Data do pagamento</label><input type="date" id="fy-d" name="paid_date" max="${today()}" value="${today()}"></div>
+            <div class="form-row"><div class="field"><label for="fy-d">Data do pagamento</label><input type="date" id="fy-d" name="paid_date" max="${today()}" value="${c.due_date < today() ? c.due_date : today()}"></div>
               <div class="field"><label for="fy-f">Comprovante (opcional)</label><input type="file" id="fy-f" accept="image/*,application/pdf,.pdf" multiple class="fin-file"></div></div>`,
           onSubmit: async (f, form) => {
             const planned = parseNum(f.planned), real = parseNum(f.real);
             if (Number.isNaN(planned) || Number.isNaN(real)) throw new Error('Valor inválido.');
             if (planned !== '' && Math.abs(planned - c.planned) > 0.004) await api('/finance/plan', { method: 'PUT', body: { obligation_id: r.id, ref_month: c.ym, amount: planned } });
             if (real === '') return { saved: 'plan' };
+            if (c.auto && real === 0) return { saved: 'plan' };
+            if (c.auto && c.resolved) await api(`/finance/items/${c.item_id}/unpay`, { method: 'POST' });
             const item = c.item_id || (await api(`/finance/obligations/${r.id}/months/${c.ym}`, { method: 'POST' })).id;
             const files = await readAttachments(form.querySelector('input[type=file]')?.files || []);
             await api(`/finance/items/${item}/pay`, { method: 'POST', body: { paid_date: f.paid_date, paid_amount: real, files: files.map(x => ({ data: x.data, name: x.name })) } });
             return { saved: real === 0 ? 'none' : 'paid' };
           },
         });
+        // Atalhos: preenchem o valor real e salvam com a data que está no campo
+        const dlg = [...document.querySelectorAll('.sheet')].at(-1);
+        dlg.querySelectorAll('[data-real]').forEach(x => x.addEventListener('click', () => { dlg.querySelector('#fy-r').value = x.dataset.real; dlg.querySelector('form').requestSubmit(); }));
+        const res = await p;
         if (res) { toast(res.saved === 'paid' ? 'Real lançado.' : res.saved === 'none' ? 'Marcado como não ocorrido no mês.' : 'Previsto atualizado.'); reload(); }
       };
       // Criar a lista do mês? (Sim/Não por lista; sem padrão)

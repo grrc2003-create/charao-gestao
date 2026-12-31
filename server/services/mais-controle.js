@@ -15,7 +15,7 @@ import { insertTask, validateAssignee } from './tasks.js';
 import { readXlsxSheets, serialToDate } from '../lib/xlsx.js';
 import { audit, taskHistory } from './audit.js';
 import { today } from './metrics.js';
-import { requireFinance, monthsOf, ensureItemInternal, coverage, markState, syncZero, controlStart, conferenceDate, limitReader, syncMonthTasks } from './finance.js';
+import { requireFinance, monthsOf, ensureItemInternal, coverage, markState, syncZero, controlStart, conferenceDate, limitReader, syncMonthTasks, MC_AUTO, syncedFetch, closedThrough } from './finance.js';
 
 const SOURCE = 'maiscontrole';
 const API_URL = () => process.env.MAISCONTROLE_URL || 'https://api-clientes.maiscontroleerp.com.br/data-exports/pagamentos';
@@ -569,9 +569,11 @@ function allocation() {
   const fixes = decisions();
   const rules = categoryRules();
   const adjust = new Map();
+  const open = new Set(); // lançado e ainda não pago (ou em stand by) no Mais Controle: não é "não ocorreu"
+  const markOpen = (p, cat) => { const o = byName.get(hkey(cat)); if (o) open.add(`${o.id}|${p.ref_month}`); };
   let firstYear = null, unpaid = 0, excludedN = 0, excludedTotal = 0, standbyN = 0, standbyTotal = 0;
   for (const p of rows) {
-    if (!p.paid_date || !(p.amount > 0)) { unpaid++; continue; }
+    if (!p.paid_date || !(p.amount > 0)) { unpaid++; if (isEmpresa(p.cost_center) && p.acc_kind !== 'cliente' && !excluded(ex, p)) markOpen(p, effectiveCategory(p, fixes, rules)); continue; }
     if (excluded(ex, p)) { excludedN++; excludedTotal = r2(excludedTotal + p.amount); continue; }
     if (p.acc_kind !== 'cliente' && hkey(p.payer) === 'cliente' && isEmpresa(p.cost_center)) continue; // ajustar no Mais Controle (lista de ajustes)
     const ak = p.account_key || '';
@@ -596,7 +598,7 @@ function allocation() {
     if (!firstYear || y < firstYear) firstYear = y;
     const d = fixes.get(p.ext_key);
     // Stand by: fora do realizado enquanto o Mais Controle mandar a mesma categoria (corrigida lá → entra sozinha)
-    if (d?.decision === 'standby' && hkey(p.category) === hkey(d.category)) { standbyN++; standbyTotal = r2(standbyTotal + p.amount); continue; }
+    if (d?.decision === 'standby' && hkey(p.category) === hkey(d.category)) { markOpen(p, p.category); standbyN++; standbyTotal = r2(standbyTotal + p.amount); continue; }
     // Corrigida no sistema: vai para a tarefa escolhida (se o Mais Controle não mudou a categoria desde então)
     const rule = rules.get(hkey(p.category));
     if (rule?.action === 'ajustar' && !(d?.decision === 'corrigido' && hkey(p.category) === hkey(d.category))) {
@@ -624,7 +626,7 @@ function allocation() {
     if (!accounts.has(a.ext_key)) accounts.set(a.ext_key, { key: a.ext_key, label: a.label, active: !!a.active, count: 0, total: 0, categories: [] });
     Object.assign(accounts.get(a.ext_key), { kind: a.kind || a.auto_kind || null, manual_kind: a.kind || null, auto_kind: a.auto_kind || null });
   }
-  return { real, noTask, projects, clients, accounts, firstYear, unpaid, obs, excludedN, excludedTotal, standbyN, standbyTotal, adjust, rules };
+  return { real, open, noTask, projects, clients, accounts, firstYear, unpaid, obs, excludedN, excludedTotal, standbyN, standbyTotal, adjust, rules };
 }
 
 // O que a sincronização muda nas parcelas (novo / alterado / removido / pago à mão)
@@ -760,6 +762,70 @@ export function preview(ctx) {
 }
 
 // ---------- Sincronizar: realizado e previsto a partir da foto atual ----------
+// Mês que a atualização já passou: despesa prevista sem pagamento = "não ocorreu" (real 0). Ficam de fora: "Paguei" sem
+// confirmação (alerta), conta lançada em aberto no Mais Controle e pagamentos das folhas (Folha de Campo e Administrativa).
+// Se o pagamento aparecer numa atualização seguinte, o realizado entra no lugar.
+function closeMonths(al, through, uid) {
+  const now = new Date().toISOString();
+  let n = 0;
+  for (const it of all(`SELECT i.* FROM finance_items i JOIN finance_obligations o ON o.id = i.obligation_id
+    WHERE i.ref_month <= ? AND (i.status = 'pendente' AND i.amount_expected > 0 OR i.status = 'paga' AND i.source = ?)
+      AND NOT EXISTS (SELECT 1 FROM field_sheets f WHERE f.obligation_id = o.id)
+      AND NOT EXISTS (SELECT 1 FROM payroll_entries e WHERE e.obligation_id = o.id)
+      AND NOT EXISTS (SELECT 1 FROM payroll_months m WHERE m.finance_item_id = i.id)
+      AND NOT (o.category = 'Folha de pagamento' AND o.mc_start IS NULL)`, through, MC_AUTO)) {
+    const k = `${it.obligation_id}|${it.ref_month}`;
+    if (al.real.has(k)) continue;
+    if (it.status === 'paga') { // fechada sozinha e agora lançada em aberto no Mais Controle: volta a pendente
+      if (al.open.has(k)) {
+        run(`UPDATE finance_items SET status = 'pendente', paid_amount = NULL, paid_date = NULL, paid_by = NULL, source = NULL WHERE id = ?`, it.id);
+        if (it.task_id) run(`UPDATE tasks SET status = 'aberta', delivered_at = NULL, completed_at = NULL, review_status = NULL, reviewed_by = NULL, reviewed_at = NULL, progress_pct = NULL, updated_at = ? WHERE id = ? AND cancelled_at IS NULL`, now, it.task_id);
+      }
+      continue;
+    }
+    const end = conferenceDate(it);
+    if (it.marked_paid_at || al.open.has(k) || end.slice(0, 7) > through) continue; // remarcada para depois: espera o novo mês
+    run(`UPDATE finance_items SET status = 'paga', paid_amount = 0, paid_date = ?, paid_by = ?, source = ?, estimated = 0 WHERE id = ?`, end, uid, MC_AUTO, it.id);
+    if (it.task_id) {
+      run(`UPDATE tasks SET status = 'concluida', started_at = COALESCE(started_at, ?), delivered_at = ?, completed_at = ?, review_status = 'aprovada', reviewed_by = ?, reviewed_at = ?, progress_pct = 100, updated_at = ? WHERE id = ? AND cancelled_at IS NULL AND status <> 'concluida'`,
+        now, `${end}T15:00:00.000Z`, now, uid, now, now, it.task_id);
+      taskHistory(it.task_id, uid, 'Não ocorreu no mês', 'Sem pagamento registrado no Mais Controle até o fim do mês');
+    }
+    n++;
+  }
+  return n;
+}
+// Ao ligar o servidor: aplica a regra aos meses que a última atualização já fechou (sem esperar a próxima busca)
+export function closePastMonths() {
+  const f = syncedFetch();
+  if (!f) return 0;
+  return tx(() => { const n = closeMonths(allocation(), closedThrough(f), null); if (n) { syncMonthTasks(null); audit(null, 'finance', null, 'Meses fechados pelo Mais Controle: despesas sem pagamento = não ocorreu', { despesas: n }, null); } return n; });
+}
+// Realizado dos meses fechados (pendente ou não ocorreu = 0); pagamento lançado à mão fica de fora
+const pastReal = through => new Map(all(`SELECT obligation_id, ref_month, status, paid_amount, source FROM finance_items WHERE ref_month <= ?`, through)
+  .filter(i => i.status !== 'paga' || !r2(i.paid_amount) || i.source === SOURCE).map(i => [`${i.obligation_id}|${i.ref_month}`, i.status === 'paga' ? r2(i.paid_amount) : 0]));
+// Compara os meses que a atualização anterior já tinha fechado e guarda o que mudou. Recalcular a mesma busca não cria
+// mudança nova (foi decisão no sistema, não do Mais Controle): só acerta ou retira as que já estavam nela.
+function trackPast(f, prev, before) {
+  const through = closedThrough(prev), after = pastReal(through);
+  if (f.synced_at) {
+    for (const c of all('SELECT * FROM finance_mc_changes WHERE fetch_id = ?', f.id)) {
+      const v = after.get(`${c.obligation_id}|${c.ref_month}`) ?? 0;
+      if (v === r2(c.old_amount)) run('DELETE FROM finance_mc_changes WHERE id = ?', c.id);
+      else if (v !== r2(c.new_amount)) run('UPDATE finance_mc_changes SET new_amount = ? WHERE id = ?', v, c.id);
+    }
+    return 0;
+  }
+  const known = new Set(all('SELECT id FROM finance_obligations WHERE datetime(created_at) <= datetime(?)', prev.synced_at).map(o => o.id));
+  let n = 0;
+  for (const [k, v] of after) {
+    const [oid, ym] = k.split('|'), old = before.get(k) ?? 0;
+    if (v === old || !known.has(Number(oid))) continue; // tarefa nova trazendo o histórico não é mudança
+    run('INSERT OR REPLACE INTO finance_mc_changes (fetch_id, obligation_id, ref_month, old_amount, new_amount) VALUES (?,?,?,?,?)', f.id, Number(oid), ym, old, v);
+    n++;
+  }
+  return n;
+}
 const prevYm = ym => `${Number(ym.slice(0, 4)) - 1}${ym.slice(4)}`;
 export function sync(ctx, ip, { resetManualPlans = false } = {}) {
   requireFinance(ctx.user);
@@ -767,8 +833,11 @@ export function sync(ctx, ip, { resetManualPlans = false } = {}) {
   const uid = actorId(ctx);
   const cur = today().slice(0, 7);
   const now = new Date().toISOString();
-  const stats = { pagos: 0, alterados: 0, removidos: 0, previstos: 0, manual: 0 };
+  const stats = { pagos: 0, alterados: 0, removidos: 0, previstos: 0, manual: 0, nao_ocorreu: 0, passado: 0 };
+  const f = one('SELECT id, data_until, fetched_at, synced_at FROM ext_fetches WHERE source = ? AND row_count > 0 ORDER BY id DESC LIMIT 1', SOURCE);
   tx(() => {
+    const prev = f && syncedFetch(f.id);
+    const before = prev && pastReal(closedThrough(prev));
     // Histórico: a tarefa passa a ter os meses desde o primeiro pagamento no Mais Controle
     const first = new Map();
     for (const g of al.real.values()) if (!first.has(g.o.id) || g.ym < first.get(g.o.id)) first.set(g.o.id, g.ym);
@@ -802,6 +871,11 @@ export function sync(ctx, ip, { resetManualPlans = false } = {}) {
         taskHistory(it.task_id, uid, 'Pagamento retirado', 'O pagamento não aparece mais nesta categoria no Mais Controle');
       }
       stats.removidos++;
+    }
+    if (f) {
+      stats.nao_ocorreu = closeMonths(al, closedThrough(f), uid);
+      if (prev) stats.passado = trackPast(f, prev, before);
+      run('UPDATE ext_fetches SET synced_at = ? WHERE id = ?', now, f.id);
     }
     // Previsto: primeiro ano = o próprio realizado; demais anos = realizado do mesmo mês no ano anterior.
     // Ajuste manual (planejamento/planilha) fica por cima, a não ser que se peça para recalcular tudo.

@@ -509,6 +509,9 @@ export function financeYear(ctx, y) {
   const prevMonth = (() => { const [yy, mm] = ref.slice(0, 7).split('-').map(Number); return mm === 1 ? `${yy - 1}-12` : `${yy}-${String(mm - 1).padStart(2, '0')}`; })();
   const cut = cutoff();
   const limitOf = limitReader();
+  const chg = mcChanges(keys);
+  const passed = k => k <= chg.closed; // a atualização do Mais Controle já passou deste mês
+  const chgOf = (o, k) => { const h = chg.by.get(`${o.id}|${k}`) || []; return { changed: h.find(x => x.current) || null, history: h }; };
   const closed = k => (!!cov && k < prevMonth && cov.data_until.slice(0, 7) > k) || k < cut; // antes do início do controle: histórico
   const rows = [];
   for (const o of all(`SELECT o.*, u.name AS assignee_name FROM finance_obligations o LEFT JOIN users u ON u.id = o.assignee_id ORDER BY o.category, o.title`)) {
@@ -520,14 +523,14 @@ export function financeYear(ctx, y) {
         const paid = it.status === 'paga';
         return { ym: k, item_id: it.id, planned: r2(it.amount_expected), real: paid ? r2(it.paid_amount ?? it.amount_expected) : null, paid_date: it.paid_date, due_date: conferenceDate(it), planned_date: it.due_date,
           // Real = 0: a previsão não ocorreu no mês (resolvido, não é atraso)
-          status: paid ? (r2(it.paid_amount ?? it.amount_expected) === 0 ? 'nao_ocorreu' : 'pago') : r2(it.amount_expected) === 0 ? 'sem_previsto' : it.marked_paid_at ? markState(it, cov) : closed(k) ? 'sem_pagamento' : limitOf(conferenceDate(it)) < ref ? 'atrasada' : 'pendente',
-          source: it.source,
+          status: paid ? (r2(it.paid_amount ?? it.amount_expected) !== 0 ? 'pago' : it.source === MC_AUTO && r2(it.amount_expected) === 0 ? 'sem_previsto' : 'nao_ocorreu') : r2(it.amount_expected) === 0 ? 'sem_previsto' : it.marked_paid_at ? markState(it, cov) : closed(k) ? 'sem_pagamento' : limitOf(conferenceDate(it)) < ref ? 'atrasada' : 'pendente',
+          source: it.source, resolved: paid, auto: paid && it.source === MC_AUTO, ...chgOf(o, k),
           estimated: !!it.estimated, files: it.files, marked_amount: it.marked_amount, marked_paid_at: it.marked_paid_at, justify_kind: it.justify_kind, justify_reason: it.justify_reason };
       }
       if (!due.has(k)) return null;
       const p = plans.get(`${o.id}|${k}`);
       const pl = r2(p ?? o.amount);
-      return { ym: k, item_id: null, planned: pl, custom: p != null && !autoPlans.has(`${o.id}|${k}`), real: null, due_date: dueOf(k, 31), status: pl === 0 ? 'sem_previsto' : closed(k) ? 'sem_pagamento' : 'projetado' };
+      return { ym: k, item_id: null, planned: pl, custom: p != null && !autoPlans.has(`${o.id}|${k}`), real: null, due_date: dueOf(k, 31), status: pl === 0 ? 'sem_previsto' : passed(k) ? 'nao_ocorreu' : closed(k) ? 'sem_pagamento' : 'projetado', resolved: false, auto: passed(k) && pl !== 0, ...chgOf(o, k) };
     });
     if (!cells.some(Boolean)) continue;
     const sum = f => r2(cells.reduce((s, c) => s + (c ? f(c) : 0), 0));
@@ -553,6 +556,7 @@ export function financeYear(ctx, y) {
   });
   const late = rows.flatMap(r => r.cells.filter(c => c && c.status === 'atrasada'));
   return {
+    changes: { at: chg.at, list: chg.latest }, closed_through: chg.closed === '0000-00' ? null : chg.closed,
     year, years: yearsWithData(year), current: ref.slice(0, 7), months: keys,
     groups: cats.map(g => ({ ...g, planned: r2(g.rows.reduce((s, r) => s + r.planned, 0)), real: r2(g.rows.reduce((s, r) => s + r.real, 0)),
       months: keys.map((k, i) => ({ planned: r2(g.rows.reduce((s, r) => s + (r.cells[i]?.planned || 0), 0)), real: r2(g.rows.reduce((s, r) => s + (r.cells[i]?.real || 0), 0)) })) })),
@@ -757,7 +761,7 @@ export function payItemInternal(itemId, userId, pd, note) {
 export function unpayItemInternal(itemId, userId, note) {
   const it = one('SELECT * FROM finance_items WHERE id = ?', itemId);
   if (!it || it.status !== 'paga') return;
-  run(`UPDATE finance_items SET status = 'pendente', paid_date = NULL, paid_amount = NULL, paid_by = NULL WHERE id = ?`, itemId);
+  run(`UPDATE finance_items SET status = 'pendente', paid_date = NULL, paid_amount = NULL, paid_by = NULL, source = CASE WHEN source = 'maiscontrole-auto' THEN NULL ELSE source END WHERE id = ?`, itemId);
   if (it.task_id) {
     run(`UPDATE tasks SET status = 'aberta', delivered_at = NULL, completed_at = NULL, review_status = NULL, reviewed_by = NULL, reviewed_at = NULL, progress_pct = NULL, updated_at = ? WHERE id = ?`, new Date().toISOString(), it.task_id);
     taskHistory(it.task_id, userId, 'Pagamento desfeito', note || 'Parcela voltou a pendente');
@@ -821,7 +825,7 @@ export function unpayItem(ctx, id, ip) {
   const it = loadItem(ctx, id);
   if (it.status !== 'paga') throw badRequest('Esta parcela não está paga.');
   tx(() => {
-    run(`UPDATE finance_items SET status = 'pendente', paid_date = NULL, paid_amount = NULL, paid_by = NULL WHERE id = ?`, id);
+    run(`UPDATE finance_items SET status = 'pendente', paid_date = NULL, paid_amount = NULL, paid_by = NULL, source = CASE WHEN source = 'maiscontrole-auto' THEN NULL ELSE source END WHERE id = ?`, id);
     if (it.task_id) {
       run(`UPDATE tasks SET status = 'aberta', delivered_at = NULL, completed_at = NULL, review_status = NULL, reviewed_by = NULL, reviewed_at = NULL, progress_pct = NULL, updated_at = ? WHERE id = ?`, new Date().toISOString(), it.task_id);
       taskHistory(it.task_id, ctx.user.id, 'Pagamento desfeito', 'Parcela voltou a pendente (Financeiro)');
@@ -869,7 +873,7 @@ export function syncFromTask(taskId, action, userId) {
   if ((action === 'approve' || action === 'conclude') && it.status === 'pendente') {
     run(`UPDATE finance_items SET status = 'paga', paid_date = ?, paid_amount = amount_expected, paid_by = ? WHERE id = ?`, today(), userId, it.id);
   } else if (action === 'reopen' && it.status === 'paga') {
-    run(`UPDATE finance_items SET status = 'pendente', paid_date = NULL, paid_amount = NULL, paid_by = NULL WHERE id = ?`, it.id);
+    run(`UPDATE finance_items SET status = 'pendente', paid_date = NULL, paid_amount = NULL, paid_by = NULL, source = CASE WHEN source = 'maiscontrole-auto' THEN NULL ELSE source END WHERE id = ?`, it.id);
   }
   syncMonthTasks(userId);
 }
@@ -1030,6 +1034,35 @@ function monthLists(ym) {
 // Até que dia a última busca do Mais Controle cobre (para conferir o "Paguei" e pedir justificativa)
 export function coverage() {
   try { return one(`SELECT data_until, fetched_at FROM ext_fetches WHERE source = 'maiscontrole' AND row_count > 0 ORDER BY id DESC LIMIT 1`) || null; } catch { return null; }
+}
+// Última busca já aplicada nas tarefas e o último mês que ela fecha: a atualização tem de ter passado do fim do mês
+export const MC_AUTO = 'maiscontrole-auto'; // parcela fechada sozinha como "não ocorreu"
+export function syncedFetch(beforeId = null) {
+  try { return one(`SELECT id, data_until, fetched_at, synced_at FROM ext_fetches WHERE source = 'maiscontrole' AND row_count > 0 AND synced_at IS NOT NULL ${beforeId ? 'AND id < ?' : ''} ORDER BY id DESC LIMIT 1`, ...(beforeId ? [beforeId] : [])) || null; } catch { return null; }
+}
+export function closedThrough(f) {
+  if (!f?.data_until) return '0000-00';
+  const day = new Date(tsOf(f.fetched_at)).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const eve = new Date(Date.parse(`${day}T12:00:00Z`) - 86400e3).toISOString().slice(0, 10);
+  const until = f.data_until < eve ? f.data_until : eve;
+  const ym = until.slice(0, 7);
+  return until >= dueOf(ym, 31) ? ym : addMonths(ym, -1);
+}
+// Mudanças em meses já fechados: as da última atualização ficam em destaque; as anteriores são só histórico da célula
+function mcChanges(keys) {
+  const f = syncedFetch();
+  const out = { by: new Map(), latest: [], at: f?.synced_at || null, closed: closedThrough(f) };
+  try {
+    for (const c of all(`SELECT c.*, o.title, (c.fetch_id = ?) AS now FROM finance_mc_changes c JOIN finance_obligations o ON o.id = c.obligation_id
+      WHERE c.fetch_id = ? OR c.ref_month BETWEEN ? AND ? ORDER BY c.ref_month DESC, o.title, c.id DESC`, f?.id || 0, f?.id || 0, keys[0], keys[11])) {
+      const e = { ym: c.ref_month, before: r2(c.old_amount), after: r2(c.new_amount), at: c.created_at, current: !!c.now };
+      if (c.now) out.latest.push({ ...e, obligation_id: c.obligation_id, title: c.title });
+      const k = `${c.obligation_id}|${c.ref_month}`;
+      if (!out.by.has(k)) out.by.set(k, []);
+      out.by.get(k).push(e);
+    }
+  } catch { /* antes da migração */ }
+  return out;
 }
 const tsOf = s => Date.parse(/Z$|T/.test(s) ? s : `${s.replace(' ', 'T')}Z`);
 // "Paguei" sem confirmação: aguardando a próxima busca; se a busca já cobre o fim do mês da despesa e não achou → não encontrado

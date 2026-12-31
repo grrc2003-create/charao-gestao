@@ -3007,7 +3007,37 @@ a.ct-cl:hover .ct-cl-id b { color: var(--navy); text-decoration: underline; }
 .fy-mgrp h3 { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .fy-mgrp h3 .fy-cat { min-height: 36px; align-items: center; }
 .fy-mgrp h3 > span { letter-spacing: 0; text-transform: none; text-align: right; font-weight: 500; }
-@media print { .fy-ctl, .fy-mall { display: none; } }
+/* Planejamento anual: busca, situações e mudanças vindas do Mais Controle */
+.fy-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; }
+.fy-bar input[type=search] { flex: 0 1 260px; width: auto; min-height: 40px; }
+.fy-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.fy-ch-mudou { border-color: #B79BE0; color: #4A2E83; }
+.fy-ch-atrasada, .fy-ch-nao_encontrado { border-color: #E9A59B; color: #B03A2E; }
+.fy-leg { padding: 0 16px 10px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.fy-leg summary { cursor: pointer; }
+.fy-leg .fy-legend { padding: 10px 0 0; border: 0; }
+.fy-chg { display: block; font-size: 11px; font-weight: 700; color: #4A2E83; }
+.fy .fy-c.is-changed { background: #F1EBFA; box-shadow: inset 0 0 0 2px #8E6BC9; }
+.fy-mrow.is-changed { background: #F6F1FC; }
+.fy-k.is-changed { background: #F1EBFA; border: 2px solid #8E6BC9; }
+.fy-btn.is-dim { opacity: .25; }
+.is-filtered .fy tbody.is-fold tr:not(.fy-grp):not([hidden]) { display: table-row; }
+.is-filtered .fy-mgrp.is-fold .fy-mrow:not([hidden]) { display: grid; }
+.fy-mrow[hidden], .fy-mgrp[hidden], .fy tr[hidden], .fy tbody[hidden] { display: none !important; }
+.fy .fy-none td { padding: 18px; text-align: center; color: var(--muted); }
+.fy-chgs { margin-bottom: 14px; background: #F6F1FC; border-color: #D3C1EE; }
+.fy-chgs summary { display: flex; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; list-style: none; }
+.fy-chgs summary svg { width: 20px; height: 20px; flex: none; color: #4A2E83; }
+.fy-chgs small { display: block; font-size: 12px; color: var(--muted); }
+.fy-chgs ul { list-style: none; margin: 0; padding: 0; max-height: 340px; overflow-y: auto; }
+.fy-chgs li button { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; width: 100%; min-height: 44px; padding: 8px 16px; border: 0; border-top: 1px solid #E3D8F4; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.fy-chgs li button:hover { background: #EDE4F9; }
+.fy-hist { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; background: #F6F1FC; font-size: 13px; }
+.fy-hist ul { margin: 4px 0 0; padding-left: 18px; }
+.fy-hist .is-now { font-weight: 700; color: #4A2E83; }
+.fy-quick { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+@media (max-width: 899px) { .fy-bar { padding: 10px 14px; } .fy-bar input[type=search] { flex: 1 1 100%; } .fy-chips { flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px; padding: 0 14px 4px; max-width: calc(100% + 28px); scrollbar-width: none; } .fy-chips .chip { flex: none; } }
+@media print { .fy-ctl, .fy-mall, .fy-bar, .fy-leg { display: none; } }
 .fy tfoot th small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
 
 .fy tfoot .fy-name small { white-space: normal; overflow: visible; text-overflow: clip; }

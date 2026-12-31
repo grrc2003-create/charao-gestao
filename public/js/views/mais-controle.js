@@ -10,6 +10,19 @@ const money = v => BRL.format(Number(v) || 0);
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const ymLabel = ym => (ym ? `${MES[Number(ym.slice(5, 7)) - 1]}/${ym.slice(0, 4)}` : '');
 const dmy = s => (s ? s.split('-').reverse().join('/') : '');
+// Faixa do Financeiro: até que data vão os lançamentos do Mais Controle usados na comparação (st = /finance/maiscontrole)
+export function dataUntil(st) {
+  if (!st) return '';
+  const link = html`<a href="#/financeiro/mais-controle">${st.last_fetch ? 'Ver ou atualizar' : 'Buscar lançamentos'}</a>`;
+  const until = st.snapshot?.ultimo_pagamento, f = st.last_fetch;
+  if (!f || !until) return html`<div class="notice notice-warn mc-until">${icon('alert')}<div><b>Ainda não há lançamentos do Mais Controle para comparar.</b><small>${link}</small></div></div>`;
+  const at = Date.parse(/Z$|T/.test(f.fetched_at) ? f.fetched_at : `${f.fetched_at.replace(' ', 'T')}Z`);
+  const days = Math.floor((Date.now() - at) / 86400e3);
+  const old = days > 8; // a busca automática é semanal: passou disso, a comparação está desatualizada
+  return html`<div class="notice ${old || st.pending ? 'notice-warn' : ''} mc-until">${icon(old || st.pending ? 'alert' : 'calendar')}<div>
+    <b>Comparando com os lançamentos do Mais Controle até <span>${dmy(until)}</span></b>
+    <small>Última atualização em ${when(f.fetched_at)}${f.origin === 'arquivo' ? ' (arquivo enviado)' : ''}${old ? ` · desatualizado há ${days} dias` : ''}${st.pending ? ' · a última busca não foi lida' : ''}. O que foi pago depois de ${dmy(until)} no Mais Controle ainda não entrou na comparação. ${link}</small></div></div>`;
+}
 const when = s => (s ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   .format(new Date(/Z$|T/.test(s) ? s : `${s.replace(' ', 'T')}Z`)) : '');
 const wday = s => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(s));

@@ -2815,7 +2815,9 @@ async function main() {
     await new Promise(r => setTimeout(r, 1100));
     await fo('POST', '/finance/maiscontrole/upload', { file: { name: 'semana.xlsx', data: none } });
     const wk3 = (await fo('GET', '/finance/week')).data.items.find(i => i.id === it.id);
-    ok(wk3.state === 'aguardando', 'busca dentro do mês sem o pagamento marcado: continua aguardando até o fim do mês');
+    // No último dia do mês a busca de hoje já cobre o fim do mês
+    const lastDay = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate() === day;
+    ok(wk3.state === (lastDay ? 'nao_encontrado' : 'aguardando'), 'busca dentro do mês sem o pagamento marcado: continua aguardando até o fim do mês');
     // Busca que já cobre o fim do mês, ainda sem o pagamento → não encontrado
     const wkDb = new DatabaseSync(path.join(DATA_DIR, 'charao.db'));
     const wkFetch = wkDb.prepare("SELECT id, data_until FROM ext_fetches WHERE source = 'maiscontrole' AND row_count > 0 ORDER BY id DESC LIMIT 1").get();

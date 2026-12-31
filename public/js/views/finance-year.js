@@ -4,7 +4,7 @@
 import { html, api, icon, fmtDate } from '../core.js';
 import { toast, sheet, confirmSheet, readAttachments } from '../ui.js';
 import { pageHead } from './shared.js';
-import { requestSlot, bindRequests } from './mais-controle.js';
+import { requestSlot, bindRequests, dataUntil } from './mais-controle.js';
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const money = v => BRL.format(Number(v) || 0);
@@ -37,7 +37,7 @@ const FOLD = { pj: false, cl: false, obras: new Set() };
 
 export async function view({ state, query, setQuery, render }) {
   if (!state.meta.can.finance) throw new Error('Acesso restrito: solicite ao administrador a liberação do Financeiro (Usuários → Editar).');
-  const [d, wk, sug] = await Promise.all([api('/finance/year', { query: { ano: query.get('ano') || '' } }), api('/finance/week').catch(() => null), api('/finance/task-suggestions').catch(() => [])]);
+  const [d, wk, sug, mc] = await Promise.all([api('/finance/year', { query: { ano: query.get('ano') || '' } }), api('/finance/week').catch(() => null), api('/finance/task-suggestions').catch(() => []), api('/finance/maiscontrole').catch(() => null)]);
   const wItems = wk?.items || [];
   const al = wk?.alerts || { accounts: [], categories: [] };
   // Criar tarefa? As parcelas não criam tarefa sozinhas: aqui a pessoa decide
@@ -108,6 +108,7 @@ export async function view({ state, query, setQuery, render }) {
           <a class="btn btn-ghost" href="#/financeiro/importar">${icon('file')}Importar planilha</a>
           <a class="btn btn-ghost" href="#/financeiro/mais-controle">${icon('reschedule')}Mais Controle</a>
           <a class="btn btn-accent" href="#/financeiro/obrigacoes/nova">${icon('plus')}Nova tarefa financeira</a>` })}
+      ${dataUntil(mc)}
       <div class="fy-top">
         <div class="fy-year"><button type="button" class="icon-btn" data-y="${Number(d.year) - 1}" aria-label="Ano anterior">‹</button><b>${d.year}</b><button type="button" class="icon-btn" data-y="${Number(d.year) + 1}" aria-label="Próximo ano">›</button></div>
         <div class="ct-tiles fy-tiles">

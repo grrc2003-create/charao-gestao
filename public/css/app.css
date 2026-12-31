@@ -2878,6 +2878,11 @@ a.ct-cl:hover .ct-cl-id b { color: var(--navy); text-decoration: underline; }
 .mc-cfg code { background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
 .mc-or { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; color: var(--muted); }
 .mc-last { margin: 0; font-size: 12.5px; }
+.mc-until { margin-bottom: 14px; }
+.mc-until b { font-size: 15px; }
+.mc-until b span { white-space: nowrap; }
+.mc-until small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.4; }
+.mc-until a { font-weight: 600; text-decoration: underline; color: inherit; }
 .mc-cats { list-style: none; margin: 0; padding: 0; }
 .mc-cats li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 320px); gap: 10px; align-items: center; padding: 8px 16px; border-top: 1px solid var(--line); }
 .mc-cats li.is-pending { background: #FFFBF0; }

@@ -3,6 +3,7 @@
 import { html, raw, api, icon, fmtDate, chartW } from '../core.js';
 import { toast, sheet, confirmSheet, readAttachments } from '../ui.js';
 import { pageHead } from './shared.js';
+import { dataUntil } from './mais-controle.js';
 import { checkBadge, checkProgress, bindChecks } from './finance-checks.js';
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -95,7 +96,7 @@ document.addEventListener('change', async e => {
 // ---------- Visão do mês ----------
 export async function view({ state, query, setQuery, render }) {
   denied(state);
-  const d = await api('/finance/month', { query: { mes: query.get('mes') || '' } });
+  const [d, mc] = await Promise.all([api('/finance/month', { query: { mes: query.get('mes') || '' } }), api('/finance/maiscontrole').catch(() => null)]);
   const T = d.totals;
   const [y, m] = d.month.split('-').map(Number);
   const items = d.items;
@@ -173,6 +174,7 @@ export async function view({ state, query, setQuery, render }) {
           <a class="btn btn-ghost" href="#/financeiro/importar">${icon('file')}Importar planilha</a>
           <a class="btn btn-accent" href="#/financeiro/obrigacoes/nova">${icon('plus')}Nova obrigação</a>`,
       })}
+      ${dataUntil(mc)}
       <div class="fin">
         <div class="fin-month">
           <button type="button" class="btn btn-ghost btn-sm" data-mes="${addMonths(d.month, -1)}" aria-label="Mês anterior">‹</button>

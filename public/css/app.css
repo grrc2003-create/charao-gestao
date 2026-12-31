@@ -1802,6 +1802,25 @@ tr.is-inactive td { opacity: .55; }
 .fin { --fa-spend: #2a78d6; --fa-billed: #eb6834; }
 .fa-spend { fill: var(--fa-spend); background: var(--fa-spend); }
 .fa-billed { fill: var(--fa-billed); background: var(--fa-billed); }
+.fa-prev, .fa-prev-k { background: #9AA9BA; }
+.fa-anbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.fa-anbar label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.fa-anbar select { width: auto; min-height: 40px; }
+.fa-ank { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px 20px; margin: 16px 0 4px; }
+.fa-ank > div { display: grid; gap: 2px; align-content: start; }
+.fa-ank small, .fa-ank span { font-size: 12.5px; color: var(--muted); }
+.fa-ank b { font-size: 19px; font-variant-numeric: tabular-nums; }
+.fa-ank .is-neg { color: #B42F2F; } .fa-ank .is-pos { color: #1F7A4A; }
+.fa-top { list-style: none; margin: 8px 0 10px; padding: 0; }
+.fa-top li { display: grid; grid-template-columns: 26px minmax(130px, 220px) minmax(0, 1fr) 190px; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.fa-pos { font-weight: 700; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.fa-tl { min-width: 0; overflow-wrap: anywhere; } .fa-tl b { font-weight: 600; } .fa-tl small { display: block; font-size: 12px; color: var(--muted); }
+.fa-tb { display: grid; gap: 2px; } .fa-tb i { display: block; height: 9px; border-radius: 0 4px 4px 0; }
+.fa-tv { text-align: right; font-variant-numeric: tabular-nums; } .fa-tv small { display: block; font-size: 12px; color: var(--muted); }
+.fa-years tfoot td { border-top: 2px solid var(--line); }
+.fa-years td:first-child, .fa-years th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.fa-note { font-size: 12.5px; margin: 10px 0 0; }
+@media (max-width: 700px) { .fa-ank { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fa-ank b { font-size: 16px; } .fa-top li { grid-template-columns: 22px minmax(0, 1fr) auto; gap: 4px 10px; } .fa-tb { grid-column: 2 / -1; grid-row: 2; } .fa-years td:first-child { max-width: 130px; white-space: normal; } }
 .fa-spend-k { background: var(--fa-spend); } .fa-billed-k { background: var(--fa-billed); }
 .fa-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
 .fa-card { padding: 16px 18px; display: grid; gap: 12px; }

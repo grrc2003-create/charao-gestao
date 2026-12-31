@@ -915,6 +915,25 @@ const GRAN = {
   sem: { months: 6, count: 6, label: (y, i) => `${i + 1}º SEM/${String(y).slice(2)}` },
   ano: { months: 12, count: 5, label: y => String(y) },
 };
+// Realizado (só o que foi pago) por ano, mês e despesa: ranking das categorias e comparação entre anos.
+// Agrupado como no Planejamento anual (Plano de Contas do Mais Controle ou, sem ele, a categoria da tarefa).
+function annualSpend(groupOf) {
+  const cur = today().slice(0, 7);
+  const rows = new Map(), years = new Set();
+  for (const it of all(`SELECT i.obligation_id, i.ref_month, COALESCE(i.paid_amount, i.amount_expected) AS v, o.title, o.category
+    FROM finance_items i JOIN finance_obligations o ON o.id = i.obligation_id WHERE i.status = 'paga' AND i.ref_month <= ? AND i.ref_month >= ?`, cur, `${Number(cur.slice(0, 4)) - 4}-01`)) {
+    const v = r2(it.v);
+    if (!v) continue;
+    const y = it.ref_month.slice(0, 4);
+    years.add(y);
+    if (!rows.has(it.obligation_id)) rows.set(it.obligation_id, { id: it.obligation_id, title: it.title, group: groupOf(it), real: {} });
+    const r = rows.get(it.obligation_id);
+    (r.real[y] ||= Array(12).fill(0))[Number(it.ref_month.slice(5, 7)) - 1] = v;
+  }
+  // Último mês completo para comparar: o que a atualização do Mais Controle já fechou; sem ela, o mês passado
+  const last = addMonths(cur, -1), closed = closedThrough(syncedFetch());
+  return { years: [...years].sort(), through: closed !== '0000-00' && closed < last ? closed : last, rows: [...rows.values()] };
+}
 export function financeAnalysis(ctx, granularity) {
   requireFinance(ctx.user);
   const g = GRAN[granularity] || GRAN.mes;
@@ -929,12 +948,14 @@ export function financeAnalysis(ctx, granularity) {
   const keys = [];
   for (let k = 0; k < total; k++) { keys.unshift({ key: `${y}-${i}`, y, i }); i--; if (i < 0) { i = perYear - 1; y--; } }
   const spend = new Map(), byCat = new Map();
+  const plans = planAccounts();
+  const groupOf = it => plans.get(catKey(it.title))?.plan || it.category; // mesmo agrupamento do Planejamento anual
   // Só competências até o mês atual (parcelas futuras já geradas não entram na comparação)
-  for (const it of all(`SELECT i.ref_month, i.status, i.amount_expected, i.paid_amount, o.category FROM finance_items i JOIN finance_obligations o ON o.id = i.obligation_id WHERE i.ref_month <= ?`, ref)) {
+  for (const it of all(`SELECT i.ref_month, i.status, i.amount_expected, i.paid_amount, o.category, o.title FROM finance_items i JOIN finance_obligations o ON o.id = i.obligation_id WHERE i.ref_month <= ?`, ref)) {
     const b = bucketOf(it.ref_month);
     const v = it.status === 'paga' ? (it.paid_amount ?? it.amount_expected) : it.amount_expected;
     spend.set(b, r2((spend.get(b) || 0) + v));
-    const ck = `${b}|${it.category}`;
+    const ck = `${b}|${groupOf(it)}`;
     byCat.set(ck, r2((byCat.get(ck) || 0) + v));
   }
   const showBilled = !!ctx.user.can_contracts;
@@ -957,11 +978,11 @@ export function financeAnalysis(ctx, granularity) {
   while (periods.length > 1 && !periods[0].spend && !periods[0].billed) periods = periods.slice(1);
   // Categorias: período atual x anterior x mesmo período do ano anterior
   const cur = all2.at(-1), prev = all2.at(-2), yoy = all2[all2.length - 1 - perYear];
-  const cats = [...new Set([...byCat.keys()].map(k => k.split('|')[1]))].map(c => {
+  const cats = [...new Set([...byCat.keys()].map(k => k.slice(k.indexOf('|') + 1)))].map(c => {
     const v = k => byCat.get(`${k.key}|${c}`) || 0;
     return { category: c, current: v(cur), previous: v(prev), last_year: v(yoy), vs_prev: pct(v(cur), v(prev)), vs_yoy: pct(v(cur), v(yoy)) };
   }).filter(c => c.current || c.previous || c.last_year).sort((a, b) => b.current - a.current);
-  return { granularity: key, periods, categories: cats, current: cur.label, previous: prev.label, last_year: yoy.label, show_billed: showBilled };
+  return { granularity: key, periods, categories: cats, current: cur.label, previous: prev.label, last_year: yoy.label, show_billed: showBilled, annual: annualSpend(groupOf) };
 }
 
 // ---------- Visão do mês ----------

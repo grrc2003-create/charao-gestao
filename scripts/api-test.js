@@ -1668,6 +1668,18 @@ async function main() {
   }
   const anMes = (await fAna('GET', '/finance/analysis?por=mes')).data;
   ok(anMes.categories.some(c => c.category === 'Aluguel e condomínio' && c.current === 3000), 'análise por categoria no período atual');
+  {
+    // Categorias por ano: só o que foi pago, por ano e mês
+    const y1 = String(new Date().getFullYear() - 1), base0 = anMes.annual;
+    const oid = (await fAna('POST', '/finance/obligations', { title: 'Anual teste', category: 'Seguros', amount: 80, frequency: 'mensal', due_day: 5, start_month: `${y1}-01` })).data.id;
+    const i1 = (await fAna('POST', `/finance/obligations/${oid}/months/${y1}-02`)).data.id;
+    await fAna('POST', `/finance/items/${i1}/pay`, { paid_date: `${y1}-02-05`, paid_amount: 75 });
+    const an2 = (await fAna('GET', '/finance/analysis?por=ano')).data.annual, r = an2.rows.find(x => x.id === oid);
+    ok(Array.isArray(base0.rows) && /^\d{4}-\d{2}$/.test(an2.through) && an2.years.includes(y1) && r?.group === 'Seguros' && r.real[y1][1] === 75 && r.real[y1].reduce((s, v) => s + v, 0) === 75, 'análise por ano: categoria com o pago de cada mês (previsto não pago fica de fora)');
+    await fAna('POST', `/finance/items/${i1}/unpay`);
+    ok(!(await fAna('GET', '/finance/analysis?por=ano')).data.annual.rows.some(x => x.id === oid), 'análise por ano: sem pagamento, a despesa não aparece');
+    await fAna('DELETE', `/finance/obligations/${oid}`);
+  }
   ok((await ricardo('GET', '/finance/analysis')).status === 403, 'análise financeira exige a liberação');
   // Início do controle: pendências de meses anteriores viram histórico (sem atraso, tarefa cancelada), nada é apagado
   {

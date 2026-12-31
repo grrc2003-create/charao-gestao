@@ -397,6 +397,67 @@ function analysisChart(periods, showBilled) {
   </svg>`;
 }
 
+// ---------- Categorias por ano: ranking e comparação entre anos (realizado) ----------
+const MS = MONTHS.map(m => m.slice(0, 3).toLowerCase());
+const ANU = { by: 'group', span: 'same', base: '', cmp: '', all: false }; // escolhas continuam enquanto a página estiver aberta
+const TOP = 10;
+function annualModel(an) {
+  const ty = an.through.slice(0, 4);
+  const base = an.years.includes(ANU.base) ? ANU.base : an.years.includes(ty) ? ty : an.years.at(-1);
+  const others = an.years.filter(y => y !== base);
+  const cmp = others.includes(ANU.cmp) ? ANU.cmp : others.filter(y => y < base).at(-1) || others.at(-1) || '';
+  // Mesmos meses em todos os anos: até o último mês completo quando algum ano comparado ainda está em andamento
+  const n = ANU.span === 'same' && an.years.includes(ty) ? Number(an.through.slice(5, 7)) : 12;
+  const m = new Map();
+  for (const r of an.rows) {
+    const k = ANU.by === 'group' ? r.group : `${r.id}`;
+    if (!m.has(k)) m.set(k, { name: ANU.by === 'group' ? r.group : r.title, sub: ANU.by === 'group' ? '' : r.group, v: Object.fromEntries(an.years.map(y => [y, 0])) });
+    const g = m.get(k);
+    for (const y of an.years) g.v[y] += (r.real[y] || []).slice(0, n).reduce((s, x) => s + x, 0);
+  }
+  const rows = [...m.values()].filter(r => an.years.some(y => r.v[y])).sort((a, b) => b.v[base] - a.v[base] || (b.v[cmp] || 0) - (a.v[cmp] || 0) || a.name.localeCompare(b.name, 'pt-BR'));
+  const tot = Object.fromEntries(an.years.map(y => [y, rows.reduce((s, r) => s + r.v[y], 0)]));
+  return { base, cmp, n, rows, tot, ty };
+}
+const vr = (a, b) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
+const vrBadge = (a, b) => (!b && a ? html`<span class="fa-var">novo</span>` : varBadge(vr(a, b), false));
+const share = (v, t) => (t ? `${(Math.round((v / t) * 1000) / 10).toLocaleString('pt-BR')}%` : '—');
+function annualHtml(an) {
+  if (!an.years.length) return html`<div class="card-body muted">Ainda não há pagamentos para comparar.</div>`;
+  const { base, cmp, n, rows, tot, ty } = annualModel(an);
+  const period = n === 12 ? 'ano inteiro' : n === 1 ? 'janeiro' : `${MS[0]} a ${MS[n - 1]}`;
+  const unit = ANU.by === 'group' ? 'categoria' : 'despesa';
+  const top = rows.filter(r => r.v[base] || (cmp && r.v[cmp])), list = ANU.all ? top : top.slice(0, TOP);
+  const rest = top.slice(list.length);
+  const max = Math.max(1, ...list.flatMap(r => [r.v[base], cmp ? r.v[cmp] : 0]));
+  const w = v => `${Math.max(0, (v / max) * 100).toFixed(1)}%`;
+  const dif = cmp ? rows.map(r => ({ r, d: r.v[base] - r.v[cmp] })) : [];
+  const up = dif.filter(x => x.d > 0).sort((a, b) => b.d - a.d)[0], down = dif.filter(x => x.d < 0).sort((a, b) => a.d - b.d)[0];
+  const t3 = rows.slice(0, 3).reduce((s, r) => s + r.v[base], 0);
+  const opt = (ys, sel) => ys.map(y => html`<option value="${y}" ${y === sel ? 'selected' : ''}>${y}</option>`);
+  const btn = (k, v, label) => html`<button type="button" class="chip" data-an="${k}" data-v="${v}" aria-pressed="${String(ANU[k] === v)}">${label}</button>`;
+  return html`<div class="card-body">
+    <div class="fa-anbar"><label>Ano <select data-an-sel="base">${opt(an.years, base)}</select></label>
+      ${cmp ? html`<label>Comparar com <select data-an-sel="cmp">${opt(an.years.filter(y => y !== base), cmp)}</select></label>` : ''}
+      <div class="chips" role="group" aria-label="Ver por">${btn('by', 'group', 'Categorias')}${btn('by', 'item', 'Despesas')}</div>
+      ${an.years.includes(ty) && Number(an.through.slice(5, 7)) < 12 ? html`<div class="chips" role="group" aria-label="Meses comparados">${btn('span', 'same', `Mesmos meses (até ${MS[Number(an.through.slice(5, 7)) - 1]})`)}${btn('span', 'full', 'Ano inteiro')}</div>` : ''}</div>
+    <div class="fa-ank"><div><small>Total ${base} · ${period}</small><b>${money(tot[base])}</b>${cmp ? html`<span>${vrBadge(tot[base], tot[cmp])} vs ${cmp} (${money(tot[cmp])})</span>` : ''}</div>
+      <div><small>3 maiores ${unit}s</small><b>${share(t3, tot[base])}</b><span>do total de ${base}</span></div>
+      ${up ? html`<div><small>Maior aumento vs ${cmp}</small><b class="is-neg">+${money(up.d)}</b><span>${up.r.name}</span></div>` : ''}
+      ${down ? html`<div><small>Maior redução vs ${cmp}</small><b class="is-pos">−${money(-down.d)}</b><span>${down.r.name}</span></div>` : ''}</div>
+    <h3 class="fa-subh">Top ${unit}s <small>${base}${cmp ? ` × ${cmp}` : ''} · ${period}</small></h3>
+    ${cmp ? html`<ul class="ct-legend"><li><i class="k fa-spend-k"></i>${base}</li><li><i class="k fa-prev-k"></i>${cmp}</li></ul>` : ''}
+    <ol class="fa-top">${list.map((r, i) => html`<li><span class="fa-pos">${i + 1}</span><div class="fa-tl"><b>${r.name}</b>${r.sub ? html`<small>${r.sub}</small>` : ''}</div>
+      <div class="fa-tb" aria-hidden="true"><i class="fa-spend" style="width:${w(r.v[base])}"></i>${cmp ? html`<i class="fa-prev" style="width:${w(r.v[cmp])}"></i>` : ''}</div>
+      <div class="fa-tv"><b>${money(r.v[base])}</b><small>${share(r.v[base], tot[base])} do total${cmp ? html` · ${vrBadge(r.v[base], r.v[cmp])}` : ''}</small></div></li>`)}</ol>
+    ${top.length > TOP ? html`<button type="button" class="btn btn-ghost btn-sm" data-an-all>${ANU.all ? `Mostrar só as ${TOP} maiores` : `Mostrar todas (mais ${rest.length}, ${money(rest.reduce((s, r) => s + r.v[base], 0))})`}</button>` : ''}
+    <h3 class="fa-subh">Ano a ano <small>${period} de cada ano</small></h3>
+    <div class="table-wrap"><table class="data ct-table fa-table fa-years"><thead><tr><th>${unit === 'categoria' ? 'Categoria' : 'Despesa'}</th>${an.years.map((y, i) => html`<th class="num">${y}</th>${i ? html`<th class="num">vs ${an.years[i - 1]}</th>` : ''}`)}</tr></thead>
+      <tbody>${rows.map(r => html`<tr><td>${r.name}</td>${an.years.map((y, i) => html`<td class="num">${r.v[y] ? money(r.v[y]) : '—'}</td>${i ? html`<td class="num">${vrBadge(r.v[y], r.v[an.years[i - 1]])}</td>` : ''}`)}</tr>`)}</tbody>
+      <tfoot><tr><td><b>Total</b></td>${an.years.map((y, i) => html`<td class="num"><b>${money(tot[y])}</b></td>${i ? html`<td class="num">${vrBadge(tot[y], tot[an.years[i - 1]])}</td>` : ''}`)}</tr></tfoot></table></div>
+    <p class="muted fa-note">Só o que foi pago, pelo mês de referência. As categorias seguem o mesmo agrupamento do Planejamento anual.</p></div>`;
+}
+
 export async function analysis({ state, query, setQuery, render }) {
   denied(state);
   const por = query.get('por') || 'mes';
@@ -434,6 +495,8 @@ export async function analysis({ state, query, setQuery, render }) {
                   <td class="num ${p.result < 0 ? 'is-neg' : ''}">${money(p.result)}</td><td class="num">${p.spend_ratio === null ? '—' : `${String(p.spend_ratio).replace('.', ',')}%`}</td>` : ''}</tr>`)}</tbody></table></div>
             ${!sb ? html`<p class="muted" style="font-size:12.5px;margin:10px 0 0">O faturado aparece para quem também tem a liberação de Contratos.</p>` : ''}
           </div></section>
+        <section class="card"><div class="card-head"><h2>${icon('reports')}Categorias por ano</h2><span class="sub">as maiores e a evolução de um ano para o outro</span></div>
+          <div data-annual>${annualHtml(a.annual)}</div></section>
         <section class="card"><div class="card-head"><h2>${icon('tasks')}Gastos por categoria</h2><span class="sub">${a.current} x ${a.previous}${yoy ? ` x ${a.last_year}` : ''}</span></div>
           ${a.categories.length ? html`<div class="table-wrap"><table class="data ct-table fa-table"><thead><tr><th>Tipo da despesa</th><th class="num">${a.current}</th><th class="num">${a.previous}</th><th class="num">Variação</th>${yoy ? html`<th class="num">${a.last_year}</th><th class="num">Variação</th>` : ''}</tr></thead>
             <tbody>${a.categories.map(c => html`<tr><td>${c.category}</td><td class="num"><b>${money(c.current)}</b></td><td class="num">${money(c.previous)}</td><td class="num">${varBadge(c.vs_prev, false)}</td>${yoy ? html`<td class="num">${money(c.last_year)}</td><td class="num">${varBadge(c.vs_yoy, false)}</td>` : ''}</tr>`)}</tbody></table></div>`
@@ -442,6 +505,14 @@ export async function analysis({ state, query, setQuery, render }) {
       </div>`,
     mount(root) {
       root.querySelectorAll('[data-por]').forEach(b => b.addEventListener('click', () => { setQuery({ por: b.dataset.por }); render(); }));
+      const anBox = root.querySelector('[data-annual]');
+      const redraw = sel => { anBox.innerHTML = annualHtml(a.annual).toString(); anBox.querySelector(sel)?.focus({ preventScroll: true }); };
+      anBox.addEventListener('click', e => {
+        const b = e.target.closest('[data-an]');
+        if (b) { ANU[b.dataset.an] = b.dataset.v; redraw(`[data-an="${b.dataset.an}"][data-v="${b.dataset.v}"]`); }
+        else if (e.target.closest('[data-an-all]')) { ANU.all = !ANU.all; redraw('[data-an-all]'); }
+      });
+      anBox.addEventListener('change', e => { const k = e.target.dataset.anSel; if (k) { ANU[k] = e.target.value; redraw(`[data-an-sel="${k}"]`); } });
       const box = root.querySelector('.ct-chart-box');
       const tip = box.querySelector('.ct-tip');
       const show = g => {

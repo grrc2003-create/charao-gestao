@@ -144,7 +144,7 @@ export async function view({ query, setQuery, render }) {
     for (const e of s.people) {
       const present = Object.values(e.days).filter(v => Number(v) > 0).length;
       const a = byPerson.get(e.worker_id) || { name: e.name, role: e.role, sheets: 0, days: 0, diarias: 0, total: 0, client: 0, company: 0 };
-      a.sheets++; a.days += present; a.diarias += e.diarias; a.total += e.total || 0; a.client += e.client_paid || 0; a.company += e.company || 0;
+      a.sheets++; a.days += present; a.diarias += e.diarias; a.total += e.total || 0; a.client += (s.payer === 'cliente' ? e.total : e.client_paid) || 0; a.company += s.payer === 'cliente' ? 0 : e.company || 0;
       byPerson.set(e.worker_id, a);
       const sv = e.service || 'Sem apropriação';
       const b = bySvc.get(sv) || { name: sv, diarias: 0, value: 0, people: new Set() };
@@ -165,7 +165,7 @@ export async function view({ query, setQuery, render }) {
   const tot = {
     diarias: people.reduce((a, x) => a + x.diarias, 0), mo: people.reduce((a, x) => a + x.total, 0),
     emp: blocks.reduce((a, s) => a + s.contracts.reduce((t, c) => t + (c.amount || 0), 0), 0),
-    client: people.reduce((a, x) => a + x.client, 0) + blocks.reduce((a, s) => a + s.contracts.reduce((t, c) => t + (c.client_paid || 0), 0), 0),
+    client: people.reduce((a, x) => a + x.client, 0) + blocks.reduce((a, s) => a + s.contracts.reduce((t, c) => t + ((s.payer === 'cliente' ? c.amount : c.client_paid) || 0), 0), 0),
   };
   const filtered = !!(pessoa || funcao);
   const allDays = blocks.flatMap(s => s.days);
@@ -300,7 +300,7 @@ export async function view({ query, setQuery, render }) {
         <table class="r-table"><thead><tr><th>Folha</th><th>Período</th><th>Situação</th><th class="num">Total</th><th class="num">Cliente</th><th class="num">Empresa paga</th><th>Pagamento</th></tr></thead>
         <tbody>${sheets.map(s => html`<tr><td class="nowrap"><b>${s.code}</b></td><td class="small nowrap">${dm(s.start_date)} a ${dm(s.end_date)}</td><td class="small">${s.status === 'fechada' ? 'Fechada' : 'Aberta'}</td>
           <td class="num">${money(s.totals.total)}</td><td class="num">${s.totals.client ? money(s.totals.client) : '—'}</td><td class="num">${money(s.totals.company)}</td>
-          <td class="small">${s.payment ? (s.payment.status === 'paga' ? `Pago${s.payment.paid_date ? ` ${dm(s.payment.paid_date)}` : ''}` : `A pagar ${dm(s.payment.due_date)}`) : s.status === 'aberta' ? 'folha aberta' : '—'}</td></tr>`)}</tbody></table></section>` : ''}
+          <td class="small">${s.payment ? (s.payment.status === 'paga' ? `Pago${s.payment.paid_date ? ` ${dm(s.payment.paid_date)}` : ''}` : `A pagar ${dm(s.payment.due_date)}`) : s.payer === 'cliente' ? 'pago pelo cliente' : s.status === 'aberta' ? 'folha aberta' : s.payer ? '—' : 'quem paga não informado'}</td></tr>`)}</tbody></table></section>` : ''}
 
       ${on('ativ') && sheets.some(s => s.activities) ? html`<section class="r-section"><h3 class="r-h">Atividades desenvolvidas</h3>
         ${sheets.filter(s => s.activities).map(s => html`<div class="fr-act avoid"><b>${s.code} · ${dm(s.start_date)} a ${dm(s.end_date)}</b><p class="r-p pre">${s.activities}</p></div>`)}</section>` : ''}

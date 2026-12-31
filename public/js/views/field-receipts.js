@@ -57,8 +57,11 @@ export async function view({ params, query, setQuery, render }) {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(PREFS) || '{}') || {}; } catch { /* sem armazenamento */ }
   const pref = k => (query.has(k) ? query.get(k) : saved[k] ?? '');
-  const pagador = pref('pag') || COMPANY;
-  const pagDoc = pref('pagdoc');
+  // Folha paga pelo cliente: o recibo sai em nome dele (dá para trocar); a escolha guardada vale só para as da empresa
+  const byCli = s.payer === 'cliente';
+  const payerName = (byCli && s.project.client) || COMPANY;
+  const pagador = (byCli ? query.get('pag') : pref('pag')) || payerName;
+  const pagDoc = byCli ? query.get('pagdoc') || '' : pref('pagdoc');
   const showLogo = pref('logo') !== '0';
   const obs = pref('obs');
   // Cidade: a da obra (cadastro do projeto); digitar outra no campo "Local" vale para este recibo
@@ -79,8 +82,8 @@ export async function view({ params, query, setQuery, render }) {
   const hasProof = list.some(x => x.payments.length);
   const withProof = hasProof && (only ? query.get('comprovante') !== '0' : query.get('comprovante') === '1');
   const go = over => {
-    const q = { data, local, pag: pagador === COMPANY ? '' : pagador, pagdoc: pagDoc, logo: showLogo ? '' : '0', obs, valor: modo === 'pago' ? 'pago' : '', sem: [...off].join(','), pessoa: only, comprovante: query.get('comprovante') || '', ...over };
-    try { localStorage.setItem(PREFS, JSON.stringify({ local: q.local, pag: q.pag, pagdoc: q.pagdoc, logo: q.logo, obs: q.obs })); } catch { /* sem armazenamento */ }
+    const q = { data, local, pag: pagador === payerName ? '' : pagador, pagdoc: pagDoc, logo: showLogo ? '' : '0', obs, valor: modo === 'pago' ? 'pago' : '', sem: [...off].join(','), pessoa: only, comprovante: query.get('comprovante') || '', ...over };
+    try { localStorage.setItem(PREFS, JSON.stringify({ local: q.local, pag: byCli ? saved.pag : q.pag, pagdoc: byCli ? saved.pagdoc : q.pagdoc, logo: q.logo, obs: q.obs })); } catch { /* sem armazenamento */ }
     setQuery(q); render();
   };
   const periodo = `${fmtDate(s.start_date)} a ${fmtDate(s.end_date)}`;
@@ -116,12 +119,12 @@ export async function view({ params, query, setQuery, render }) {
       ${!files.length ? html`<p class="muted">Pagamento registrado sem arquivo de comprovante.</p>` : ''}
     </article>`;
   };
-  const extra = html`<details class="fr-opts rc-txt" ${pagador !== COMPANY || pagDoc || !showLogo || obs ? 'open' : ''}><summary>Texto do recibo</summary><div class="fr-optl">
-      <label class="pt-opt">Quem paga <input type="text" id="rc-pag" value="${pagador}" maxlength="120" placeholder="${COMPANY}"></label>
+  const extra = html`<details class="fr-opts rc-txt" ${pagador !== payerName || pagDoc || !showLogo || obs ? 'open' : ''}><summary>Texto do recibo</summary><div class="fr-optl">
+      <label class="pt-opt">Quem paga <input type="text" id="rc-pag" value="${pagador}" maxlength="120" placeholder="${payerName}"></label>
       <label class="pt-opt">CPF/CNPJ de quem paga <input type="text" id="rc-pagdoc" value="${pagDoc}" maxlength="30" placeholder="opcional"></label>
       <label class="pt-opt"><input type="checkbox" id="rc-logo" ${showLogo ? 'checked' : ''}>Logo da Charão</label>
       <label class="pt-opt rc-obs-in">Observação <input type="text" id="rc-obs" value="${obs}" maxlength="300" placeholder="Ex.: referente ao adiantamento combinado…"></label>
-      ${pagador !== COMPANY || pagDoc || !showLogo || obs ? html`<button type="button" class="btn btn-ghost btn-sm" id="rc-reset">Voltar ao padrão</button>` : ''}
+      ${pagador !== payerName || pagDoc || !showLogo || obs ? html`<button type="button" class="btn btn-ghost btn-sm" id="rc-reset">Voltar ao padrão</button>` : ''}
     </div></details>
     <label class="pt-opt">Data <input type="date" id="rc-data" value="${data}"></label>
     <label class="pt-opt">Local <input type="text" id="rc-local" value="${local}" placeholder="Cidade" maxlength="60"></label>
@@ -139,7 +142,7 @@ export async function view({ params, query, setQuery, render }) {
       setPageFooter(`Recibos · ${s.project.code} · ${s.code}`);
       root.querySelector('#rc-data').addEventListener('change', e => go({ data: e.target.value || todayISO() }));
       root.querySelector('#rc-local').addEventListener('change', e => go({ local: e.target.value.trim() }));
-      root.querySelector('#rc-pag').addEventListener('change', e => { const v = e.target.value.trim(); go({ pag: !v || v === COMPANY ? '' : v }); });
+      root.querySelector('#rc-pag').addEventListener('change', e => { const v = e.target.value.trim(); go({ pag: !v || v === payerName ? '' : v }); });
       root.querySelector('#rc-pagdoc').addEventListener('change', e => go({ pagdoc: e.target.value.trim() }));
       root.querySelector('#rc-logo').addEventListener('change', e => go({ logo: e.target.checked ? '' : '0' }));
       root.querySelector('#rc-obs').addEventListener('change', e => go({ obs: e.target.value.trim() }));

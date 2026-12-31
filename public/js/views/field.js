@@ -14,6 +14,10 @@ const wd = d => new Date(`${d}T12:00:00Z`).getUTCDay();
 const addDays = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const stTag = st => html`<span class="pf-st pf-st-${st}">${st === 'fechada' ? 'Fechada' : 'Aberta'}</span>`;
 const payTag = p => (!p ? '' : p.status === 'paga' ? html`<span class="fc-pay fc-pay-ok">Pago</span>` : html`<span class="fc-pay">A pagar ${fmtDate(p.due_date)}</span>`);
+// Quem paga a folha: só a da empresa vai para o Financeiro
+const payerTag = s => (s.payer === 'cliente' ? html`<span class="fc-payer is-cli">Cliente paga</span>` : s.payer === 'empresa' ? html`<span class="fc-payer">Empresa paga</span>` : html`<span class="fc-payer is-none">Quem paga? não informado</span>`);
+const payerField = (id, val, none) => html`<div class="field"><label for="${id}">Quem paga esta folha?</label><select id="${id}" name="payer">
+  <option value="" ${!val ? 'selected' : ''}>${none}</option><option value="empresa" ${val === 'empresa' ? 'selected' : ''}>Empresa (vai para o Financeiro)</option><option value="cliente" ${val === 'cliente' ? 'selected' : ''}>Cliente (não vai para o Financeiro)</option></select></div>`;
 const qLabel = q => (q === 1 ? '1' : q === 0.5 ? '½' : q ? n2(q) : '');
 const NEXT = { 0: 1, 1: 0.5, 0.5: 0 };
 const num = v => { const n = Number(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
@@ -613,7 +617,7 @@ function laborSheetsTable(c, sheets) {
           : r.measured === null ? html`<td data-label="Medido" class="num"><a href="#/campo/${s.id}" class="lc-wait-link">aguardando</a></td><td data-label="Diferença" class="num">—</td><td data-label="Saldo acumulado" class="num ${saldoCls(r.diff_acc)}">${signed(r.diff_acc)}</td>`
           : k.n > 1 && !k.first ? html`<td data-label="Medido" class="num muted" colspan="2">mesma medição da ${r.sheets[0].code}</td><td class="num lc-hide-s"></td>`
           : html`<td data-label="Medido" class="num">${money(r.measured)}${k.n > 1 ? html`<small class="lc-sub">cobre ${r.sheets.map(x => x.code).join(', ')}</small>` : ''}</td><td data-label="Diferença" class="num ${saldoCls(r.diff)}">${signed(r.diff)}</td><td data-label="Saldo acumulado" class="num ${saldoCls(r.diff_acc)}">${signed(r.diff_acc)}</td>`}
-        <td data-label="Pagamento">${payTag(s.payment) || html`<span class="muted">—</span>`}</td></tr>`;
+        <td data-label="Pagamento">${payerTag(s)} ${payTag(s.payment)}</td></tr>`;
     })}</tbody>
     <tfoot><tr class="lc-tot"><td class="lc-key" colspan="3">Total no contrato (${inC.length} folha${inC.length === 1 ? '' : 's'})</td><td data-label="Diárias" class="num">${n2(tot.diarias)}</td><td data-label="Pago na folha" class="num">${money(tot.paid)}</td>
       <td data-label="Medido" class="num">${money(c.measured)}</td><td data-label="Medido − pago" class="num ${saldoCls(c.measured - c.paid)}">${signed(c.measured - c.paid)}</td><td class="num lc-hide-s"></td><td data-label="Cliente pagou" class="${tot.client ? '' : 'lc-hide-s'}">${tot.client ? money(tot.client) : ''}</td></tr></tfoot></table></div>`;
@@ -883,7 +887,7 @@ export async function list({ query, navigate, state, render }) {
           <div class="pf-mper">${s.project_name}</div>
           <div class="pf-mper">${fmtDate(s.start_date)} a ${fmtDate(s.end_date)}</div>
           ${mny ? html`<div class="pf-mtotal">${money(s.totals.total)}</div>` : html`<div class="pf-mtotal">${n2(s.diarias)} diária(s)</div>`}
-          <div class="pf-mfoot"><span>${s.people} pessoa(s)</span>${s.contracts ? html`<span>${s.contracts} empreitada(s)</span>` : ''}${mny ? html`<span>${n2(s.diarias)} diária(s)</span>${s.totals.client ? html`<span>Cliente ${money(s.totals.client)}</span>` : ''}${payTag(s.payment)}` : ''}
+          <div class="pf-mfoot"><span>${s.people} pessoa(s)</span>${s.contracts ? html`<span>${s.contracts} empreitada(s)</span>` : ''}${mny ? html`<span>${n2(s.diarias)} diária(s)</span>${s.totals.client ? html`<span>Cliente ${money(s.totals.client)}</span>` : ''}${payerTag(s)}${payTag(s.payment)}` : ''}
             ${measOf.has(s.id) ? html`<span class="fc-mtag">${icon('file')}Na medição do terceiro</span>` : ''}</div>
         </a>`)}</div>`
         : html`<div class="empty-state"><h2>Nenhuma folha${obra ? ' nesta obra' : ''}</h2><p>Crie a folha do período: marque as diárias de cada pessoa por dia e o % executado das empreitadas.</p></div>`}
@@ -916,7 +920,7 @@ export async function list({ query, navigate, state, render }) {
           <div class="pf-mper">${s.project_name}</div>
           <div class="pf-mper">${fmtDate(s.start_date)} a ${fmtDate(s.end_date)}</div>
           ${mny ? html`<div class="pf-mtotal">${money(s.totals.total)}</div>` : html`<div class="pf-mtotal">${n2(s.diarias)} diária(s)</div>`}
-          <div class="pf-mfoot"><span>${s.people} pessoa(s)</span>${s.contracts ? html`<span>${s.contracts} empreitada(s)</span>` : ''}${mny ? html`<span>${n2(s.diarias)} diária(s)</span>${s.totals.client ? html`<span>Cliente ${money(s.totals.client)}</span>` : ''}${payTag(s.payment)}` : ''}
+          <div class="pf-mfoot"><span>${s.people} pessoa(s)</span>${s.contracts ? html`<span>${s.contracts} empreitada(s)</span>` : ''}${mny ? html`<span>${n2(s.diarias)} diária(s)</span>${s.totals.client ? html`<span>Cliente ${money(s.totals.client)}</span>` : ''}${payerTag(s)}${payTag(s.payment)}` : ''}
             ${measOf.has(s.id) ? html`<span class="fc-mtag">${icon('file')}Na medição do terceiro</span>` : ''}</div>
         </a>`)}</div>`
         : html`<div class="empty-state"><h2>Nenhuma folha${obra ? ' nesta obra' : ''}</h2><p>Crie a folha do período: marque as diárias de cada pessoa por dia e o % executado das empreitadas.</p></div>`}
@@ -938,6 +942,7 @@ export async function list({ query, navigate, state, render }) {
           body: html`<div class="field"><label class="req" for="nf-p">Obra</label><select id="nf-p" name="project_id" required>${d.projects.length > 1 && !obra ? html`<option value="">Escolha…</option>` : ''}${projOpts(obra)}</select></div>
             <div class="form-row"><div class="field"><label class="req" for="nf-s">Início</label><input type="date" id="nf-s" name="start_date" required value="${start}"></div>
             <div class="field"><label class="req" for="nf-e">Fim</label><input type="date" id="nf-e" name="end_date" required value="${end}"></div></div>
+            ${mny ? payerField('nf-pg', '', 'Definir depois') : ''}
             <span class="hint">Período livre (até 31 dias). As pessoas da folha anterior da obra já entram na nova.</span>`,
           submitLabel: 'Criar folha',
           async onSubmit(f) {
@@ -962,6 +967,7 @@ export async function view({ params, navigate, render }) {
     contracts: s.contracts.map(c => ({ ...c })),
   };
   let dirty = false;
+  const byCli = s.payer === 'cliente', whoPays = byCli ? 'cliente paga' : s.payer ? 'empresa paga' : 'a pagar';
   const pCalc = e => {
     const diarias = Object.values(e.days).reduce((a, v) => a + (Number(v) || 0), 0);
     const gross = diarias * (e.rate || 0), total = gross + num(e.adjust);
@@ -974,7 +980,7 @@ export async function view({ params, navigate, render }) {
   const dayChips = e => html`<div class="fc-days">${s.days.map(d => chip(d, Number(e.days[d]) || 0))}</div>`;
   const personCalc = e => {
     const c = pCalc(e);
-    return mny ? html`${n2(c.diarias)} diária(s) × ${money(e.rate)} = <b>${money(c.gross)}</b>${num(e.adjust) ? html` · ajuste ${money(e.adjust)}` : ''}${num(e.client_paid) ? html` · cliente ${money(e.client_paid)}` : ''} · <b>empresa paga ${money(c.company)}</b>`
+    return mny ? html`${n2(c.diarias)} diária(s) × ${money(e.rate)} = <b>${money(c.gross)}</b>${num(e.adjust) ? html` · ajuste ${money(e.adjust)}` : ''}${num(e.client_paid) ? html` · cliente ${money(e.client_paid)}` : ''} · <b>${whoPays} ${money(c.company)}</b>`
       : html`<b>${n2(c.diarias)} diária(s)</b>`;
   };
   // Linha compacta da pessoa (abre a janela das diárias)
@@ -984,7 +990,7 @@ export async function view({ params, navigate, render }) {
     ${dots(e)}<span class="fc-pn">${n2(pCalc(e).diarias)} diária(s)</span>${icon('chevron')}</button></li>`;
   const contractCalc = c => {
     const x = cCalc(c);
-    return html`Antes ${n2(c.before_pct)}% · nesta folha ${n2(num(c.pct))}% · acumulado <b>${n2(x.after)}%</b> · saldo ${n2(100 - x.after)}%${mny ? html` · medido <b>${money(x.amount)}</b>${num(c.client_paid) ? html` · cliente ${money(c.client_paid)}` : ''} · empresa paga <b>${money(x.company)}</b>` : ''}`;
+    return html`Antes ${n2(c.before_pct)}% · nesta folha ${n2(num(c.pct))}% · acumulado <b>${n2(x.after)}%</b> · saldo ${n2(100 - x.after)}%${mny ? html` · medido <b>${money(x.amount)}</b>${num(c.client_paid) ? html` · cliente ${money(c.client_paid)}` : ''} · ${whoPays} <b>${money(x.company)}</b>` : ''}`;
   };
   const contractCard = c => html`<li class="fc-person" data-c="${c.contract_id}">
     <div class="fc-ph"><div><b>${c.service}</b><small>${c.worker_name}${mny ? ` · contrato ${money(c.contract_total)}` : ''}${mny && c.pix ? ` · PIX ${c.pix_type ? `(${c.pix_type}) ` : ''}${c.pix}` : ''}</small></div>
@@ -1002,9 +1008,9 @@ export async function view({ params, navigate, render }) {
     const diarias = ps.reduce((a, x) => a + x.diarias, 0);
     if (!mny) return html`<div><span>Diárias</span><b>${n2(diarias)}</b></div><div><span>Pessoas</span><b>${st.people.length}</b></div><div><span>Empreitadas</span><b>${st.contracts.length}</b></div>`;
     const mo = ps.reduce((a, x) => a + x.total, 0), emp = cs.reduce((a, x) => a + x.amount, 0);
-    const cli = st.people.reduce((a, e) => a + num(e.client_paid), 0) + st.contracts.reduce((a, c) => a + num(c.client_paid), 0);
+    const cli = byCli ? mo + emp : st.people.reduce((a, e) => a + num(e.client_paid), 0) + st.contracts.reduce((a, c) => a + num(c.client_paid), 0);
     return html`<div><span>Diárias</span><b>${n2(diarias)}</b></div><div><span>Mão de obra</span><b>${money(mo)}</b></div><div><span>Empreitadas</span><b>${money(emp)}</b></div>
-      <div><span>Pago pelo cliente</span><b>${money(cli)}</b></div><div class="pf-kt"><span>Empresa paga</span><b>${money(mo + emp - cli)}</b></div>`;
+      <div><span>${byCli ? 'Cliente paga' : 'Pago pelo cliente'}</span><b>${money(cli)}</b></div><div class="pf-kt"><span>${s.payer ? 'Empresa paga' : 'A pagar (não informado quem)'}</span><b>${money(mo + emp - cli)}</b></div>`;
   };
   // Incluir pessoa: abre a janela para marcar os dias em que compareceu
   const addBar = edit ? html`<div class="card-body pf-add fc-add"><select id="fc-addp" aria-label="Profissional"><option value="">Incluir profissional…</option>${s.available_workers.map(w => html`<option value="${w.id}">${w.name}${w.role ? ` · ${w.role}` : ''}</option>`)}</select>
@@ -1028,9 +1034,15 @@ export async function view({ params, navigate, render }) {
       ${mny && edit && [...(s.people || []), ...(s.contracts || [])].some(x => (x.paid_amount || 0) > 0.005) ? html`<div class="notice notice-warn section">${icon('alert')}<span><b>Folha reaberta com pagamentos já feitos:</b>
         ${[...(s.people || []).map(e => [e.name, e.paid_amount]), ...(s.contracts || []).map(x => [x.worker_name, x.paid_amount])].filter(([, v]) => (v || 0) > 0.005).map(([n, v]) => `${n} (${money(v)})`).join(', ')}.
         Esses pagamentos continuam registrados. Ao fechar, cada pessoa é conferida com o novo valor.</span></div>` : ''}
+      ${mny ? html`<section class="card section fc-payerbox ${s.payer ? '' : 'is-none'}"><div><h2>${icon('wallet')}Quem paga esta folha?</h2>
+          <p>${s.payer === 'empresa' ? (edit ? 'Ao fechar a folha, o pagamento é gerado no Financeiro.' : s.payment ? 'O pagamento desta folha está no Financeiro.' : 'Sem valor a pagar pela empresa.')
+            : s.payer === 'cliente' ? 'Não vai para o Financeiro. Os pagamentos abaixo servem para acompanhar quem já recebeu do cliente.' : html`<b>Não informado:</b> enquanto não escolher “Empresa”, esta folha não vai para o Financeiro.`}</p></div>
+        <div class="chips" role="group" aria-label="Quem paga esta folha"><button type="button" class="chip" data-payer="empresa" aria-pressed="${String(s.payer === 'empresa')}">Empresa</button>
+          <button type="button" class="chip" data-payer="cliente" aria-pressed="${String(byCli)}">Cliente</button>
+          ${s.payer ? html`<button type="button" class="btn btn-ghost btn-sm" data-payer="">Limpar</button>` : ''}</div></section>` : ''}
       <div class="pf-kpis section" id="fc-tot">${totals()}</div>
       <section class="card section"><div class="card-head"><h2>${icon('reports')}Resumo da folha</h2></div><div class="card-body fr-grid" id="fc-sum"></div></section>
-      ${mny ? html`<section class="card section fp-card"><div class="card-head"><h2>${icon('wallet')}${edit ? 'A pagar nesta folha' : 'Pagamentos desta folha'}</h2><span id="fc-paytot" class="fp-tot"></span>
+      ${mny ? html`<section class="card section fp-card"><div class="card-head"><h2>${icon('wallet')}${edit ? 'A pagar nesta folha' : 'Pagamentos desta folha'}${byCli ? ' (pelo cliente)' : ''}</h2><span id="fc-paytot" class="fp-tot"></span>
           <button type="button" class="btn btn-ghost btn-sm" id="fc-paycopy" data-copy="" data-copy-msg="Lista de pagamentos copiada.">${icon('file')}Copiar lista</button></div>
         ${s.payment ? html`<p class="card-body fp-state">${icon('wallet')}No Financeiro: <b>${money(s.payment.amount)}</b> · vence ${fmtDate(s.payment.due_date)} · ${s.payment.status === 'paga' ? html`<span class="fc-pay fc-pay-ok">Pago</span>` : html`<span class="fc-pay">A pagar</span>`}</p>` : ''}
         <ul class="fp-list" id="fc-pay"></ul>${addBar}</section>` : ''}
@@ -1102,7 +1114,7 @@ export async function view({ params, navigate, render }) {
           if (!mny) return '';
           const list = sheetPayList(st.people, st.contracts, pCalc, cCalc);
           const total = list.reduce((a, p) => a + p.amount, 0);
-          if (s.status !== 'fechada') return html`<div class="fr-block"><h3>Pagamento</h3><p class="fr-big">${money(total)}</p><small class="muted">a pagar pela empresa a ${list.length} pessoa(s) · folha aberta</small></div>`;
+          if (s.status !== 'fechada') return html`<div class="fr-block"><h3>Pagamento</h3><p class="fr-big">${money(total)}</p><small class="muted">a pagar ${byCli ? 'pelo cliente' : s.payer ? 'pela empresa' : '(quem paga não informado)'} a ${list.length} pessoa(s) · folha aberta</small></div>`;
           const finPaid = s.payment?.status === 'paga';
           const paid = list.filter(p => p.paid_at || finPaid).reduce((a, p) => a + p.amount, 0);
           const nPaid = list.filter(p => p.paid_at || finPaid).length;
@@ -1251,6 +1263,29 @@ export async function view({ params, navigate, render }) {
         e.target.disabled = true;
         try { await save(); render(); } catch (ex) { toast(ex.message, 'error'); e.target.disabled = false; }
       });
+      root.querySelectorAll('[data-payer]').forEach(b => b.addEventListener('click', async () => {
+        const payer = b.dataset.payer;
+        if (payer === (s.payer || '')) return;
+        const put = extra => api(`/field/sheets/${s.id}/payer`, { method: 'PUT', body: { payer, ...extra } });
+        try {
+          if (dirty) await save(true);
+          let r;
+          if (!edit && payer === 'empresa') {
+            // Folha já fechada: passa a ter pagamento no Financeiro
+            r = await sheet({ title: 'A empresa paga esta folha', submitLabel: 'Gerar no Financeiro',
+              body: html`<p class="muted" style="margin-top:0">A folha já está fechada: o pagamento é gerado agora no Financeiro. Se todas as pessoas já estão marcadas como pagas, ele entra como pago.</p>
+                <div class="field"><label class="req" for="pg-d">Vencimento do pagamento</label><input type="date" id="pg-d" name="pay_date" required value="${s.pay_date || todayISO()}"></div>`,
+              onSubmit: f => put({ pay_date: f.pay_date }) });
+          } else if (s.payment) {
+            const paid = s.payment.status === 'paga';
+            if (!(await confirmSheet(payer ? 'O cliente paga esta folha' : 'Limpar quem paga', `O pagamento de ${money(s.payment.amount)} ${paid ? `já está baixado como pago no Financeiro${s.payment.paid_date ? ` (${fmtDate(s.payment.paid_date)})` : ''} e` : ''} será retirado ${paid ? 'de lá' : 'do Financeiro'}. ${paid ? 'As datas e os comprovantes marcados na folha continuam aqui. ' : ''}Para voltar, escolha “Empresa”.`, 'Retirar do Financeiro', true))) return;
+            r = await put({ confirm_paid: paid });
+          } else r = await put();
+          if (!r) return;
+          toast(r.generated ? 'Pagamento gerado no Financeiro.' : r.removed ? 'Pagamento retirado do Financeiro.' : payer ? `Folha marcada: ${payer} paga.` : 'Quem paga ficou sem informar.');
+          render();
+        } catch (ex) { toast(ex.message, 'error'); }
+      }));
       root.querySelector('[data-del]')?.addEventListener('click', async () => {
         if (!(await confirmSheet('Excluir folha', `Excluir a folha ${s.code} de ${s.project.code}? As diárias e medições lançadas nela serão apagadas.`, 'Excluir', true))) return;
         try { await api(`/field/sheets/${s.id}`, { method: 'DELETE' }); dirty = false; toast('Folha excluída.'); navigate(`/campo?obra=${s.project.id}`); } catch (ex) { toast(ex.message, 'error'); }
@@ -1261,13 +1296,14 @@ export async function view({ params, navigate, render }) {
         const pd = root.querySelector('#fc-payd')?.value || r.pay_date || todayISO();
         const ok = await sheet({
           title: `Fechar a folha ${s.code}`,
-          body: html`<p class="muted" style="margin-top:0">Total ${money(r.totals.total)} · pago pelo cliente ${money(r.totals.client)}. Os valores, diárias e PIX ficam congelados e é gerado o pagamento de <b>${money(Math.max(0, r.totals.company))}</b> (parte da empresa) no Financeiro, com a lista de PIX por pessoa. Para corrigir depois, use Reabrir.</p>
+          body: html`<p class="muted" style="margin-top:0">Total ${money(r.totals.total)}${r.totals.client ? ` · pago pelo cliente ${money(r.totals.client)}` : ''}. Os valores, diárias e PIX ficam congelados. Se a <b>empresa</b> paga, o pagamento da parte dela é gerado no Financeiro, com a lista de PIX por pessoa; se o <b>cliente</b> paga ou não for informado, nada vai para o Financeiro. Para corrigir depois, use Reabrir.</p>
+            ${payerField('fc-cpg', r.payer, 'Não informado (não vai para o Financeiro)')}
             <div class="field"><label class="req" for="fc-cpd">Vencimento do pagamento</label><input type="date" id="fc-cpd" name="pay_date" required value="${pd}"></div>`,
-          submitLabel: 'Fechar e gerar pagamento',
+          submitLabel: 'Fechar folha',
           onSubmit: f => api(`/field/sheets/${s.id}/close`, { method: 'POST', body: f }),
         });
         if (ok) {
-          toast(ok.generated ? 'Folha fechada. Pagamento gerado no Financeiro.' : 'Folha fechada (sem valor a pagar pela empresa).');
+          toast(ok.generated ? 'Folha fechada. Pagamento gerado no Financeiro.' : ok.payer === 'cliente' ? 'Folha fechada: o cliente paga, nada foi para o Financeiro.' : ok.payer ? 'Folha fechada (sem valor a pagar pela empresa).' : 'Folha fechada sem informar quem paga: não foi para o Financeiro.');
           // Conferência dos pagamentos já feitos (folha reaberta e corrigida)
           if (ok.owing?.length || ok.overpaid?.length) {
             await sheet({ title: 'Conferência dos pagamentos já feitos', submitLabel: 'Entendi',
@@ -1324,7 +1360,7 @@ export async function view({ params, navigate, render }) {
         // Quem já recebeu nesta folha (no todo ou em parte): os pagamentos continuam registrados; o motivo é obrigatório
         const paidL = [...(s.people || []).map(e => ({ name: e.name, paid: e.paid_amount || 0 })), ...(s.contracts || []).map(x => ({ name: x.worker_name, paid: x.paid_amount || 0 }))].filter(x => x.paid > 0.005);
         if (!paidL.length) {
-          if (!(await confirmSheet('Reabrir a folha', 'O pagamento pendente gerado por esta folha será removido do Financeiro e gerado de novo no próximo fechamento.', 'Reabrir', true))) return;
+          if (!(await confirmSheet('Reabrir a folha', s.payment ? 'O pagamento pendente gerado por esta folha será removido do Financeiro e gerado de novo no próximo fechamento.' : 'A folha volta a ficar aberta para correção.', 'Reabrir', true))) return;
           try { await api(`/field/sheets/${s.id}/reopen`, { method: 'POST' }); toast('Folha reaberta.'); render(); } catch (ex) { toast(ex.message, 'error'); }
           return;
         }
@@ -1840,6 +1876,8 @@ export async function paymentsView({ query, navigate, render }) {
         ${t.debt_owed ? html`<div><span>Dívida anterior (empresa deve)</span><b class="fd-owed">${money(t.debt_owed)}</b></div>` : ''}
         ${t.debt_due ? html`<div><span>Dívida anterior (devem à empresa)</span><b class="fd-due">${money(t.debt_due)}</b></div>` : ''}
       </div>
+      ${d.payers.unset || d.payers.client ? html`<div class="notice ${d.payers.unset ? 'notice-warn' : ''} section">${icon(d.payers.unset ? 'alert' : 'info')}<span>${[d.payers.unset ? `${d.payers.unset} folha(s) sem informar quem paga: aparecem aqui, mas não vão para o Financeiro. Abra a folha e escolha.` : '',
+        d.payers.client ? `${d.payers.client} folha(s) paga(s) pelo cliente não entram nesta lista.` : ''].filter(Boolean).join(' ')}</span></div>` : ''}
       ${people.length ? html`<section class="card section"><ul class="fpp-list">
           <li class="fpp-row fpp-head"><span>Quem recebe</span><span>PIX</span><span class="fpp-nums"><span>Já pago</span><span>A pagar</span><span>Previsto</span><span>Adiantamento / deve à empresa</span></span><span></span></li>
           ${people.map(p => html`<li class="fpp-row"><span class="fp-who fpp-who"><b>${p.name}</b><small>${p.role || ''}</small>${p.debt_owed ? html`<small class="fd-tag fd-owed">Dívida anterior: empresa deve ${money(p.debt_owed)}</small>` : ''}</span>
@@ -1852,7 +1890,7 @@ export async function paymentsView({ query, navigate, render }) {
           <li class="fpp-row fpp-foot"><span class="fpp-who"><b>Total</b></span><span class="fpp-pix"></span><span class="fpp-nums"><span class="fp-pd" data-l="Já pago">${money(people.reduce((a, p) => a + p.paid, 0))}</span><strong class="fp-val" data-l="A pagar">${money(people.reduce((a, p) => a + p.pending, 0))}</strong>
             <span class="fp-open" data-l="Previsto">${money(people.reduce((a, p) => a + p.open, 0))}</span><span class="fd-due" data-l="Adiantamento / deve à empresa">${money(people.reduce((a, p) => a + p.debt_due, 0))}</span></span><span></span></li></ul></section>`
         : html`<div class="empty-state"><h2>${onlyDue ? 'Ninguém com valor a receber' : 'Nenhum pagamento ainda'}</h2><p>${onlyDue ? 'Todas as folhas fechadas estão pagas.' : 'Os valores aparecem aqui quando houver folhas com diárias ou empreitadas.'}</p></div>`}
-      <p class="muted pf-foot">O pagamento é registrado no Financeiro (uma tarefa por folha fechada, com esta mesma lista). Folhas abertas aparecem como previsto até serem fechadas.</p>`,
+      <p class="muted pf-foot">O pagamento das folhas que a empresa paga é registrado no Financeiro (uma tarefa por folha fechada, com esta mesma lista). Folhas abertas aparecem como previsto até serem fechadas.</p>`,
     mount(root) {
       const signal = scoped(root);
       bindCopy(root, signal);

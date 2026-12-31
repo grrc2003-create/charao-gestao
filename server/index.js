@@ -418,6 +418,7 @@ api.delete('/api/field/labor-entries/:id', (req, res, { ctx, params }) => send(r
 api.delete('/api/field/labor-entries/:id/files/:fid', (req, res, { ctx, params }) => send(res, 200, Field.removeLaborEntryFile(ctx, intOrNull(params.id), intOrNull(params.fid), clientIp(req))));
 api.get('/api/field-labor-files/:id', (req, res, { ctx, params }) => sendFile(req, res, Field.laborFileForUser(ctx, intOrNull(params.id))));
 api.put('/api/field/sheets/:id/off-contract', (req, res, { ctx, params, body }) => send(res, 200, Field.setSheetOffContract(ctx, intOrNull(params.id), body, clientIp(req))));
+api.put('/api/field/sheets/:id/payer', (req, res, { ctx, params, body }) => send(res, 200, Field.setSheetPayer(ctx, intOrNull(params.id), body, clientIp(req))));
 api.put('/api/field/sheets/:id/measurement', (req, res, { ctx, params, body }) => send(res, 200, Field.setSheetMeasurement(ctx, intOrNull(params.id), body, clientIp(req))));
 api.get('/api/field/sheets', (req, res, { ctx, query }) => send(res, 200, Field.listSheets(ctx, intOrNull(query.get('obra')))));
 api.post('/api/field/sheets', (req, res, { ctx, body }) => send(res, 201, Field.createSheet(ctx, body, clientIp(req))));

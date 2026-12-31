@@ -2999,6 +2999,15 @@ a.ct-cl:hover .ct-cl-id b { color: var(--navy); text-decoration: underline; }
 .fy-fold.is-open tfoot .fy-tog i, .fy-cli tbody.is-open .fy-tog i { transform: rotate(90deg); }
 .fy-tog:hover { color: #2F6FB3; }
 .fy-tog:focus-visible { outline: 2px solid #2F6FB3; outline-offset: 2px; border-radius: 4px; }
+.fy tbody.is-fold tr:not(.fy-grp), .fy-mgrp.is-fold .fy-mrow { display: none; }
+.fy-cat[aria-expanded="true"] i { transform: rotate(90deg); }
+.fy-ctl { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-left: auto; }
+.fy-year select { width: auto; min-height: 40px; padding: 6px 30px 6px 12px; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fy-mall { display: flex; justify-content: flex-end; padding: 10px 14px 0; }
+.fy-mgrp h3 { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.fy-mgrp h3 .fy-cat { min-height: 36px; align-items: center; }
+.fy-mgrp h3 > span { letter-spacing: 0; text-transform: none; text-align: right; font-weight: 500; }
+@media print { .fy-ctl, .fy-mall { display: none; } }
 .fy tfoot th small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
 
 .fy tfoot .fy-name small { white-space: normal; overflow: visible; text-overflow: clip; }
@@ -3191,6 +3200,17 @@ a.ct-cl:hover .ct-cl-id b { color: var(--navy); text-decoration: underline; }
 .fc-warn { color: #C0392B; }
 .fc-pay { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; background: #FDF0E6; color: #8C3D0B; }
 .fc-pay-ok { background: #E5F4EC; color: #1F6B41; }
+.fc-payer { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; background: var(--navy-50); color: var(--navy-700); }
+.fc-payer.is-cli { background: #EDE7F6; color: #4A2E83; }
+.fc-payer.is-none { background: #FFF7E6; color: #7A5200; }
+.fc-payerbox { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 14px 16px; }
+.fc-payerbox > div:first-child { flex: 1 1 260px; }
+.fc-payerbox h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.fc-payerbox h2 svg { width: 18px; height: 18px; }
+.fc-payerbox p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.fc-payerbox.is-none { background: #FFF7E6; border-color: #F3D9A4; }
+.fc-payerbox.is-none p { color: #7A5200; }
+.fc-payerbox .chips { align-items: center; }
 .fc-table-wrap { overflow-x: auto; }
 .fc-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .fc-table th, .fc-table td { padding: 8px 12px; border-top: 1px solid var(--line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }

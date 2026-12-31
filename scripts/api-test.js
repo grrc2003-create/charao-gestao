@@ -2576,6 +2576,8 @@ async function main() {
       'prévia dos pagamentos: tarefa cadastrada, tarefa nova, mês futuro/valor inválido e tarefa inexistente');
     const imp = (await fo('POST', '/finance/import', { file: { name: 'pag.xlsx', data: file } })).data;
     const yr = (await fo('GET', `/finance/year?ano=${y}`)).data;
+    const yOld = (await fo('GET', '/finance/year?ano=2019')).data;
+    ok(yr.years.includes(String(y)) && yr.years.includes(String(new Date().getFullYear() + 1)) && yOld.year === '2019' && yOld.years[0] === '2019' && !yr.years.includes('2019'), 'planejamento anual: lista os anos para navegar');
     const row = t => yr.groups.flatMap(g => g.rows).find(r => r.title === t);
     ok(imp.imported === 1 && imp.paid === (mi ? 3 : 2) && row('Pagamento importado teste').cells[0].status === 'pago' && row('Pagamento importado teste').cells[0].real === 310
       && row('Pagamento importado teste').cells[mi].real === 320 && row('Nova com pagamento teste').cells[0].real === 81, 'pagamentos lançados nas parcelas (real na grade)');
@@ -3316,7 +3318,7 @@ async function main() {
   const fcS2b = (await fcJul('PUT', `/field/sheets/${fcS2.id}`, { contracts: [{ contract_id: fcC.id, pct: 60 }] })).data;
   ok(fcS2b.contracts[0].before_pct === 40 && fcS2b.contracts[0].after_pct === 100 && fcS2b.contracts[0].balance_pct === 0, 'acumulado e saldo da empreitada entre as folhas');
   ok((await fcJul('POST', `/field/sheets/${fcS.id}/close`, {})).status === 403, 'sem a seção não fecha a folha');
-  const fcCl = (await fcAna('POST', `/field/sheets/${fcS.id}/close`, { pay_date: '2026-09-18' })).data;
+  const fcCl = (await fcAna('POST', `/field/sheets/${fcS.id}/close`, { pay_date: '2026-09-18', payer: 'empresa' })).data;
   ok(fcCl.status === 'fechada' && fcCl.generated && fcCl.payment?.amount === 3275 && fcCl.payment.due_date === '2026-09-18' && fcCl.payment.status === 'pendente', 'fechar gera o pagamento (parte da empresa) no Financeiro');
   const fcObl = (await fcAna('GET', '/finance/obligations')).data;
   const fcOb = (Array.isArray(fcObl) ? fcObl : fcObl.obligations || []).find(o => /Folha de Campo PRJ-002 FC-01/.test(o.title));
@@ -3328,7 +3330,7 @@ async function main() {
   ok((await fcJul('POST', `/field/sheets/${fcS.id}/reopen`)).status === 403 && (await fcJul('DELETE', `/field/sheets/${fcS.id}`)).status === 400, 'sem a seção não reabre; folha fechada não é excluída');
   const fcRe = (await fcAna('POST', `/field/sheets/${fcS.id}/reopen`)).data;
   ok(fcRe.status === 'aberta' && !fcRe.payment && fcRe.people.find(e => e.worker_id === fcP.id).total === 1500, 'reabrir remove o pagamento pendente e volta aos valores do cadastro');
-  const fcCl2 = (await fcAna('POST', `/field/sheets/${fcS.id}/close`, { pay_date: '2026-09-18' })).data;
+  const fcCl2 = (await fcAna('POST', `/field/sheets/${fcS.id}/close`, { pay_date: '2026-09-18', payer: 'empresa' })).data;
   const fcSum = (await fcAna('GET', '/field/summary?obra=2')).data;
   const fcSumP = fcSum.workers.find(w => w.worker_id === fcP.id);
   ok(fcSum.sheets === 2 && fcSumP.diarias === 5 && fcSumP.company_pending === 1500 && fcSum.totals.pending === fcCl2.payment.amount && fcSum.contracts.find(c => c.id === fcC.id).measured_pct === 100, 'consolidado da obra: diárias, a pagar e empreitada');
@@ -3454,7 +3456,7 @@ async function main() {
   ok(fcRo.status === 200 && fcRo.data.status === 'aberta' && fcRoP.paid_amount === 100 && fcRoP.payments[0].files.length === 1 && !fcRo.data.payment, 'reabre com motivo: pagamento e comprovante mantidos, pagamento do Financeiro retirado');
   ok((await fcAna('PUT', `/field/sheets/${fcS.id}`, { people: [] })).status === 400, 'quem já recebeu não pode sair da folha reaberta');
   ok((await fcAna('DELETE', `/field/sheets/${fcS.id}`)).status === 400 && fcRo.data.can.delete === false, 'folha reaberta com pagamentos não pode ser excluída');
-  const fcRc = (await fcAna('POST', `/field/sheets/${fcS.id}/close`, { pay_date: '2026-09-18' })).data;
+  const fcRc = (await fcAna('POST', `/field/sheets/${fcS.id}/close`, { pay_date: '2026-09-18', payer: 'empresa' })).data;
   const fcOw = (fcRc.owing || []).find(o => o.name === fcRoP.name);
   ok(fcRc.status === 'fechada' && fcRc.payment && fcOw && fcOw.paid === 100 && fcOw.rest === fcDueP - 100 && !(fcRc.overpaid || []).length, 'fechar de novo: confere quem já recebeu e mostra a diferença a pagar');
   ok((await fcAna('GET', `/field/sheets/${fcS.id}`)).data.people.find(e => e.worker_id === fcP.id).paid_amount === 100, 'pagamento parcial continua valendo depois de reabrir e fechar');
@@ -3954,7 +3956,35 @@ async function main() {
       fpR = await fpA('PUT', `/field/sheets/${fpS.id}/period`, { start_date: '2030-03-01', end_date: '2030-03-04', drop_outside: true });
       const fpDays = fpR.data.people.find(e => e.worker_id === fpW.id)?.days || {};
       ok(fpR.status === 200 && fpDays['2030-03-02'] === 1 && !fpDays['2030-03-06'], 'com confirmação, o período é reduzido e só a diária de fora sai');
-      await fpA('POST', `/field/sheets/${fpS.id}/close`, { pay_date: '2030-03-10' });
+      // Quem paga a folha: só a da empresa vai para o Financeiro; dá para mudar em folha fechada
+      {
+        const pay = (b, who = fpA) => who('PUT', `/field/sheets/${fpS.id}/payer`, b);
+        const inFin = async () => (await fpA('GET', '/finance/obligations')).data.filter(o => /Folha de Campo/.test(o.title) && /02\/03|01\/03 a 04\/03/.test(o.title));
+        const kM = await login('marcos@charao.eng.br');
+        ok(fpR.data.payer === null && (await pay({ payer: 'outro' })).status === 400 && (await pay({ payer: 'empresa' }, kM)).status === 403, 'quem paga: folha nova sem informar; valor inválido e sem a seção são recusados');
+        let c = (await fpA('POST', `/field/sheets/${fpS.id}/close`, { pay_date: '2030-03-10' })).data;
+        const list = async () => (await fpA('GET', `/field/payments?obra=${fpProj.id}&pagos=1`)).data;
+        ok(c.status === 'fechada' && !c.payment && !c.generated && !(await inFin()).length && (await list()).payers.unset >= 1 && (await list()).people.find(x => x.worker_id === fpW.id)?.pending === 150, 'sem informar quem paga: fecha, não vai para o Financeiro e segue a pagar na Folha de Campo');
+        c = (await pay({ payer: 'cliente' })).data;
+        ok(c.payer === 'cliente' && !c.payment && c.totals.client === 150 && c.totals.company === 0 && !(await list()).people.some(x => x.worker_id === fpW.id), 'cliente paga: valor sai da parte da empresa e da lista a pagar');
+        const cw = (await fpA('GET', `/field/summary?obra=${fpProj.id}`)).data.workers.find(w => w.worker_id === fpW.id);
+        ok(cw.client === 150 && cw.company_pending === 0 && cw.company_paid === 0, 'consolidado: folha do cliente conta como paga pelo cliente');
+        c = (await pay({ payer: 'empresa', pay_date: '2030-03-12' })).data;
+        ok(c.generated && c.payment?.amount === 150 && c.payment.due_date === '2030-03-12' && (await inFin()).length === 1, 'folha fechada passa para empresa: pagamento gerado no Financeiro');
+        ok((await pay({ payer: 'empresa' })).status === 200 && (await inFin()).length === 1, 'repetir a mesma escolha não duplica no Financeiro');
+        const line = `p${c.people[0].id}`;
+        await fpA('POST', '/field/paid', { lines: [line], paid_date: '2026-01-05' });
+        ok((await pay({ payer: 'cliente' })).status === 400 && (await inFin()).length === 1, 'pagamento já baixado: só sai do Financeiro com confirmação');
+        c = (await pay({ payer: 'cliente', confirm_paid: true })).data;
+        ok(c.removed && !c.payment && !(await inFin()).length && c.people[0].paid_at === '2026-01-05' && c.people[0].payments.length === 1, 'com confirmação sai do Financeiro e o pagamento marcado na folha continua');
+        c = (await pay({ payer: 'empresa' })).data;
+        ok(c.payment?.status === 'paga' && c.payment.paid_date === '2026-01-05', 'volta para empresa com todos pagos: entra no Financeiro como pago');
+        await fpA('POST', '/field/paid', { lines: [line], paid: false });
+        c = (await pay({ payer: '' })).data;
+        ok(c.payer === null && !c.payment && !(await inFin()).length, 'limpar quem paga retira do Financeiro');
+        await fpA('POST', `/field/sheets/${fpS.id}/reopen`);
+      }
+      await fpA('POST', `/field/sheets/${fpS.id}/close`, { pay_date: '2030-03-10', payer: 'empresa' });
       ok((await fpA('PUT', `/field/sheets/${fpS.id}/period`, { start_date: '2030-03-01', end_date: '2030-03-05' })).status === 400, 'folha fechada: período não pode ser alterado');
       await fpA('POST', `/field/sheets/${fpS.id}/reopen`);
       ok((await fpA('DELETE', `/field/sheets/${fpS.id}`)).status === 200, 'folha de teste do período excluída');

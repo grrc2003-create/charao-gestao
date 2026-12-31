@@ -334,6 +334,8 @@ function computeSheet(s) {
   totals.total = r2(totals.people + totals.contracts);
   // Linhas sinalizadas como fora da conta do contrato de mão de obra (continuam na folha e no pagamento)
   totals.off_contract = r2(people.filter(e => e.off_contract).reduce((a, e) => a + e.total, 0) + contracts.filter(c => c.off_contract).reduce((a, c) => a + c.amount, 0));
+  // Folha paga pelo cliente: nada fica com a empresa (o valor de cada linha continua para acompanhar quem recebeu)
+  if (s.payer === 'cliente') totals.client = totals.total;
   totals.company = r2(totals.total - totals.client);
   return { people, contracts, totals };
 }
@@ -343,6 +345,11 @@ const measuredBefore = (contractId, s) => r2(one(`SELECT COALESCE(SUM(sc.pct), 0
 
 const MONEY_PEOPLE = ['off_contract', 'paid_at', 'rate', 'gross', 'adjust', 'adjust_note', 'total', 'client_paid', 'company', 'pix', 'pix_type', 'doc', 'paid_amount', 'payments'];
 const MONEY_CONTRACT = ['off_contract', 'paid_at', 'worker_id', 'contract_total', 'amount', 'client_paid', 'company', 'pix', 'pix_type', 'doc', 'paid_amount', 'payments'];
+// Quem paga a folha: só a sinalizada como 'empresa' vai para o Financeiro
+const readPayer = v => { if (v === null || v === '') return null; if (v !== 'empresa' && v !== 'cliente') throw badRequest('Informe se a folha é paga pela empresa ou pelo cliente.'); return v; };
+const PAYER_LABEL = { empresa: 'Empresa', cliente: 'Cliente' };
+// Folha fechada já resolvida para a empresa: baixada no Financeiro, ou da empresa sem parcela (nada a pagar)
+const companySettled = (s, pay) => (pay ? pay.status === 'paga' : s.payer === 'empresa');
 const strip = (o, keys) => { const c = { ...o }; for (const k of keys) delete c[k]; return c; };
 
 function paymentOf(s) {
@@ -362,7 +369,10 @@ export function listSheets(ctx, projectId) {
       const c = computeSheet(s);
       const base = { id: s.id, code: fcCode(s.seq), project_id: s.project_id, project_code: s.project_code, project_name: s.project_name, start_date: s.start_date, end_date: s.end_date,
         status: s.status, people: c.people.length, contracts: c.contracts.length, diarias: c.totals.diarias };
-      return money ? { ...base, totals: c.totals, payment: paymentOf(s) } : base;
+      if (!money) return base;
+      // Fechada sem dizer quem paga: ainda não está no Financeiro, mas o valor segue em aberto
+      const unset = s.status === 'fechada' && !s.payer ? r2([...c.people, ...c.contracts].filter(x => !x.paid_at).reduce((a, x) => a + Math.max(0, x.company - x.paid_amount), 0)) : 0;
+      return { ...base, totals: c.totals, payment: paymentOf(s), payer: s.payer, unset_due: unset };
     });
   // Resumo por obra: a Folha de Campo abre pela obra (cartões) e, dentro dela, o resumo e as folhas
   const wk = new Map(all(`SELECT wp.project_id, COUNT(*) AS n FROM field_worker_projects wp JOIN field_workers w ON w.id = wp.worker_id WHERE w.active = 1 GROUP BY 1`).map(r => [r.project_id, r.n]));
@@ -377,7 +387,7 @@ export function listSheets(ctx, projectId) {
     o.debts = debtTotals(p.id);
     const pend = list.filter(s => s.payment && s.payment.status !== 'paga');
     return { ...o, total: r2(list.reduce((a, s) => a + s.totals.total, 0)), in_open: r2(list.filter(s => s.status === 'aberta').reduce((a, s) => a + s.totals.company, 0)),
-      pending: r2(pend.reduce((a, s) => a + (s.payment.amount || 0), 0)), paid: r2(list.filter(s => s.payment?.status === 'paga').reduce((a, s) => a + (s.payment.amount || 0), 0)) };
+      pending: r2(pend.reduce((a, s) => a + (s.payment.amount || 0), 0) + list.reduce((a, s) => a + s.unset_due, 0)), paid: r2(list.filter(s => s.payment?.status === 'paga').reduce((a, s) => a + (s.payment.amount || 0), 0)) };
   });
   return { sheets, projects, overview, can_money: money };
 }
@@ -391,9 +401,10 @@ export function createSheet(ctx, body, ip) {
   if (!start || !end) throw badRequest('Informe o início e o fim do período.');
   if (end < start) throw badRequest('O fim não pode ser antes do início.');
   if (daysOf(start, end).length > MAX_DAYS) throw badRequest(`O período da folha pode ter no máximo ${MAX_DAYS} dias.`);
+  const payer = b.payer !== undefined && canFieldMoney(ctx.user) ? readPayer(b.payer) : null;
   const id = tx(() => {
     const seq = (one('SELECT MAX(seq) AS m FROM field_sheets WHERE project_id = ?', projectId).m || 0) + 1;
-    const nid = Number(run('INSERT INTO field_sheets (project_id, seq, start_date, end_date, created_by) VALUES (?,?,?,?,?)', projectId, seq, start, end, ctx.user.id).lastInsertRowid);
+    const nid = Number(run('INSERT INTO field_sheets (project_id, seq, start_date, end_date, payer, created_by) VALUES (?,?,?,?,?,?)', projectId, seq, start, end, payer, ctx.user.id).lastInsertRowid);
     // Começa com as pessoas (e o serviço a apropriar) da folha anterior da obra
     const prev = one('SELECT id FROM field_sheets WHERE project_id = ? AND id <> ? ORDER BY start_date DESC, id DESC LIMIT 1', projectId, nid);
     if (prev) for (const e of all('SELECT e.worker_id, e.service FROM field_sheet_people e JOIN field_workers w ON w.id = e.worker_id WHERE e.sheet_id = ? AND w.active = 1', prev.id))
@@ -420,6 +431,7 @@ export function getSheet(ctx, id) {
     contracts: money ? c.contracts : c.contracts.map(x => strip(x, MONEY_CONTRACT)),
     totals: money ? c.totals : { diarias: c.totals.diarias },
     pay_date: money ? s.pay_date : undefined,
+    payer: money ? s.payer : undefined, // empresa | cliente | null (não informado)
     payment: money ? paymentOf(s) : undefined,
     // Profissionais ligados a esta obra (ou sem obra escolhida)
     available_workers: open ? all(`SELECT id, name, role, daily_rate AS rate FROM field_workers w WHERE active = 1 AND kind = 'diarista'
@@ -548,7 +560,66 @@ const brl = v => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', c
 const dm = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 const pixText = x => (x.pix ? ` — PIX${x.pix_type ? ` (${x.pix_type})` : ''} ${x.pix}` : '');
 
-// Fechar: congela diária, valores e PIX e gera o pagamento (parte da empresa) no Financeiro
+const companyDue = c => r2([...c.people, ...c.contracts].reduce((a, x) => a + Math.max(0, x.company), 0));
+// Pagamento da folha no Financeiro (parte da empresa), com a lista de quem recebe
+function sheetObligation(ctx, s, p, c, payDate) {
+  const lines = [...c.people.filter(e => e.company > 0).map(e => `· ${e.name} (${e.diarias} diária(s)): ${brl(e.company)}${pixText(e)}`),
+    ...c.contracts.filter(x => x.company > 0).map(x => `· ${x.worker_name} — empreitada ${x.service} (${x.pct}%): ${brl(x.company)}${pixText(x)}`)];
+  const obligation = createObligationInternal(ctx.user.id, {
+    title: `Folha de Campo ${p.code} ${fcCode(s.seq)} — ${dm(s.start_date)} a ${dm(s.end_date)}`, category: 'Folha de pagamento', payee: `Mão de obra — ${p.name}`, amount: companyDue(c),
+    due_day: Number(payDate.slice(8, 10)), month: payDate.slice(0, 7), assignee_id: ctx.user.id,
+    notes: [`${p.code} · ${p.name} · período ${dm(s.start_date)} a ${dm(s.end_date)}`, 'Pagamentos (parte da empresa):', ...lines,
+      c.totals.client ? `Pago pelo cliente (fora deste pagamento): ${brl(c.totals.client)}` : ''].filter(Boolean).join('\n'),
+  });
+  run('UPDATE finance_items SET due_date = ? WHERE obligation_id = ?', payDate, obligation);
+  run('UPDATE tasks SET due_date = ?, start_date = ? WHERE id IN (SELECT task_id FROM finance_items WHERE obligation_id = ?)', payDate, payDate, obligation);
+  return obligation;
+}
+
+// Quem paga: vale em folha aberta ou fechada. Fechada → empresa: gera o pagamento no Financeiro; empresa → cliente ou não
+// informado: retira do Financeiro (se já estava pago lá, só com confirmação). Os pagamentos marcados por pessoa continuam.
+export function setSheetPayer(ctx, id, body, ip) {
+  requireMoney(ctx);
+  const { s, p } = loadSheet(ctx, id);
+  const b = body || {};
+  if (b.payer === undefined) throw badRequest('Informe quem paga a folha.');
+  const payer = readPayer(b.payer);
+  if (payer === (s.payer || null)) return getSheet(ctx, s.id);
+  const code = `${p.code} ${fcCode(s.seq)}`;
+  const pay = paymentOf(s);
+  const leaves = payer !== 'empresa' && !!s.obligation_id;
+  if (leaves && pay?.status === 'paga' && b.confirm_paid !== true) throw badRequest('O pagamento desta folha já está baixado no Financeiro. Confirme para retirá-lo de lá.');
+  if (leaves && pay && one('SELECT 1 FROM finance_item_files WHERE item_id = ? LIMIT 1', pay.item_id)) throw badRequest('O pagamento desta folha tem comprovante anexado no Financeiro. Desfaça o pagamento lá antes de mudar quem paga.');
+  let generated = false;
+  tx(() => {
+    run(`UPDATE field_sheets SET payer = ?, updated_at = datetime('now') WHERE id = ?`, payer, s.id);
+    if (s.status !== 'fechada') return;
+    if (leaves) {
+      const why = `Folha de Campo ${code}: ${payer === 'cliente' ? 'paga pelo cliente' : 'quem paga não informado'}`;
+      if (pay?.status === 'paga') {
+        // Baixado direto no Financeiro (sem marcar cada pessoa): a data do pagamento fica guardada em cada linha da folha
+        const c = computeSheet(s);
+        for (const [table, list] of [['field_sheet_people', c.people], ['field_sheet_contracts', c.contracts]])
+          for (const l of list) if (l.company > 0 && !l.paid_at) run(`UPDATE ${table} SET paid_at = ?, paid_by = ? WHERE id = ?`, pay.paid_date || today(), ctx.user.id, l.id);
+        unpayItemInternal(pay.item_id, ctx.user.id, why);
+      }
+      run('UPDATE field_sheets SET obligation_id = NULL WHERE id = ?', s.id);
+      removeObligationInternal(s.obligation_id, ctx.user.id, why);
+    } else if (payer === 'empresa' && !s.obligation_id) {
+      const c = computeSheet(s.payer === 'cliente' ? { ...s, payer } : s);
+      const payDate = date(b.pay_date, 'Vencimento do pagamento') || s.pay_date || today();
+      const ob = companyDue(c) > 0 ? sheetObligation(ctx, s, p, c, payDate) : null;
+      generated = !!ob;
+      run('UPDATE field_sheets SET pay_date = ?, obligation_id = ? WHERE id = ?', payDate, ob, s.id);
+      syncSheetPayment(one('SELECT * FROM field_sheets WHERE id = ?', s.id), ctx.user.id); // todos já pagos: entra como pago
+    }
+  });
+  audit(ctx.user.id, 'field', s.id, 'Folha de campo: quem paga alterado', { folha: code, de: PAYER_LABEL[s.payer] || 'não informado', para: PAYER_LABEL[payer] || 'não informado',
+    ...(leaves ? { financeiro: pay?.status === 'paga' ? 'pagamento já baixado foi retirado' : 'pagamento retirado' } : generated ? { financeiro: 'pagamento gerado' } : {}) }, ip);
+  return { ...getSheet(ctx, s.id), generated, removed: leaves };
+}
+
+// Fechar: congela diária, valores e PIX; se a empresa paga, gera o pagamento (parte da empresa) no Financeiro
 export function closeSheet(ctx, id, body, ip) {
   requireMoney(ctx);
   const { s, p } = loadSheet(ctx, id);
@@ -556,33 +627,22 @@ export function closeSheet(ctx, id, body, ip) {
   const payDate = date(body?.pay_date, 'Data do pagamento') || s.pay_date || today();
   const c = computeSheet(s);
   if (!c.people.length && !c.contracts.length) throw badRequest('A folha não tem pessoas nem empreitadas.');
+  const payer = body?.payer !== undefined ? readPayer(body.payer) : s.payer;
+  const amount = companyDue(c);
   const snap = {
     people: Object.fromEntries(c.people.map(e => [e.id, { name: e.name, role: e.role, rate: e.rate, pix: e.pix, pix_type: e.pix_type, doc: e.doc }])),
     contracts: Object.fromEntries(c.contracts.map(x => [x.id, { service: x.service, worker_name: x.worker_name, total: x.contract_total, pix: x.pix, pix_type: x.pix_type, doc: x.doc }])),
   };
-  const lines = [...c.people.filter(e => e.company > 0).map(e => `· ${e.name} (${e.diarias} diária(s)): ${brl(e.company)}${pixText(e)}`),
-    ...c.contracts.filter(x => x.company > 0).map(x => `· ${x.worker_name} — empreitada ${x.service} (${x.pct}%): ${brl(x.company)}${pixText(x)}`)];
-  const amount = r2(c.people.reduce((a, e) => a + Math.max(0, e.company), 0) + c.contracts.reduce((a, x) => a + Math.max(0, x.company), 0));
-  const title = `Folha de Campo ${p.code} ${fcCode(s.seq)} — ${dm(s.start_date)} a ${dm(s.end_date)}`;
   tx(() => {
-    let obligation = null;
-    if (amount > 0) {
-      obligation = createObligationInternal(ctx.user.id, {
-        title, category: 'Folha de pagamento', payee: `Mão de obra — ${p.name}`, amount, due_day: Number(payDate.slice(8, 10)), month: payDate.slice(0, 7), assignee_id: ctx.user.id,
-        notes: [`${p.code} · ${p.name} · período ${dm(s.start_date)} a ${dm(s.end_date)}`, 'Pagamentos (parte da empresa):', ...lines,
-          c.totals.client ? `Pago pelo cliente (fora deste pagamento): ${brl(c.totals.client)}` : ''].filter(Boolean).join('\n'),
-      });
-      run('UPDATE finance_items SET due_date = ? WHERE obligation_id = ?', payDate, obligation);
-      run('UPDATE tasks SET due_date = ?, start_date = ? WHERE id IN (SELECT task_id FROM finance_items WHERE obligation_id = ?)', payDate, payDate, obligation);
-    }
-    run(`UPDATE field_sheets SET status = 'fechada', snapshot = ?, pay_date = ?, obligation_id = ?, closed_at = ?, closed_by = ?, updated_at = datetime('now') WHERE id = ?`,
-      JSON.stringify(snap), payDate, obligation, new Date().toISOString(), ctx.user.id, s.id);
+    const obligation = payer === 'empresa' && amount > 0 ? sheetObligation(ctx, s, p, c, payDate) : null;
+    run(`UPDATE field_sheets SET status = 'fechada', payer = ?, snapshot = ?, pay_date = ?, obligation_id = ?, closed_at = ?, closed_by = ?, updated_at = datetime('now') WHERE id = ?`,
+      payer, JSON.stringify(snap), payDate, obligation, new Date().toISOString(), ctx.user.id, s.id);
   });
   const rec = reconcilePaid(s.id, ctx.user.id);
-  audit(ctx.user.id, 'field', s.id, 'Folha de campo fechada', { folha: `${p.code} ${fcCode(s.seq)}`, pagamento: amount,
+  audit(ctx.user.id, 'field', s.id, 'Folha de campo fechada', { folha: `${p.code} ${fcCode(s.seq)}`, quem_paga: PAYER_LABEL[payer] || 'não informado', pagamento: payer === 'empresa' ? amount : 0,
     ...(rec.owing.length ? { diferenca_a_pagar: rec.owing.map(o => `${o.name}: ${brl(o.rest)}`) } : {}),
     ...(rec.over.length ? { pago_a_mais: rec.over.map(o => `${o.name}: ${brl(o.extra)}`) } : {}) }, ip);
-  return { ...getSheet(ctx, s.id), generated: amount > 0, overpaid: rec.over, owing: rec.owing };
+  return { ...getSheet(ctx, s.id), generated: payer === 'empresa' && amount > 0, overpaid: rec.over, owing: rec.owing };
 }
 
 // Reabrir: só se o pagamento não foi registrado; remove o pagamento pendente gerado
@@ -651,17 +711,18 @@ export function summary(ctx, projectId) {
   for (const s of sheets) {
     const c = computeSheet(s);
     const pay = paymentOf(s);
-    const state = s.status === 'aberta' ? 'aberta' : pay?.status === 'paga' ? 'paga' : pay ? 'pendente' : 'sem_pagamento';
+    const cli = s.payer === 'cliente';
+    const state = s.status === 'aberta' ? 'aberta' : companySettled(s, pay) || cli ? 'paga' : 'pendente';
     for (const e of c.people) {
       const w = byWorker.get(e.worker_id) || { worker_id: e.worker_id, name: e.name, role: e.role, sheets: 0, diarias: 0, total: 0, client: 0, company_paid: 0, company_pending: 0, open: 0 };
-      w.sheets++; w.diarias = r2(w.diarias + e.diarias); w.total = r2(w.total + e.total); w.client = r2(w.client + e.client_paid);
-      if (state === 'aberta') w.open = r2(w.open + e.company);
+      w.sheets++; w.diarias = r2(w.diarias + e.diarias); w.total = r2(w.total + e.total); w.client = r2(w.client + (cli ? e.total : e.client_paid));
+      if (cli) { /* paga pelo cliente: nada da empresa */ } else if (state === 'aberta') w.open = r2(w.open + e.company);
       else if (state === 'pendente' && !e.paid_at) w.company_pending = r2(w.company_pending + Math.max(0, e.company));
       else w.company_paid = r2(w.company_paid + Math.max(0, e.company));
       byWorker.set(e.worker_id, w);
     }
     const company = r2(c.totals.company);
-    const paidLines = state === 'pendente' ? r2([...c.people, ...c.contracts].filter(x => x.paid_at && x.company > 0).reduce((t, x) => t + x.company, 0)) : 0;
+    const paidLines = state === 'pendente' && !cli ? r2([...c.people, ...c.contracts].filter(x => x.paid_at && x.company > 0).reduce((t, x) => t + x.company, 0)) : 0;
     if (state === 'aberta') open = r2(open + company); else if (state === 'pendente') { pending = r2(pending + company - paidLines); paid = r2(paid + paidLines); } else paid = r2(paid + company);
   }
   const contracts = listContracts(ctx, p.id);
@@ -691,7 +752,7 @@ export function analysis(ctx, { from, to, obra } = {}) {
   for (const s of sheets) {
     const c = computeSheet(s);
     const pay = paymentOf(s);
-    const state = s.status === 'aberta' ? 'open' : pay?.status === 'paga' || !pay ? 'paid' : 'pending';
+    const state = s.status === 'aberta' ? 'open' : companySettled(s, pay) || s.payer === 'cliente' ? 'paid' : 'pending'; // do cliente: valor da empresa é zero
     const p = projects.find(x => x.id === s.project_id);
     const o = add(byObra, s.project_id, () => ({ project_id: p.id, code: p.code, name: p.name, status: p.status, sheets: 0, diarias: 0, people: 0, contracts: 0, client: 0, company: 0, paid: 0, pending: 0, open: 0, workdays: 0, last_end: null, open_sheets: 0 }));
     // Já pago da folha pendente: pagamentos registrados (inclusive parciais) e quem foi marcado como pago
@@ -756,10 +817,13 @@ export function payments(ctx, projectId, showPaid = false) {
   const ids = new Set(fillableProjects(ctx).map(p => p.id));
   const groups = new Map();
   const totals = { pending: 0, open: 0, paid: 0 };
+  const other = { client: 0, unset: 0 }; // folhas do cliente (fora desta lista) e sem informar quem paga
   for (const s of all(`SELECT f.*, p.code AS project_code, p.name AS project_name FROM field_sheets f JOIN projects p ON p.id = f.project_id ORDER BY f.end_date, f.id`)) {
     if (!ids.has(s.project_id) || (projectId && s.project_id !== projectId)) continue;
+    if (s.payer === 'cliente') { other.client++; continue; } // paga pelo cliente: não é pagamento da empresa
+    if (!s.payer) other.unset++;
     const pay = paymentOf(s);
-    const sheetPaid = s.status === 'fechada' && (!pay || pay.status === 'paga');
+    const sheetPaid = s.status === 'fechada' && companySettled(s, pay);
     if (sheetPaid && !showPaid) continue;
     const c = computeSheet(s);
     const lines = [...c.people.map(e => ({ line: `p${e.id}`, paid_at: e.paid_at, worker_id: e.worker_id, name: e.name, role: e.role, pix: e.pix, pix_type: e.pix_type, doc: e.doc, amount: e.company, paid_amount: e.paid_amount, payments: e.payments, what: `${n2txt(e.diarias)} diária(s)${e.service ? ` · ${e.service}` : ''}` })),
@@ -807,7 +871,7 @@ export function payments(ctx, projectId, showPaid = false) {
   for (const g of groups.values()) if (!g.pix) { const w = one('SELECT pix, pix_type FROM field_workers WHERE id = ?', g.worker_id); if (w?.pix) { g.pix = w.pix; g.pix_type = w.pix_type; } }
   return {
     people: [...groups.values()].map(g => ({ ...g, debts: g.debts || [], debt: g.debt || 0, debt_owed: g.debt_owed || 0, debt_due: g.debt_due || 0, total: r2(g.pending + g.open) })).sort((a, b) => b.pending - a.pending || b.total - a.total || b.paid - a.paid || Math.abs(b.debt || 0) - Math.abs(a.debt || 0)),
-    totals: { ...totals, total: r2(totals.pending + totals.open) },
+    totals: { ...totals, total: r2(totals.pending + totals.open) }, payers: other,
     projects: fillableProjects(ctx),
   };
 }
